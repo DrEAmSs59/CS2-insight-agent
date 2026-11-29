@@ -2,7 +2,6 @@
 from functools import lru_cache
 from pathlib import Path
 import re
-import zlib
 
 from . import chroma_skybox_child as vpk
 from .sound_resource_kv3 import edit_resource, read_resource
@@ -65,17 +64,6 @@ def patch_callouts(root, *, agent_name: str):
     return changed
 
 
-def _read_entry(directory, header, entry):
-    inline = entry.archive_index == vpk._INLINE_ARCHIVE_INDEX
-    archive = directory if inline else directory.with_name(directory.name[:-8]+f'_{entry.archive_index:03d}.vpk')
-    with archive.open('rb') as stream:
-        stream.seek((header.data_start if inline else 0)+entry.offset)
-        raw = entry.preload+stream.read(entry.length)
-    if len(raw) != len(entry.preload)+entry.length or zlib.crc32(raw)&0xffffffff != entry.crc32:
-        raise ValueError('POV radio installed sound resource failed CRC')
-    return raw
-
-
 @lru_cache(maxsize=2)
 def _resources(directory: str, size: int, modified: int):
     del size, modified  # Cache invalidated when the installed VPK index changes.
@@ -91,7 +79,7 @@ def _resources(directory: str, size: int, modified: int):
         filename=Path(name).name
         if not filename.startswith('game_sounds_'): continue
         agent_name=filename.removeprefix('game_sounds_').removesuffix('.vsndevts_c')
-        raw=_read_entry(directory,header,entry)
+        raw=vpk.read_installed_entry(directory,header,entry)
         root=read_resource(raw)
         if not any(is_team_callout(key, agent_name=agent_name) for key in root): continue
         def edit(value):
@@ -99,13 +87,14 @@ def _resources(directory: str, size: int, modified: int):
             count += patch_callouts(value, agent_name=agent_name)
         result[name]=edit_resource(raw,edit)
     if not count: raise ValueError('POV team callouts were not found in installed CS2')
-    result[STACK_PATH]=edit_resource(_read_entry(directory,header,entries[STACK_PATH]),patch_stack)
-    return result
+    result[STACK_PATH]=edit_resource(vpk.read_installed_entry(directory,header,entries[STACK_PATH]),patch_stack)
+    from .pov_kill_awards import read_weapon_awards
+    return result, read_weapon_awards(directory, header, entries)
 
 
-def bind_pov_radio_audio(package: bytes, *, csgo_dir: Path, assets_dir: Path | None = None) -> bytes:
+def bind_pov_game_resources(package: bytes, *, csgo_dir: Path, assets_dir: Path | None = None) -> bytes:
     from .demo_voice_hud import VOICE_SCRIPT_PATH, read_inline_vpk, write_inline_vpk
-    from .panorama_resource import rewrite_panorama_data
+    from .panorama_resource import bind_shared_hud_script, rewrite_panorama_data
     if assets_dir is None:
         from .pov_hud_manager import find_project_root
         assets_dir=find_project_root()/'pov'
@@ -113,17 +102,11 @@ def bind_pov_radio_audio(package: bytes, *, csgo_dir: Path, assets_dir: Path | N
     directory=(Path(csgo_dir)/'pak01_dir.vpk').resolve()
     stat=directory.stat()
     entries=read_inline_vpk(package)
+    from .pov_kill_awards import bind_pov_presentation
+    sounds, rules = _resources(str(directory), stat.st_size, stat.st_mtime_ns)
     def edit(data):
-        if data.count(BEGIN)!=data.count(END) or data.count(BEGIN)>1:
-            raise ValueError('POV radio script boundaries are invalid')
-        if BEGIN in data:
-            start,end=data.index(BEGIN),data.index(END)
-            if end<start: raise ValueError('POV radio script boundaries are reversed')
-            data=data[:start]+data[end+len(END):]
-        anchor=data.rfind(b'\n})();')
-        if anchor<0 or data[anchor:].strip()!=b'})();':
-            raise ValueError('POV radio shared HUD context is missing')
-        return data[:anchor]+BEGIN+b'\n'+script+b'\n'+END+data[anchor:]
-    entries[VOICE_SCRIPT_PATH]=rewrite_panorama_data(entries[VOICE_SCRIPT_PATH],edit)
-    entries.update(_resources(str(directory),stat.st_size,stat.st_mtime_ns))
+        data = bind_shared_hud_script(data, BEGIN, END, script)
+        return bind_pov_presentation(data, assets_dir, rules)
+    entries[VOICE_SCRIPT_PATH] = rewrite_panorama_data(entries[VOICE_SCRIPT_PATH], edit)
+    entries.update(sounds)
     return write_inline_vpk(entries)

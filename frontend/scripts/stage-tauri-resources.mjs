@@ -136,6 +136,8 @@ console.log(`[desktop] compressed generated catalog: ${normalizedRelative(destin
 writeFileSync(join(destination, "backend", "app", "release_version.txt"), `${appVersion}\n`);
 copyFiltered("pov", copyFinalPovResource);
 const requiredPovResources = [
+  "kill_awards.js",
+  "radar_carrier.js",
   "chroma_demo_references/manifest.json",
   "chroma_main_maps/manifest.json",
   "chroma_skybox_children/manifest.json",

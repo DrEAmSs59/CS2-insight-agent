@@ -58,7 +58,7 @@ def test_install_restore_and_advanced_isolation(monkeypatch, tmp_path, recording
     manager = pov_hud_manager.PovHudManager(SimpleNamespace(cs2_path=str(cs2)))
     monkeypatch.setattr(manager, "get_backup_dir", lambda: tmp_path / "backup")
     monkeypatch.setattr(manager, "get_project_pov_dir", lambda: ROOT / "pov")
-    monkeypatch.setattr("app.pov_radio_audio.bind_pov_radio_audio", lambda vpk, **k: vpk)
+    monkeypatch.setattr("app.pov_radio_audio.bind_pov_game_resources", lambda vpk, **k: vpk)
     monkeypatch.setattr("app.pov_assist_highlight.bind_pov_assist_highlight", lambda vpk, *a: vpk)
     monkeypatch.setattr("app.persistent_killfeed.bind_persistent_killfeed", lambda vpk, **k: vpk)
     monkeypatch.setattr(round_banner, "bind_round_banner_reset", lambda vpk, demo: bind_round_banner_reset(vpk, demo, parser=parser([100])))

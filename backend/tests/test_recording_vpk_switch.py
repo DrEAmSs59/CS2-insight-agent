@@ -206,7 +206,7 @@ def test_manager_replaces_demo_package_and_rejects_static_fallback(
     monkeypatch.setattr(pov_hud_manager, "is_cs2_running", lambda: False)
     monkeypatch.setattr(pov_hud_manager, "load_input_report", lambda _path: {})
     # The lifecycle fixture has synthetic VPK bytes, not a game radio archive.
-    monkeypatch.setattr("app.pov_radio_audio.bind_pov_radio_audio", lambda vpk, **kwargs: vpk)
+    monkeypatch.setattr("app.pov_radio_audio.bind_pov_game_resources", lambda vpk, **kwargs: vpk)
     cs2 = tmp_path / "game/bin/win64/cs2.exe"
     cs2.parent.mkdir(parents=True)
     cs2.write_bytes(b"exe")

@@ -12,6 +12,49 @@ def plan_event_compilation(req: NormalizedRequest) -> list[RecordingSegment]:
         raise ValueError(f"Unsupported request_type: {req.request_type}")
 
 
+def order_grouped_replays(
+    segments: list[RecordingSegment], req: NormalizedRequest
+) -> list[RecordingSegment]:
+    opts = req.options
+    rate = req.demo.tick_rate
+    if req.request_type == RequestType.death_compilation:
+        pre, post = opts.death_compilation_pre_sec, opts.death_compilation_post_sec
+        gap = opts.kill_jump_cut_threshold_sec
+        replay_perspective = Perspective.killer
+    elif req.request_type == RequestType.highlight:
+        pre, post = opts.highlight_pre_sec, opts.highlight_post_sec
+        gap = opts.kill_jump_cut_threshold_sec
+        replay_perspective = Perspective.victim
+    else:
+        pre, post = opts.kill_compilation_pre_sec, opts.kill_compilation_post_sec
+        gap = opts.kill_compilation_jump_cut_threshold_sec
+        replay_perspective = Perspective.victim
+
+    threshold_ticks = int(gap * rate)
+    # Across a cut, only the main shots' tail and lead count, each rounded as in capture.
+    cross_round_ticks = int(post * rate) + int(pre * rate)
+    round_by_tick = {tick: segment.round for segment in segments for tick in segment.anchor_ticks}
+    group_by_tick = {}
+    previous = None
+    group = 0
+    for tick in sorted(round_by_tick):
+        if previous is not None:
+            same_round = round_by_tick[previous] == round_by_tick[tick]
+            interval = tick - previous if same_round else cross_round_ticks
+            if interval > threshold_ticks:
+                group += 1
+        group_by_tick[tick] = group
+        previous = tick
+
+    def playback_order(segment):
+        first = segment.anchor_ticks[0]
+        # A posthumous victim-only shot occupies its original main-shot position.
+        replay = segment.perspective == replay_perspective and not segment.metadata.get("posthumous_kill")
+        return group_by_tick[first], bool(replay), first
+
+    return sorted(segments, key=playback_order)
+
+
 def _plan_kill_compilation(req: NormalizedRequest) -> list[RecordingSegment]:
     tick_rate = req.demo.tick_rate
     opts = req.options
@@ -151,7 +194,9 @@ def _plan_death_compilation(req: NormalizedRequest) -> list[RecordingSegment]:
 
     pre_ticks = int(opts.death_compilation_pre_sec * tick_rate)
     post_ticks = int(opts.death_compilation_post_sec * tick_rate)
-    merge_gap_ticks = int(opts.death_compilation_merge_gap_sec * tick_rate)
+    # Grouped replays use the queue's event-to-event threshold, also used by timeline deaths.
+    gap_sec = opts.kill_jump_cut_threshold_sec if opts.group_killer_replays else opts.death_compilation_merge_gap_sec
+    merge_gap_ticks = int(gap_sec * tick_rate)
 
     first_tick = req.demo.first_tick
     demo_end_tick = req.demo.demo_end_tick
@@ -194,8 +239,7 @@ def _plan_death_compilation(req: NormalizedRequest) -> list[RecordingSegment]:
         prev_event, _, prev_win_end = current_group[-1]
 
         same_round = event.round == prev_event.round
-        # Merge if same round and (windows overlap OR gap <= merge_gap_ticks)
-        gap = win_start - prev_win_end
+        gap = event.tick - prev_event.tick if opts.group_killer_replays else win_start - prev_win_end
 
         if same_round and gap <= merge_gap_ticks:
             current_group.append(item)

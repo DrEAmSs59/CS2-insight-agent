@@ -705,20 +705,49 @@ def _normalize_recording_control(
 def _encode_kill_feedback_events(
     events: list[tuple[int, int, int, int]],
 ) -> str:
-    """Delta-encode ``(tick, attacker_xuid_index, flags, cash_award)``."""
+    """Encode weapon references. The mounted game supplies current kill awards."""
     previous_tick = 0
     encoded: list[str] = []
-    for tick, attacker_index, flags, cash_award in events:
+    for tick, attacker_index, flags, weapon_index in events:
         encoded.append(
             ".".join((
                 _base36(tick - previous_tick),
                 _base36(attacker_index),
                 _base36(int(flags) & 0xFF),
-                _base36(max(0, int(cash_award))),
+                "0",  # Older HUD readers must not interpret a weapon index as dollars.
+                _base36(weapon_index),
             ))
         )
         previous_tick = tick
     return ",".join(encoded)
+
+
+def _kill_economy_changes(parser):
+    # Some stripped demos do not describe server_cvar at all.
+    try:
+        rows = parser.parse_event("server_cvar")
+    except (ValueError, KeyError):
+        return []
+    if not rows or not isinstance(rows, Mapping):
+        return []
+    keys = {"cash_player_killed_enemy_factor": "factor", "mp_playercashawards": "enabled"}
+    changes = []
+    for tick, name, raw in zip(rows.get("tick", ()), rows.get("name", ()), rows.get("value", ())):
+        if name in keys:
+            # Boolean server cvars may be recorded as true/false, not 1/0.
+            # The reward multiplier remains numeric; malformed optional economy
+            # updates must not prevent the whole recording HUD from being built.
+            text = raw.strip().lower() if isinstance(raw, str) else None
+            if name == "mp_playercashawards" and text in {"true", "false"}:
+                value = 1.0 if text == "true" else 0.0
+            else:
+                try:
+                    value = float(raw)
+                except (TypeError, ValueError, OverflowError):
+                    continue
+            if math.isfinite(value) and value >= 0:
+                changes.append((int(tick), keys[name], value))
+    return sorted(changes, key=lambda change: change[0])
 
 
 def _build_kill_feedback_payload(
@@ -727,7 +756,7 @@ def _build_kill_feedback_payload(
 ) -> tuple[list[Any], dict[str, Any]]:
     """Compact POV kill/HS cues and lower-left enemy-kill cash awards."""
     try:
-        rows = parser.parse_event("player_death")
+        rows = parser.parse_event("player_death", player=["team_num"])
     except Exception as exc:  # noqa: BLE001 - demoparser failures vary by demo
         raise DemoVoiceHudError(f"could not parse player_death for kill feedback: {exc}") from exc
     if not isinstance(rows, Mapping):
@@ -739,13 +768,14 @@ def _build_kill_feedback_payload(
     headshots = rows.get("headshot")
     armor_dmg = rows.get("dmg_armor")
     weapons = rows.get("weapon")
-    attacker_teams = rows.get("attackerteam")
-    victim_teams = rows.get("userteam") or rows.get("user_team_num")
+    attacker_teams = rows.get("attacker_team_num") or rows.get("attackerteam")
+    victim_teams = rows.get("user_team_num") or rows.get("userteam")
     if not isinstance(ticks, list) or not isinstance(attackers, list) or not isinstance(victims, list):
         raise DemoVoiceHudError("player_death rows are missing tick/attacker/victim fields")
 
     xuid_table: list[str] = []
     xuid_index: dict[int, int] = {}
+    weapon_indices: dict[str, int] = {}
     events: list[tuple[int, int, int, int]] = []
     count = min(len(ticks), len(attackers), len(victims))
     for i in range(count):
@@ -768,15 +798,19 @@ def _build_kill_feedback_payload(
             armor = _as_int(armor_dmg[i])
             if armor is not None and armor > 0:
                 flags |= 0x2
-        cash_award = _kill_cash_award(
-            weapons[i] if isinstance(weapons, list) and i < len(weapons) else None
-        )
-        if isinstance(attacker_teams, list) and isinstance(victim_teams, list):
-            attacker_team = _as_int(attacker_teams[i]) if i < len(attacker_teams) else None
-            victim_team = _as_int(victim_teams[i]) if i < len(victim_teams) else None
-            if attacker_team in (2, 3) and attacker_team == victim_team:
-                cash_award = 0
-        events.append((tick, xuid_index[attacker], flags, cash_award))
+        weapon = ""
+        if isinstance(weapons, list) and i < len(weapons):
+            weapon = str(weapons[i] or "").strip().lower().removeprefix("weapon_")
+        attacker_team = _as_int(attacker_teams[i]) if isinstance(attacker_teams, list) and i < len(attacker_teams) else None
+        victim_team = _as_int(victim_teams[i]) if isinstance(victim_teams, list) and i < len(victim_teams) else None
+        if attacker_team not in (2, 3) or victim_team not in (2, 3):
+            # Compare teams from the same roster snapshot if event sides are unavailable.
+            attacker_team = roster_by_xuid[attacker][1]
+            victim_team = roster_by_xuid.get(victim, (0, 0))[1]
+        weapon_index = 0
+        if weapon and attacker_team in (2, 3) and victim_team in (2, 3) and attacker_team != victim_team:
+            weapon_index = weapon_indices.setdefault(weapon, len(weapon_indices) + 1)
+        events.append((tick, xuid_index[attacker], flags, weapon_index))
 
     events.sort(key=lambda item: item[0])
     if not events:
@@ -786,6 +820,8 @@ def _build_kill_feedback_payload(
         xuid_table,
         _encode_kill_feedback_events(events),
         int(round(_infer_demo_tick_rate(parser) * 1000.0)),
+        list(weapon_indices),
+        _kill_economy_changes(parser),
     ]
     return payload, {
         "kill_feedback_events": len(events),
@@ -1212,36 +1248,6 @@ def _encode_lower_left_messages(
         )
         previous_tick = event.tick
     return ",".join(encoded)
-
-
-_KILL_CASH_AWARD_BY_WEAPON = {
-    # Current classic-mode weapon kill awards. Unlisted weapons use the
-    # server's cash_player_killed_enemy_default ($300).
-    "awp": 100,
-    "cz75a": 100,
-    "knife": 1500,
-    "bayonet": 1500,
-    "nova": 900,
-    "mag7": 900,
-    "sawedoff": 900,
-    "xm1014": 900,
-    "mac10": 600,
-    "mp9": 600,
-    "mp7": 600,
-    "mp5sd": 600,
-    "ump45": 600,
-    "bizon": 600,
-    "taser": 0,
-}
-
-
-def _kill_cash_award(raw_weapon: Any) -> int:
-    weapon = str(raw_weapon or "").strip().lower()
-    if weapon.startswith("weapon_"):
-        weapon = weapon[7:]
-    if weapon.startswith("knife") or "bayonet" in weapon:
-        return 1500
-    return _KILL_CASH_AWARD_BY_WEAPON.get(weapon, 300)
 
 
 def _build_radio_payload(

@@ -1,3 +1,4 @@
+import { groupedReplayOption, usesGroupedReplays } from "../../utils/groupedCompilationReplays";
 import { AlertTriangle, ChevronDown, ChevronUp, Info, Monitor, Trash2 } from "lucide-react";
 import { BACKEND_DEFAULT_PACING, useRecordingQueue } from "../../stores/recordingQueueStore";
 import { useT } from "../../i18n/useT.js";
@@ -162,15 +163,24 @@ export default function QueueInspectorPanel({
       ? t("queue.noKillerPovReason")
       : t("queue.killerPovRowUnavailable");
 
+  const groupOption = groupedReplayOption(clip);
+  const groupedReplay = usesGroupedReplays(item);
+  const groupDescription = pov.isDeathCompilation ? "queue.povTimingDeathGroupDesc" : "queue.povTimingGroupDesc";
+  const setReplayTiming = (value) => {
+    const timing = { pov_interleaved: value === true };
+    if (groupOption) timing[groupOption] = value === "group";
+    commit(timing);
+  };
   const timingRow = (deaths) => (
-    <SettingsRow indent label={t("queue.povTimingLabel")} description={t(po.pov_interleaved ? "queue.povTimingEachDesc" : "queue.povTimingBatchDesc")}>
+    <SettingsRow indent label={t("queue.povTimingLabel")} description={t(groupedReplay ? groupDescription : po.pov_interleaved ? "queue.povTimingEachDesc" : "queue.povTimingBatchDesc")}>
       <Segmented
         ariaLabel={t("queue.povTimingLabel")}
-        value={Boolean(po.pov_interleaved)}
+        value={groupedReplay ? "group" : Boolean(po.pov_interleaved)}
         disabled={disabled}
-        onChange={(value) => commit({ pov_interleaved: value })}
+        onChange={setReplayTiming}
         options={[
           { value: true, label: t(deaths ? "queue.povTimingEachDeath" : "queue.povTimingEachKill") },
+          ...(groupOption ? [{ value: "group", label: t(deaths ? "queue.povTimingDeathGroup" : "queue.povTimingGroup") }] : []),
           { value: false, label: t(deaths ? "queue.povTimingAfterDeaths" : "queue.povTimingAfterKills") },
         ]}
       />
@@ -237,7 +247,7 @@ export default function QueueInspectorPanel({
         ) : null}
 
         <SettingsGroup title={t("queue.editorPreviewTitle")} description={t("queue.editorPreviewDesc")} padded={false} bodyClassName="overflow-hidden rounded-[10px] border border-cs2-border-subtle bg-cs2-bg-card">
-          <QueuePlanStrip item={item} globalPacing={gp} roundPlan={roundPlan} estimateSec={estSec} />
+          <QueuePlanStrip key={item.id} item={item} globalPacing={gp} roundPlan={roundPlan} estimateSec={estSec} />
         </SettingsGroup>
 
         {roundCompilation ? (

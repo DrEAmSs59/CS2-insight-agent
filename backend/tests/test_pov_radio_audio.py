@@ -1,3 +1,4 @@
+from pathlib import Path
 import copy
 import struct
 
@@ -104,9 +105,11 @@ def test_session_composition_is_repeatable_and_preserves_other_assets(tmp_path, 
     package = write_inline_vpk({VOICE_SCRIPT_PATH: resource, 'unchanged.txt': b'original'})
     (tmp_path / 'pak01_dir.vpk').write_bytes(b'test index')
     (tmp_path / 'radio_audio.js').write_bytes(b'const testRadio = true;')
-    monkeypatch.setattr(radio, '_resources', lambda *args: {radio.STACK_PATH: b'test stack'})
-    first = radio.bind_pov_radio_audio(package, csgo_dir=tmp_path, assets_dir=tmp_path)
-    second = radio.bind_pov_radio_audio(first, csgo_dir=tmp_path, assets_dir=tmp_path)
+    for name in ("kill_awards.js", "radar_carrier.js"):
+        (tmp_path / name).write_bytes((Path(__file__).resolve().parents[2] / "pov" / name).read_bytes())
+    monkeypatch.setattr(radio, '_resources', lambda *args: ({radio.STACK_PATH: b'test stack'}, {}))
+    first = radio.bind_pov_game_resources(package, csgo_dir=tmp_path, assets_dir=tmp_path)
+    second = radio.bind_pov_game_resources(first, csgo_dir=tmp_path, assets_dir=tmp_path)
     entries = read_inline_vpk(second)
     assert entries['unchanged.txt'] == b'original'
     assert entries[radio.STACK_PATH] == b'test stack'

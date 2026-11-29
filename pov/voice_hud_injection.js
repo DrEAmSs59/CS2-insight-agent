@@ -486,31 +486,7 @@
 
     const radarTrack = decodeRadarTrack(encodedRadar);
 
-    function decodeKillFeedbackTrack(raw) {
-        if (!raw || !raw.length || raw.length < 2) {
-            return null;
-        }
-        const xuids = (raw[0] || []).map(function (xuid) { return String(xuid || ""); });
-        const tickRate = Math.max(1, Number(raw[2] || 64000) / 1000);
-        let previousTick = 0;
-        const events = String(raw[1] || "").split(",").filter(Boolean).map(function (token) {
-            const fields = token.split(".");
-            previousTick += parseInt(fields[0], 36) || 0;
-            const flags = parseInt(fields[2], 36) || 0;
-            return {
-                tick: previousTick,
-                attackerXuid: xuids[parseInt(fields[1], 36) || 0] || "",
-                headshot: (flags & 1) !== 0,
-                armor: (flags & 2) !== 0,
-                reward: Math.max(0, parseInt(fields[3], 36) || 0),
-                type: "cash",
-                tickRate: tickRate,
-            };
-        }).filter(function (event) {
-            return event.attackerXuid && event.tick >= 0;
-        });
-        return events.length ? { events: events, tickRate: tickRate } : null;
-    }
+    /*__CS2_INSIGHT_KILL_AWARDS_MODULE__*/
 
     const killFeedbackTrack = decodeKillFeedbackTrack(encodedKillFeedback);
     const killFeedbackEvents = killFeedbackTrack ? killFeedbackTrack.events : null;
@@ -3999,13 +3975,14 @@
             // Older Panorama builds may not expose SetScaling.
         }
 
-        const c4 = $.CreatePanel("Image", marker, "CS2InsightCarrierC4");
+        /* INSIGHT_RADAR_CARRIER_HEADING_V2 */
+        const c4 = $.CreatePanel("Image", rotated, "CS2InsightCarrierC4");
         c4.hittest = false;
         c4.SetImage("s2r://panorama/images/hud/radar/c4_sml_png.vtex");
         c4.style.width = "16px";
         c4.style.height = "12px";
-        c4.style.marginLeft = "-8px";
-        c4.style.marginTop = "-6px";
+        c4.style.horizontalAlign = "center";
+        c4.style.verticalAlign = "center";
         c4.style.zIndex = "6";
         c4.style.imgShadow = "0px 0px 2px 2 #000000";
         c4.visible = false;
@@ -5297,37 +5274,6 @@
 
     function serverEventHtml(event) {
         return radioHtmlSpan("#ef5252", teammateNoticeText(event));
-    }
-
-    function cashAwardEventHtml(event) {
-        let message = "";
-        const token = "#Player_Cash_Award_Killed_Enemy_Generic";
-        try { message = String($.Localize(token) || ""); } catch (errLocalize) {}
-        if (!message || message === token) {
-            message = " Award for neutralizing an enemy: \x06+$%s1\x01";
-        }
-        message = message.replace(/%s1/g, String(Math.max(0, Number(event.reward) || 0)));
-
-        let color = "#edf3f6";
-        let segment = "";
-        const spans = [];
-        function flushSegment() {
-            if (segment) {
-                spans.push(radioHtmlSpan(color, segment));
-                segment = "";
-            }
-        }
-        for (let index = 0; index < message.length; index += 1) {
-            const code = message.charCodeAt(index);
-            if (code > 0 && code < 0x20) {
-                flushSegment();
-                color = code === 0x06 ? "#8df05d" : "#edf3f6";
-            } else {
-                segment += message.charAt(index);
-            }
-        }
-        flushSegment();
-        return spans.join("");
     }
 
     function lowerLeftEventHtml(event) {

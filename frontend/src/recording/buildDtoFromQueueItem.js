@@ -1,3 +1,4 @@
+import { groupedReplayOption, usesGroupedReplays } from "../utils/groupedCompilationReplays";
 import {
   DEFAULT_RECORDING_OPTIONS,
   buildHighlightRecordingRequest,
@@ -88,6 +89,10 @@ export function buildDtoFromQueueItem(item, matchMeta, globalPacing = {}) {
     ...(item.pacing_override || {}),
   });
   const options = pacingOverrideToOptions(mergedPacing);
+  if (usesGroupedReplays(item)) {
+    options[groupedReplayOption(clipData)] = true;
+    options.interleave_pov_pairs = false;
+  }
   // A posthumous victim is the main shot, not an additional replay. Ignore
   // replay flags restored from older queues or inherited from global settings.
   if (posthumousOnly(clipData)) {

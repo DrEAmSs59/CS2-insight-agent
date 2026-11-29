@@ -140,6 +140,8 @@ def main() -> None:
     # Keep the compiled Panorama DATA source deterministic on Windows even when
     # the working tree uses CRLF or a patch leaves mixed line endings.
     injection = INJECTION.read_bytes().replace(b"\r\n", b"\n")
+    from backend.app.pov_kill_awards import award_module
+    injection = injection.replace(b"/*__CS2_INSIGHT_KILL_AWARDS_MODULE__*/", award_module(ROOT / "pov"))
     begin = injection.find(VOICE_DATA_BEGIN)
     end = injection.find(VOICE_DATA_END, begin + len(VOICE_DATA_BEGIN))
     if begin < 0 or end < 0:

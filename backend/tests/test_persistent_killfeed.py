@@ -133,7 +133,7 @@ def test_manager_composes_killfeed_and_restores_game_files(monkeypatch, tmp_path
         assert hud, 'killfeed-only must not parse input tracks'
         return {}
     monkeypatch.setattr(pov_hud_manager, 'load_input_report', input_report)
-    monkeypatch.setattr('app.pov_radio_audio.bind_pov_radio_audio', lambda vpk, **k: vpk)
+    monkeypatch.setattr('app.pov_radio_audio.bind_pov_game_resources', lambda vpk, **k: vpk)
     def stock_icons(path):
         assert path == csgo
         return ICONS

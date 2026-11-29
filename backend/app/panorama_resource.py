@@ -41,3 +41,19 @@ def rewrite_panorama_data(resource: bytes, edit: Callable[[bytes], bytes]) -> by
             offset = struct.unpack_from("<I", resource, other + 4)[0]
             struct.pack_into("<I", rebuilt, other + 4, offset + delta)
     return bytes(rebuilt)
+
+
+def bind_shared_hud_script(data: bytes, begin: bytes, end: bytes, script: bytes) -> bytes:
+    if data.count(begin) != data.count(end) or data.count(begin) > 1:
+        raise ValueError("Invalid shared POV script boundaries")
+    block = begin + b"\n" + script + b"\n" + end
+    if begin in data:
+        start, stop = data.index(begin), data.index(end)
+        if stop < start:
+            raise ValueError("Reversed shared POV script boundaries")
+        return data[:start] + block + data[stop + len(end):]
+
+    anchor = data.rfind(b"\n})();")
+    if anchor < 0 or data[anchor:].strip() != b"})();":
+        raise ValueError("Missing shared HUD context")
+    return data[:anchor] + block + data[anchor:]

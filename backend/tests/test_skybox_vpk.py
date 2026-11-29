@@ -365,6 +365,11 @@ def test_advanced_playback_uses_overpass_map_detected_from_demo(
     monkeypatch,
     tmp_path: Path,
 ) -> None:
+    # Synthetic HUD fixtures have no installed CS2 resources or real Demo header.
+    monkeypatch.setattr("app.pov_radio_audio.bind_pov_game_resources", lambda vpk, **kwargs: vpk)
+    monkeypatch.setattr("app.pov_assist_highlight.bind_pov_assist_highlight", lambda vpk, demo: vpk)
+    monkeypatch.setattr("app.demo_input_policy.demo_disables_player_input", lambda *args, **kwargs: False)
+    monkeypatch.setattr(pov_hud_manager, "load_input_report", lambda path: None)
     monkeypatch.setattr(pov_hud_manager.sys, "platform", "win32")
     monkeypatch.setattr(pov_hud_manager, "is_cs2_running", lambda: False)
     game_root = tmp_path / "game"
@@ -421,6 +426,11 @@ def test_advanced_playback_keeps_hud_and_swaps_detected_map_chroma_child(
     monkeypatch,
     tmp_path: Path,
 ) -> None:
+    # Synthetic HUD fixtures have no installed CS2 resources or real Demo header.
+    monkeypatch.setattr("app.pov_radio_audio.bind_pov_game_resources", lambda vpk, **kwargs: vpk)
+    monkeypatch.setattr("app.pov_assist_highlight.bind_pov_assist_highlight", lambda vpk, demo: vpk)
+    monkeypatch.setattr("app.demo_input_policy.demo_disables_player_input", lambda *args, **kwargs: False)
+    monkeypatch.setattr(pov_hud_manager, "load_input_report", lambda path: None)
     monkeypatch.setattr(pov_hud_manager.sys, "platform", "win32")
     monkeypatch.setattr(pov_hud_manager, "is_cs2_running", lambda: False)
     game_root = tmp_path / "game"

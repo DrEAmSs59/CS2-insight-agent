@@ -174,3 +174,18 @@ Tauri 正式发布复用 `package_portable.ps1` 的 Python staging 能力。
 - [GitHub V2.8.3](https://github.com/DrEAmSs59/CS2-insight-agent/releases/tag/V2.8.3)：正式 latest Release，上传安装包、updater `.sig` 和 `SHA256SUMS`。标签指向实际构建源码提交 `de636e713f5dd7742a8a6e0a8da2320144e91665`，后续发布记录不改变构建来源。
 - R2 与 GitHub 的匿名公开下载均为 109320715 bytes，SHA256 均为 `6a3f32310519525b7fc4745cc3d048ce15eba5c9364837fdcdaa77ed899acbf0`，与已验本地最终包一致。
 - 发布记录只保留公开包身份、校验结果及清单备份；上传凭据未写入仓库或可分发产物。主程序发布不修改 Pro 或 HLAE 通道。
+## Free 2.8.5 发布 · 2026-11-29
+
+普通更新（`normal`），基于 Free develop `cc99a98af65906f22468fb10a24e4edfab29a3f1`。包含所有者追加要求的击杀奖励提示、携带 C4 图标朝向和布尔奖励开关解析修复；技术来源、共享边界和源码回归见 [HUD 维护记录](../../docs/dev-setup.zh-CN.md#hud-维护记录)。
+
+- AnySkin：远端 main `96eebf48595ec184244e7e0975030072b622cbdf`，直接使用上游发布脚本，无旧版别覆盖层；以最终 Agent/Python 白名单重新编译并 UPX 压缩，之后仅重打 NSIS 和更新签名。
+- 安装包：`CS2 Insight Agent_2.8.5_x64-setup.exe`，109,510,485 bytes（104.44 MiB），SHA256 `bf07417b0adc13a75be0936dc0adfefcb5c5acb8058d8120e10d752c42db1f58`。
+- updater 签名 SHA256：`009ba017b4cbecc914ad04e38ae179afd0191c178f7dbd9e5ad3848454fecba5`。已用客户端内置公钥验签；安装包和 Agent 的 ProductVersion/FileVersion 均为 `2.8.5`。本次未配置 Windows Authenticode 签名。
+- 最终 Agent SHA256：`19c32f135075adfa1ae570ec60a70ee49033d2dc486ff48581c5eccfce4c4851`；Python SHA256：`651e2230e6f02b233b46c0f829f08df95864d8155e41802c4609fc4aab45c843`。解析器保持 `0.41.4+cs2insight11` / `demotracer-21f6a9b-insight-cpu1-fixed8`。
+- 最终包解压后，3,630 个资源逐文件哈希一致，主程序 PE 与构建输出一致；包内后端健康接口返回 `ok / 2.8.5`，包内 Skin Core schemas 1/2/3 加密 IPC 与父进程门禁通过。普通版资源边界通过，无 3D 检视器或 HLAE native-runtime。
+- 源码验证：372 项共享 HUD 后端测试、2 项奖励/C4 JavaScript 行为测试、79 项高级播放回归、102 项录制计划检查及 21 项前端队列测试通过。本机已安装游戏的资源绑定覆盖 66 种武器奖励、29 个音频资源，两份普通版模板重复绑定稳定。
+- R2：只发布到 `cs2-insight-agent-updates`。备份旧 `latest.json` / `latest.yml`，安装包保留不覆盖条件，公网下载 SHA256 相符后按 ETag 条件更新两份清单；上传与公网验证均使用两小时超时。首次单请求连接中断后先确认对象不存在、清单仍为 2.8.4，再改用分片上传；未盲重试或改桶。
+- [普通版更新清单](https://pub-7920152f7eff45c19b5a1750e55acd42.r2.dev/latest.json) 已复验为 `version=2.8.5`、`update_mode=normal`，包含所有者六条说明及追加修复的两条说明。`latest.yml` 指向相同安装包，大小和 SHA512 与最终文件一致。
+- [GitHub V2.8.5](https://github.com/DrEAmSs59/CS2-insight-agent/releases/tag/V2.8.5)：正式 latest Release，标签指向实际构建源码 `cc99a98a`。安装包、`.sig` 和 `SHA256SUMS` 三项附件哈希均核对通过；GitHub 将文件名空格规范为点号，校验文件按附件名生成。GitHub 和 R2 的匿名完整下载均与上述最终安装包大小及 SHA256 一致。
+- 验证限制：未执行本次安装/升级、GUI、真实 Demo 改写、OBS 实录或高级播放游戏内验收；不继承旧包实机验收。安装包仍超过本文历史 70 MiB 预算，未以删减现有资源绕过。上传前中止的旧源码候选未发布，其检查结果不用于本包。
+- 本机审计位置（历史证据定位，非开发环境要求）：`D:\release\FREE\packages\2.8.5`；包含精确包、签名、构建及测试日志、公开下载校验、更新清单备份和发布记录，无上传凭据。独立源码/编译目录位于 `D:\release\FREE\work\2.8.5`，原开发工作区的未提交改动保留。

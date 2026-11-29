@@ -645,6 +645,17 @@ def _open_package_bytes(
     return header, tree, entries
 
 
+def read_installed_entry(directory: Path, header: _VpkHeaderValue, entry: _VpkEntryValue) -> bytes:
+    inline = entry.archive_index == _INLINE_ARCHIVE_INDEX
+    archive = directory if inline else directory.with_name(f"{directory.name[:-8]}_{entry.archive_index:03d}.vpk")
+    with archive.open("rb") as stream:
+        stream.seek((header.data_start if inline else 0) + entry.offset)
+        raw = entry.preload + stream.read(entry.length)
+    if len(raw) != len(entry.preload) + entry.length or zlib.crc32(raw) & 0xffffffff != entry.crc32:
+        raise ValueError(f"Installed VPK resource failed integrity check: {entry.path}")
+    return raw
+
+
 def _read_inline_entry(
     stream: BinaryIO,
     header: _VpkHeaderValue,
