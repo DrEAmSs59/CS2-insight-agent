@@ -97,7 +97,7 @@ def test_manager_mounts_assist_for_pov_and_advanced_only_and_restores(monkeypatc
         DemoVoiceHudBuild(vpk_bytes=template, voice_packets=0, speakers=0, intervals=0,
                           location_changes=0, payload_bytes=0, location_parse_failed=False))
     monkeypatch.setattr(pov_hud_manager, 'load_input_report', lambda *a: {})
-    monkeypatch.setattr(pov_radio_audio, 'bind_pov_radio_audio', lambda package, **kwargs: package)
+    monkeypatch.setattr(pov_radio_audio, 'bind_pov_game_resources', lambda package, **kwargs: package)
     events = assist.build_assist_events('demo', parser=Parser())
     monkeypatch.setattr(assist, 'build_assist_events', lambda *a, **k: events)
     def persistent_bind(vpk, **kwargs):

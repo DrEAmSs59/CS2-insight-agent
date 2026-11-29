@@ -1193,11 +1193,11 @@ class PovHudManager:
         if (package_bytes is not None and demo_path is not None
                 and (pov_visuals_enabled or advanced_playback_enabled)
                 and not recording_controller_only):
-            from .pov_radio_audio import bind_pov_radio_audio
+            from .pov_radio_audio import bind_pov_game_resources
             try:
-                package_bytes = bind_pov_radio_audio(package_bytes, csgo_dir=self.get_csgo_dir())
+                package_bytes = bind_pov_game_resources(package_bytes, csgo_dir=self.get_csgo_dir())
             except (ValueError, OSError, KeyError) as exc:
-                raise PovHudError(f"POV 角色喊话过滤资源准备失败：{exc}") from exc
+                raise PovHudError(f"POV 喊话和赏金资源准备失败：{exc}") from exc
         if persistent_killfeed:
             from .persistent_killfeed import bind_persistent_killfeed, killfeed_only_template
             try:

@@ -14,7 +14,6 @@ from app.demo_voice_hud import (
     VOICE_SCRIPT_PATH,
     _advanced_round_starts,
     _build_player_sound_track,
-    _kill_cash_award,
     _radar_can_buy,
     _reconstructed_buy_time_elapsed,
     _weapon_fire_sound_radius,
@@ -828,7 +827,10 @@ def test_checked_in_voice_template_contains_only_an_empty_payload():
     alert_script = entries["panorama/scripts/hud/hudalerts_insight.vjs_c"]
     alert_style = entries["panorama/styles/hud/hudalerts_insight.vcss_c"]
     script = entries[VOICE_SCRIPT_PATH]
-    assert injection_source.replace(b"\r\n", b"\n") in script
+    from app.pov_kill_awards import award_module
+    expanded_source = injection_source.replace(b"\r\n", b"\n").replace(
+        b"/*__CS2_INSIGHT_KILL_AWARDS_MODULE__*/", award_module(template_path.parent))
+    assert expanded_source in script
     start = script.index(VOICE_DATA_BEGIN) + len(VOICE_DATA_BEGIN)
     end = script.index(VOICE_DATA_END)
 
@@ -1478,7 +1480,7 @@ def test_checked_in_voice_template_contains_only_an_empty_payload():
     voice_update_end = script.index(b"function advancedChinese()", voice_update_start)
     assert b"advancedPovVisualsActive" not in script[voice_update_start:voice_update_end]
     assert b'speaker.panel.AddClass("Hidden")' not in script[profile_start:profile_end]
-    assert b"reward: Math.max(0, parseInt(fields[3], 36) || 0)" in script
+    assert b"function installedKillAwardRules()" in script
     assert b"if (radioTrack || (povHudFeaturesEnabled && killFeedbackTrack))" in script
     assert b'join("<br>")' not in script
     assert "﹫".encode() in script
@@ -1497,6 +1499,8 @@ def test_advanced_playback_template_uses_native_hot_switchable_hud_styles():
     entries = read_inline_vpk(template_path.read_bytes())
     script = entries[VOICE_SCRIPT_PATH]
     injection = template_path.with_name("voice_hud_injection.js").read_bytes().replace(b"\r\n", b"\n")
+    from app.pov_kill_awards import award_module
+    injection = injection.replace(b"/*__CS2_INSIGHT_KILL_AWARDS_MODULE__*/", award_module(template_path.parent))
     assert injection in script
     assert struct.unpack_from("<I", script, 0)[0] == len(script)
     block_count = struct.unpack_from("<I", script, 12)[0]
@@ -2654,10 +2658,22 @@ def test_radar_can_buy_bit_clears_outside_zone_and_after_buy_time(monkeypatch):
     assert can_buy_by_tick[40] is False
 
 
-def test_kill_feedback_track_is_appended_at_payload_index_nine():
+@pytest.mark.parametrize("cash_enabled, expected_enabled", [
+    ("false", 0), ("true", 1), (" FALSE ", 0), ("True", 1),
+    ("0", 0), ("1", 1), (False, 0), (True, 1),
+    (None, None), ("", None), ("invalid", None),
+    ("nan", None), ("inf", None), ("-1", None),
+])
+def test_kill_feedback_track_is_appended_at_payload_index_nine(cash_enabled, expected_enabled):
     class _KillParser(_FakeParser):
         @staticmethod
-        def parse_event(name):
+        def parse_event(name, **kwargs):
+            if name == "server_cvar":
+                return {
+                    "tick": [99, 101],
+                    "name": ["mp_playercashawards", "cash_player_killed_enemy_factor"],
+                    "value": [cash_enabled, "0.5"],
+                }
             if name != "player_death":
                 return {"tick": []}
             return {
@@ -2666,6 +2682,9 @@ def test_kill_feedback_track_is_appended_at_payload_index_nine():
                 "user_steamid": [222, 111, 111, 222],
                 "headshot": [True, False, False, True],
                 "dmg_armor": [0, 4, 0, 2],
+                "weapon": ["taser", "ak47", "awp", "mp9"],
+                "attacker_team_num": [2, 3, 2, 2],
+                "user_team_num": [3, 2, 2, 2],
             }
 
     voice_payload, _ = build_voice_payload("match.dem", parser_factory=_KillParser)
@@ -2679,21 +2698,15 @@ def test_kill_feedback_track_is_appended_at_payload_index_nine():
     track = packed[9]
     assert track[0] == ["111", "222"]
     # suicide at tick 140 is dropped; remaining: 100 HS, 120 body+armor, 160 HS+armor
-    assert track[1] == "2s.0.1.8c,k.1.2.8c,14.0.3.8c"
+    assert track[1] == "2s.0.1.0.1,k.1.2.0.2,14.0.3.0.0"
+    assert track[3] == ["taser", "ak47"]  # No bounty for the last team kill.
+    expected_changes = [[101, "factor", 0.5]]
+    if expected_enabled is not None:
+        expected_changes.insert(0, [99, "enabled", expected_enabled])
+    assert track[4] == expected_changes
     assert track[2] == 64_000
     assert stats["kill_feedback_events"] == 3
     assert stats["kill_feedback_parse_failed"] == 0
-
-
-def test_kill_cash_award_matches_classic_weapon_rewards():
-    assert _kill_cash_award("weapon_ak47") == 300
-    assert _kill_cash_award("awp") == 100
-    assert _kill_cash_award("weapon_mac10") == 600
-    assert _kill_cash_award("xm1014") == 900
-    assert _kill_cash_award("knife_karambit") == 1500
-    assert _kill_cash_award("bayonet") == 1500
-    assert _kill_cash_award("taser") == 0
-
 
 def test_radio_track_prefers_native_throws_and_rebuilds_only_missing_rows():
     class _RadioParser(_FakeParser):
@@ -2913,6 +2926,10 @@ def test_radio_track_rebuilds_even_when_demo_contains_native_radio_text(tmp_path
 
 
 def test_pov_manager_installs_generated_voice_package(monkeypatch, tmp_path: Path):
+    # Synthetic HUD fixtures have no installed CS2 resources or real Demo header.
+    monkeypatch.setattr("app.pov_radio_audio.bind_pov_game_resources", lambda vpk, **kwargs: vpk)
+    monkeypatch.setattr("app.pov_assist_highlight.bind_pov_assist_highlight", lambda vpk, demo: vpk)
+    monkeypatch.setattr("app.demo_input_policy.demo_disables_player_input", lambda *args, **kwargs: False)
     monkeypatch.setattr(pov_hud_manager.sys, "platform", "win32")
     monkeypatch.setattr(pov_hud_manager, "is_cs2_running", lambda: False)
 
