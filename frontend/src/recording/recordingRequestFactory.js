@@ -1,4 +1,5 @@
 import { readRoundFacts, selectedRoundFacts, withoutLegacyRoundWindows } from "./roundCompilation";
+import { isStandaloneDefuse } from "./defuseHighlight";
 
 export const DEFAULT_RECORDING_OPTIONS = {
   highlight_pre_sec: 3.0,
@@ -131,10 +132,15 @@ export function buildHighlightRecordingRequest(clipData, queueItem, matchMeta, o
   const targetSpecSlot = clipData.target_spec_slot ?? null;
   const targetPlayer = buildTargetPlayer(queueItem.targetPlayer, queueItem.targetSteamId, targetSpecSlot);
   const nameToSteamId = matchMeta?.nameToSteamId ?? {};
+  const sourceRef = buildSourceRef(clipData, queueItem);
+  const defuse = isStandaloneDefuse(clipData);
+  if (defuse) {
+    sourceRef.defuse_window = { round: clipData.round, start_tick: clipData.start_tick, end_tick: clipData.end_tick };
+  }
   return {
     request_id: newRequestId(),
     request_type: "highlight",
-    source_type: "kill",
+    source_type: defuse ? "defuse" : "kill",
     demo,
     target_player: targetPlayer,
     events: (clipData.kill_ticks || []).map((killTick, i) => {
@@ -155,7 +161,7 @@ export function buildHighlightRecordingRequest(clipData, queueItem, matchMeta, o
     }),
     rounds: [],
     options: mergedOptions,
-    source_ref: buildSourceRef(clipData, queueItem),
+    source_ref: sourceRef,
   };
 }
 

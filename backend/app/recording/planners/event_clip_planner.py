@@ -58,6 +58,16 @@ def _plan_highlight(req: NormalizedRequest) -> list[RecordingSegment]:
     opts = req.options
     tick_rate = req.demo.tick_rate
     first_tick = req.demo.first_tick
+    window = req.source_ref.defuse_window
+    if window is not None and not req.events:
+        return [RecordingSegment(
+            segment_index=0, source_type=SourceType.defuse, perspective=Perspective.main,
+            start_tick=window.start_tick, end_tick=window.end_tick, round=window.round,
+            target_player_name=req.target_player.name, target_steamid64=req.target_player.steamid64,
+            target_spec_slot=req.target_player.spec_slot, is_final_round=_is_final_round(window.round, req),
+            safe_seek_tick=_prepare_seek_tick(window.start_tick, tick_rate, first_tick),
+        )]
+
     _mask = _voice_mask(req)
     _mask_enemy = _voice_mask_enemy(req)
 

@@ -23,6 +23,19 @@ const matchMeta = {
   demo_end_tick: 177_914,
 };
 
+test("queues a saved standalone defuse using its eight-second window even with victim POV enabled", () => {
+  const item = { ...queueItem, pacing_override: { victim_pov: true, pov_interleaved: true },
+    clipData: { category: "highlight", weapon_used: "拆弹器", kill_count: 0, kill_ticks: [],
+      round: 6, start_tick: 32039, end_tick: 32551, target_spec_slot: 12 } };
+  const request = buildDtoFromQueueItem(item, matchMeta);
+  expect(request).toMatchObject({ source_type: "defuse", events: [], target_player: { spec_slot: 12 },
+    source_ref: { defuse_window: { round: 6, start_tick: 32039, end_tick: 32551 } } });
+  expect(estimateItemRecordSeconds(item, {})).toBe(8);
+  const kill = buildDtoFromQueueItem({ ...item, clipData: { ...item.clipData, kill_count: 1, kill_ticks: [31000] } }, matchMeta);
+  expect(kill.source_type).toBe("kill");
+  expect(kill.source_ref).not.toHaveProperty("defuse_window");
+});
+
 
 describe("recording demo EOF metadata", () => {
   test("uses the real MatchMeta EOF and removes legacy panel options", () => {

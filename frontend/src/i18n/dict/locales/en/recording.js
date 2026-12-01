@@ -764,6 +764,7 @@ export default {
   "queue.stripRound": "Round {n}",
   "queue.stripWholeRound": "Round {n} in full",
   "queue.stripClip": "Clip",
+  "queue.stripDefuse": "Defuser POV",
   "queue.stripExpand": "Show {n} more",
   "queue.stripCollapse": "Collapse",
   "queue.stripMyDeath": "My death",

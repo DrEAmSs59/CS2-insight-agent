@@ -4,6 +4,16 @@ import { expect, test } from "vitest";
 import { useLocaleStore } from "../../i18n/localeStore";
 import QueuePlanStrip from "./QueuePlanStrip";
 
+test("a saved standalone defuse shows only the defuser's eight-second POV", () => {
+  useLocaleStore.setState({ locale: "zh", effectiveLocale: "zh" });
+  const item = { clipData: { category: "highlight", weapon_used: "拆弹器", kill_count: 0,
+    kill_ticks: [], start_tick: 32039, end_tick: 32551 }, pacing_override: { victim_pov: true } };
+  render(<QueuePlanStrip item={item} />);
+  const block = screen.getByRole("listitem");
+  expect(block.title).toBe("拆包者视角");
+  expect(block.textContent).toContain("8s");
+});
+
 test.each([
   ["all_kills", "击杀", "killer", "victim", "受害者视角"],
   ["all_deaths", "死亡", "victim", "killer", "击杀者视角"],

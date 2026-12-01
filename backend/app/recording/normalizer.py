@@ -83,7 +83,8 @@ def normalize(dto: RecordingRequestDTO) -> NormalizedRequest:
         RequestType.kill_compilation,
         RequestType.death_compilation,
     }
-    if dto.request_type in types_needing_events and not dto.events:
+    defuse_highlight = dto.request_type == RequestType.highlight and dto.source_ref.defuse_window is not None
+    if dto.request_type in types_needing_events and not dto.events and not defuse_highlight:
         raise NormalizationError(
             f"request_type {dto.request_type.value} requires non-empty events"
         )

@@ -139,6 +139,8 @@ def build_v3_recorded_clip_meta(
     # For event-based types, derive from the events list.
     if dto.rounds:
         source_rounds = sorted(r.round for r in dto.rounds if r.round is not None)
+    elif source_ref.defuse_window is not None and not events:
+        source_rounds = [source_ref.defuse_window.round]
     else:
         source_rounds = sorted({e.round for e in events if e.round})
     first_round = source_rounds[0] if source_rounds else None

@@ -764,6 +764,7 @@ export default {
   "queue.stripRound": "第 {n} 回合",
   "queue.stripWholeRound": "第 {n} 回合完整过程",
   "queue.stripClip": "片段",
+  "queue.stripDefuse": "拆包者视角",
   "queue.stripExpand": "展开余下 {n} 项",
   "queue.stripCollapse": "收起",
   "queue.stripMyDeath": "我的死亡",

@@ -4525,6 +4525,9 @@ def _v3_clip_dict_for_rename(dto: "Any") -> dict:
     kill_count = len(kill_events)
     rounds = getattr(dto, "rounds", None) or []
     round_no = events[0].round if events else (rounds[0].round if rounds else None)
+    defuse_window = getattr(getattr(dto, "source_ref", None), "defuse_window", None)
+    if round_no is None and defuse_window is not None:
+        round_no = defuse_window.round
     request_type = getattr(getattr(dto, "request_type", None), "value", None) or "clip"
     request_id = str(getattr(dto, "request_id", None) or "")
     demo = getattr(dto, "demo", None)
