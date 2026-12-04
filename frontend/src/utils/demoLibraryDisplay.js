@@ -78,26 +78,6 @@ export function rowDateSortTs(it) {
   return Number.isFinite(t) ? t : 0;
 }
 
-/** 入库时间戳（仅信任 added_at，用于排序） */
-export function rowAddedAtTs(it) {
-  const raw = it.added_at;
-  if (raw == null || raw === "") return 0;
-  const t = new Date(typeof raw === "string" ? raw : String(raw)).getTime();
-  return Number.isFinite(t) ? t : 0;
-}
-
-/**
- * Demo 库推荐排序：解析失败(0) → 待处理(1) → 已完成(2)
- * @param {Record<string, unknown>} it
- */
-export function libraryStatusTier(it) {
-  const st = String(it.status ?? "").toLowerCase();
-  if (st === "error") return 0;
-  if (st === "pending" || st === "loaded" || st === "parsing" || st === "running" || st === "processing") return 1;
-  if (st === "done" || st === "parsed") return 2;
-  return 1;
-}
-
 /**
  * @param {Record<string, unknown>} it
  * @returns {Array<string | { key: string, params: Record<string, unknown> }>}
@@ -245,54 +225,5 @@ export function filterByPathAndTags(items, rawQuery) {
       if (tag.params) return Object.values(tag.params).some((v) => String(v).toLowerCase().includes(q));
       return false;
     });
-  });
-}
-
-const SORT_KEYS = new Set(["library", "date", "size", "duration", "rounds", "status", "map", "filename"]);
-
-/**
- * @param {Record<string, unknown>[]} rows
- * @param {string} key
- * @param {'asc'|'desc'} dir
- */
-export function sortDemoRows(rows, key, dir) {
-  if (!SORT_KEYS.has(key)) return [...rows];
-  const mul = dir === "asc" ? 1 : -1;
-  const cmpStr = (a, b) => mul * String(a ?? "").localeCompare(String(b ?? ""), "zh-CN");
-  const cmpNum = (a, b) => mul * ((Number(a) || 0) - (Number(b) || 0));
-  return [...rows].sort((x, y) => {
-    switch (key) {
-      case "library": {
-        const c = libraryStatusTier(x) - libraryStatusTier(y);
-        if (c !== 0) return c;
-        const ad = rowAddedAtTs(y) - rowAddedAtTs(x);
-        return dir === "desc" ? ad : -ad;
-      }
-      case "date":
-        return mul * (rowAddedAtTs(x) - rowAddedAtTs(y));
-      case "size":
-        return cmpNum(x.file_size, y.file_size);
-      case "duration":
-        return cmpNum(x.duration_mins, y.duration_mins);
-      case "rounds": {
-        const rx =
-          x.total_rounds != null && Number.isFinite(Number(x.total_rounds))
-            ? Number(x.total_rounds)
-            : -1;
-        const ry =
-          y.total_rounds != null && Number.isFinite(Number(y.total_rounds))
-            ? Number(y.total_rounds)
-            : -1;
-        return mul * (rx - ry);
-      }
-      case "status":
-        return cmpStr(x.status, y.status);
-      case "map":
-        return cmpStr(x.map_name, y.map_name);
-      case "filename":
-        return cmpStr(x.filename, y.filename);
-      default:
-        return 0;
-    }
   });
 }

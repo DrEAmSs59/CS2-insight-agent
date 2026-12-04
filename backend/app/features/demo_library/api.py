@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from ...app_state import application_state
 from ...databases import demo_db
 from ...demo_compat_service import ensure_demo_compatible
-from ...demo_db import DemoListFilters, utc_now_iso
+from ...demo_db import DemoListFilters, DemoListSort, utc_now_iso
 from ...demo_library_hub import demo_library_hub
 from ...env_utils import load_config
 from ..demo_analysis.inspection import (
@@ -165,6 +165,8 @@ async def list_demos(
 async def list_demos_compact_api(
     limit: int = Query(default=200, ge=1, le=1000),
     offset: int = Query(default=0, ge=0),
+    sort_key: DemoListSort | None = None,
+    sort_dir: Literal["asc", "desc"] = "desc",
     q: Optional[str] = Query(default=None, max_length=200, description="按文件名或库内展示名子串筛选"),
     map_names: Optional[str] = Query(default=None, max_length=4000),
     map_name: Optional[str] = Query(default=None, max_length=200),
@@ -206,6 +208,8 @@ async def list_demos_compact_api(
     rows = await demo_db.list_demos_compact(
         limit=limit,
         offset=offset,
+        sort_key=sort_key,
+        sort_dir=sort_dir,
         name_query=qn,
         filters=filters or None,
     )
@@ -770,6 +774,14 @@ async def batch_ingest_demos(body: BatchIngestBody):
 
 class DemoRemarkPatch(BaseModel):
     remark: str = Field(default="", max_length=2000)
+
+
+@router.get("/api/demos/{demo_id}/remark")
+async def get_demo_remark(demo_id: int):
+    row = await demo_db.get_demo_by_id(demo_id)
+    if row is None:
+        raise HTTPException(404, f"Demo not found: {demo_id}")
+    return {"remark": row["remark"] or ""}
 
 
 @router.patch("/api/demos/{demo_id}/remark")

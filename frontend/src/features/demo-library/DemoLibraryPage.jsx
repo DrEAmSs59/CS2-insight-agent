@@ -15,7 +15,6 @@ import Button from "../../components/ui/Button";
 import {
   applyClientSideDemoFilters,
   filterByPathAndTags,
-  sortDemoRows,
 } from "../../utils/demoLibraryDisplay";
 import { useDemoPlaybackDialog } from "../../hooks/useDemoPlaybackDialog.jsx";
 import { useT } from "../../i18n/useT.js";
@@ -48,8 +47,6 @@ export default function DemoLibraryPage() {
 
   const [viewMode, setViewMode] = useState("grid"); // "grid" | "list"
   const [advancedOpen, setAdvancedOpen] = useState(false);
-  const [sortKey, setSortKey] = useState("library");
-  const [sortDir, setSortDir] = useState("desc");
   const [watchPathsModalOpen, setWatchPathsModalOpen] = useState(false);
   const [ingestModalOpen, setIngestModalOpen] = useState(false);
   const [batchDeleteCount, setBatchDeleteCount] = useState(0);
@@ -135,20 +132,8 @@ export default function DemoLibraryPage() {
     const searchQ = s.librarySearchInput.trim() || s.librarySearchQ;
     let rows = s.demoLibraryItems;
     rows = applyClientSideDemoFilters(rows, s.libraryAdvFilters);
-    rows = filterByPathAndTags(rows, searchQ);
-    return sortDemoRows(rows, sortKey, sortDir);
-  }, [s.demoLibraryItems, s.libraryAdvFilters, s.librarySearchInput, s.librarySearchQ, sortKey, sortDir]);
-
-  const onColumnSort = useCallback((col) => {
-    setSortKey((prevKey) => {
-      if (prevKey !== col) {
-        setSortDir(col === "filename" || col === "map" ? "asc" : "desc");
-        return col;
-      }
-      setSortDir((d) => (d === "asc" ? "desc" : "asc"));
-      return prevKey;
-    });
-  }, []);
+    return filterByPathAndTags(rows, searchQ);
+  }, [s.demoLibraryItems, s.libraryAdvFilters, s.librarySearchInput, s.librarySearchQ]);
 
   const handleSelectVisiblePage = useCallback(() => {
     s.setSelectedLibraryDemoIds((prev) => {
@@ -287,10 +272,9 @@ export default function DemoLibraryPage() {
         onSearchSubmit={() => s.handleLibrarySearchSubmit()}
         libraryAdvFilters={s.libraryAdvFilters}
         setLibraryAdvFilters={s.setLibraryAdvFilters}
-        sortKey={sortKey}
-        sortDir={sortDir}
-        onSortKeyChange={setSortKey}
-        onSortDirChange={setSortDir}
+        sortKey={s.librarySort.key}
+        sortDir={s.librarySort.dir}
+        onSortChange={s.setLibrarySort}
         advancedOpen={advancedOpen}
         onToggleAdvanced={() => setAdvancedOpen((v) => !v)}
         onClearQuickFilters={clearAllFilters}

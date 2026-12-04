@@ -12,10 +12,12 @@ from typing import Any, Iterable, Literal, Optional
 import aiosqlite
 
 from .econ_item_ids import json_safe_item_id
+from .features.demo_library.text_sort import library_text_sort_key
 
 logger = logging.getLogger(__name__)
 
 DemoListFilters = dict[str, Any]
+DemoListSort = Literal["library", "date", "size", "duration", "rounds", "map", "filename"]
 
 _RESULT_SUMMARY_VERSION = 2
 _RESULT_SUMMARY_BACKFILL_BATCH = 100
@@ -334,6 +336,11 @@ class DemoDB:
             await conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_demo_files_status_added_at_id "
                 "ON demo_files(status, added_at DESC, id DESC)",
+            )
+            await conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_demo_files_library_sort ON demo_files("
+                + self._LIBRARY_STATUS_TIER.format(prefix="") + ", "
+                + self._ADDED_TIME.format(prefix="") + " DESC, id DESC)",
             )
             await conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_demo_files_path_nocase ON demo_files(path COLLATE NOCASE)",
@@ -1237,6 +1244,29 @@ class DemoDB:
         "ELSE 4 END ASC, d.id DESC"
     )
 
+    # Recommended library order keeps failed demos first and completed demos last.
+    _LIBRARY_STATUS_TIER = (
+        "CASE lower({prefix}status) WHEN 'error' THEN 0 "
+        "WHEN 'done' THEN 2 WHEN 'parsed' THEN 2 ELSE 1 END"
+    )
+    _ADDED_TIME = "julianday({prefix}added_at)"
+
+    @classmethod
+    def _compact_order_by(cls, key: DemoListSort | None, direction: Literal["asc", "desc"]) -> str:
+        if key is None:
+            return cls._LIST_ORDER_BY
+        column = {
+            "library": cls._LIBRARY_STATUS_TIER.format(prefix="d.") + " ASC, " + cls._ADDED_TIME.format(prefix="d."),
+            "date": cls._ADDED_TIME.format(prefix="d."),
+            "size": "coalesce(d.file_size, 0)",
+            "duration": "coalesce(d.duration_mins, 0)",
+            "rounds": "coalesce(d.total_rounds, -1)",
+            "map": "library_text_sort_key(d.map_name)",
+            "filename": "library_text_sort_key(d.filename)",
+        }[key]
+        order = {"asc": "ASC", "desc": "DESC"}[direction]
+        return f"ORDER BY {column} {order}, d.id DESC"
+
     async def replace_demo_player_stats(
         self,
         demo_id: int,
@@ -1646,6 +1676,8 @@ class DemoDB:
         *,
         name_query: str | None = None,
         filters: DemoListFilters | None = None,
+        sort_key: DemoListSort | None = None,
+        sort_dir: Literal["asc", "desc"] = "desc",
     ) -> list[dict[str, Any]]:
         """Return lightweight list rows without selecting or decoding result_json.
 
@@ -1655,16 +1687,29 @@ class DemoDB:
         """
         f = self._merge_demo_filters(name_query=name_query, filters=filters)
         where_sql, params, need_ps = self._build_demo_filters_sql(f)
-        join_sql = ""
+        page_sql = " LIMIT ? OFFSET ?"
+        order_by = self._compact_order_by(sort_key, sort_dir)
+        text_sort = sort_key in ("map", "filename")
         if need_ps:
-            join_sql = " JOIN demo_player_stats ps ON ps.demo_id = d.id "
+            matching_ids = (
+                "SELECT DISTINCT d.id FROM demo_files d JOIN demo_player_stats ps ON ps.demo_id = d.id "
+                + where_sql
+            )
+            # For text sorts, generate the locale key once per matching demo.
+            # Other sorts can page the deduplicated IDs before reading summaries.
+            if not text_sort:
+                matching_ids += f" {order_by}{page_sql}"
+                page_sql = ""
+            where_sql = f"WHERE d.id IN ({matching_ids})"
         sql = (
             f"{self._COMPACT_LIST_SELECT} FROM demo_files d "
-            f"LEFT JOIN demo_result_summaries rs ON rs.demo_path = d.path {join_sql} {where_sql} "
-            f"{self._LIST_ORDER_BY} LIMIT ? OFFSET ?"
+            f"LEFT JOIN demo_result_summaries rs ON rs.demo_path = d.path {where_sql} "
+            f"{order_by}{page_sql}"
         )
         params_ext = [*params, max(1, int(limit)), max(0, int(offset))]
         async with aiosqlite.connect(self.db_path) as conn:
+            if text_sort:
+                await conn.create_function("library_text_sort_key", 1, library_text_sort_key, deterministic=True)
             conn.row_factory = aiosqlite.Row
             cur = await conn.execute(sql, params_ext)
             rows = await cur.fetchall()

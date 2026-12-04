@@ -621,3 +621,62 @@ def test_batch_detail_isolates_corrupt_result_json(tmp_path: Path):
         assert "损坏的解析结果" in rows[0]["result_error"]
 
     _run(scenario())
+
+
+def test_library_sort_precedes_pagination_for_each_key_and_filtered_rosters(tmp_path: Path):
+    async def scenario():
+        db = DemoDB(tmp_path / "sort.sqlite3")
+        await db.init_db()
+        async with aiosqlite.connect(db.db_path) as conn:
+            await conn.executemany(
+                "INSERT INTO demo_files(id,path,filename,status,added_at,file_size,map_name,duration_mins,total_rounds) "
+                "VALUES(?,?,?,?,?,?,?,?,?)",
+                [
+                    (1, "one", "z.dem", "error", "2026-01-03", 50, "Mirage", 3.5, 10),
+                    (2, "two", "a.dem", "done", "2026-01-01", None, "Dust", None, 0),
+                    (3, "three", "B.dem", "ERROR", "2026-01-01", 50, "Mirage", 1.5, None),
+                    (4, "four", "y.dem", "loaded", "2026-01-02", 12, None, 2.5, 8),
+                    (5, "pending", "0.dem", "pending", "2025-01-01", 0, None, None, None),
+                ],
+            )
+            await conn.executemany(
+                "INSERT INTO demo_player_stats(demo_id,demo_path,player_name,kills,indexed_at) VALUES(?,?,?,?,?)",
+                [(i, str(i), name, 1, "2026-01-01") for i in range(1, 6) for name in ("A", "B")],
+            )
+            await conn.commit()
+            plan = await conn.execute(
+                "EXPLAIN QUERY PLAN SELECT d.id FROM demo_files d WHERE d.status != 'pending' "
+                + db._compact_order_by("library", "desc") + " LIMIT 2"
+            )
+            assert any("idx_demo_files_library_sort" in row[3] for row in await plan.fetchall())
+        cases = {
+            "library": ([3, 1, 4, 2], [1, 3, 4, 2]),
+            "date": ([3, 2, 4, 1], [1, 4, 3, 2]),
+            "size": ([2, 4, 3, 1], [3, 1, 4, 2]),
+            "map": ([4, 2, 3, 1], [3, 1, 2, 4]),
+            "duration": ([2, 3, 4, 1], [1, 4, 3, 2]),
+            "rounds": ([3, 2, 4, 1], [1, 4, 2, 3]),
+            "filename": ([2, 3, 4, 1], [1, 4, 3, 2]),
+        }
+        for key, (ascending, descending) in cases.items():
+            for direction, expected in (("asc", ascending), ("desc", descending)):
+                for filters in (None, {"min_kills": 1}):
+                    for offset in (0, 2, 4):
+                        rows = await db.list_demos_compact(
+                            limit=2, offset=offset, sort_key=key, sort_dir=direction, filters=filters,
+                        )
+                        assert [r["id"] for r in rows] == expected[offset:offset + 2], (key, direction, filters)
+
+        # Pinyin: 阿(a), 波(bo), 陈(chen), 张(zhang); code point order differs.
+        async with aiosqlite.connect(db.db_path) as conn:
+            await conn.executemany(
+                "UPDATE demo_files SET filename = ? WHERE id = ?",
+                [("张.dem", 1), ("阿.dem", 2), ("陈.dem", 3), ("波.dem", 4)],
+            )
+            await conn.commit()
+        expected = [2, 4, 3, 1] if sys.platform == "win32" else [1, 4, 2, 3]
+        for offset in (0, 2):
+            rows = await db.list_demos_compact(limit=2, offset=offset, sort_key="filename", sort_dir="asc")
+            assert [row["id"] for row in rows] == expected[offset:offset + 2]
+
+    _run(scenario())

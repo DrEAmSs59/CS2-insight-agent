@@ -10,8 +10,7 @@ export default function DemoLibraryQueryBar({
   setLibraryAdvFilters,
   sortKey,
   sortDir,
-  onSortKeyChange,
-  onSortDirChange,
+  onSortChange,
   advancedOpen,
   onToggleAdvanced,
   onClearQuickFilters,
@@ -112,8 +111,7 @@ export default function DemoLibraryQueryBar({
             value={sortKey}
             onChange={(e) => {
               const k = e.target.value;
-              onSortKeyChange(k);
-              onSortDirChange(k === "filename" || k === "map" ? "asc" : "desc");
+              onSortChange(k, k === "filename" || k === "map" ? "asc" : "desc");
             }}
             aria-label={t("library.sortAriaLabel")}
           >
@@ -127,7 +125,7 @@ export default function DemoLibraryQueryBar({
             type="button"
             className="rounded-md border border-cs2-border px-2 py-1.5 font-mono text-[11px] font-semibold text-cs2-text-secondary hover:border-cs2-accent/35 hover:text-cs2-text-primary"
             title={sortDir === "asc" ? t("library.sortAscTitle") : t("library.sortDescTitle")}
-            onClick={() => onSortDirChange(sortDir === "asc" ? "desc" : "asc")}
+            onClick={() => onSortChange(sortKey, sortDir === "asc" ? "desc" : "asc")}
           >
             {sortDir === "asc" ? t("library.sortAsc") : t("library.sortDesc")}
           </button>
