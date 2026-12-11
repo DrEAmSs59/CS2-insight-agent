@@ -1,0 +1,399 @@
+.recording-preview-app * { box-sizing: border-box; }
+/* Layout contract: 720 + 24 + 280 = 1024px content; all sections share these rails.
+   Change these tokens, never compensate with negative offsets or spacer columns. */
+.recording-preview-app {
+  --preview-width: 720px;
+  --sidebar-width: 280px;
+  --column-gap: 24px;
+  --panel-padding: 24px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --control-height: 32px;
+  --header-height: 32px;
+  --toolbar-height: 40px;
+  --tab-height: 36px;
+  --capture-mode-width: 156px;
+  --capture-arrow-width: 20px;
+  --thumb-gap: 16px;
+  --thumb-label-height: 24px;
+  --content-width: calc(var(--preview-width) + var(--column-gap) + var(--sidebar-width));
+  --panel-width: calc(var(--content-width) + var(--panel-padding) * 2);
+  --columns: minmax(0, 1fr) var(--sidebar-width);
+}
+.recording-preview-app { font-size: 13px; }
+.recording-preview-app .original-recording-controls > section { display: none; margin-top: 0; }
+.recording-preview-app .original-recording-controls[data-category="camera"] > #preview-camera,
+.recording-preview-app .original-recording-controls[data-category="experimental"] > #preview-experimental,
+.recording-preview-app .original-recording-controls[data-category="scene"] > #preview-scene,
+.recording-preview-app .original-recording-controls[data-category="hud"] > #preview-hud,
+.recording-preview-app .original-recording-controls[data-category="launch"] > #preview-launch { display: block; }
+.recording-preview-app .original-preview-note { font-size: 11px; line-height: 1.7; padding: 12px 16px; color: var(--cs2-text-secondary); }
+.recording-preview-app .original-recording-controls button { border-style: solid; }
+.recording-preview-app .original-recording-controls [role="switch"] { border: none; }
+/* Keep RangeField's shared 6px track, 14px thumb and input chrome intact. */
+.recording-preview-app .original-recording-controls #preview-camera .cs2-data-slider { width: clamp(80px, 18vw, 160px); }
+.recording-preview-app #preview-launch { container: preview-launch / inline-size; }
+.recording-preview-app #preview-launch > div:last-child { display: grid; grid-template-columns: minmax(0, 1fr); }
+.recording-preview-app #preview-launch > div:last-child > div { container: preview-commands / inline-size; align-content: start; padding: 10px 12px; }
+.recording-preview-app #preview-launch > div:last-child > div,
+.recording-preview-app #preview-launch .command-collection,
+.recording-preview-app #preview-launch .command-collection-header,
+.recording-preview-app #preview-launch .command-collection-grid > div,
+.recording-preview-app #preview-launch button { border-width: 0; }
+.recording-preview-app #preview-launch > div:last-child > div + div { border-top: 1px solid var(--cs2-border-subtle); }
+.recording-preview-app #preview-launch .command-collection { background: transparent; }
+.recording-preview-app #preview-launch .command-collection-header { padding: 0 0 8px; }
+.recording-preview-app #preview-launch .command-collection-scroll { padding: 0; max-height: none; overflow: visible; }
+.recording-preview-app #preview-launch input { border: 1px solid var(--cs2-border); background: var(--cs2-bg-input); }
+.recording-preview-app #preview-launch input:focus-visible { outline: 1px solid var(--cs2-accent); outline-offset: 1px; }
+.recording-preview-app #preview-launch .command-add-row { flex-direction: row; flex-wrap: nowrap; align-items: center; }
+.recording-preview-app #preview-launch .command-add-row > button { width: auto; white-space: nowrap; }
+.recording-preview-app #preview-launch .command-add-row > input { width: 0; }
+@container preview-launch (min-width: 760px) {
+  .recording-preview-app #preview-launch > div:last-child { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .recording-preview-app #preview-launch > div:last-child > div + div { border-top: 0; border-left: 1px solid var(--cs2-border-subtle); }
+}
+@container preview-commands (min-width: 420px) {
+  .recording-preview-app #preview-launch .command-collection-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .recording-preview-app #preview-launch .command-collection-header { flex-direction: row; align-items: center; }
+}
+.recording-preview-app .target-name-sample { position: absolute; left: 640px; top: 510px; width: 400px; text-align: center; font-size: 18px; color: #ed5555; text-shadow: 0 1px 3px #000; }
+.recording-preview-app .grenade-pip-sample { position: absolute; left: 32px; bottom: 72px; width: 530px; height: 284px; overflow: hidden; border-radius: 8px; background: #14171c; z-index: 5; }
+.recording-preview-app .grenade-pip-sample > img { width: 100%; height: 100%; object-fit: cover; }
+.recording-preview-app .grenade-pip-sample > span { position: absolute; left: 7px; top: 5px; padding: 4px; color: white; background: #000a; font-size: 16px; }
+.recording-preview-app .demo-playback-sample { position: absolute; inset: auto 0 0; height: 86px; z-index: 9; }
+.recording-preview-app .demo-playback-sample > img { display: block; width: 100%; height: 100%; }
+.recording-preview-app .demo-observed-name { position: absolute; left: 56%; top: 55%; width: 10%; height: 32%; display: grid; place-items: center; overflow: hidden; background: #242629; color: #b5d1e4; font-size: 14px; font-weight: 400; }
+.recording-preview-app .grenade-trajectory-reference { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.recording-preview-app .camera-sky { mask-size: 100% 100%; mask-repeat: no-repeat; -webkit-mask-size: 100% 100%; -webkit-mask-repeat: no-repeat; }
+.recording-preview-app .camera-reference-note { position: absolute; top: 210px; left: 50%; transform: translateX(-50%); padding: 8px 14px; background: #202020d9; color: #ddd; font-size: 16px; }
+.recording-preview-app .camera-xray { filter: drop-shadow(0 0 1px #6cb7ff); }
+.recording-preview-app { font-family: Inter, "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif; color: var(--cs2-text-primary); background: var(--cs2-bg-page); font-synthesis: none; font-size: 13px; color-scheme: inherit; }
+.recording-preview-app { margin: 0; }
+.recording-preview-app .layout-inspector button, .recording-preview-app .layout-inspector input, .recording-preview-app .layout-inspector select { font: inherit; }
+.recording-preview-app button, .recording-preview-app a, .recording-preview-app input, .recording-preview-app select { -webkit-tap-highlight-color: transparent; }
+.recording-preview-app button { cursor: pointer; color: inherit; }
+.recording-preview-app button:disabled { cursor: not-allowed; opacity: .35; }
+.recording-preview-app button:focus-visible, .recording-preview-app a:focus-visible, .recording-preview-app .layout-inspector input:focus-visible, .recording-preview-app .layout-inspector select:focus-visible { outline: 2px solid var(--cs2-accent); outline-offset: 4px; }
+.recording-preview-app button { border: 0; }
+.recording-preview-app input[type="checkbox"] { accent-color: var(--cs2-accent); }
+.recording-preview-app .layout-inspector select, .recording-preview-app .layout-inspector input[type="number"] { background: var(--cs2-bg-input); border: 1px solid var(--cs2-border); border-radius: 6px; color: var(--cs2-text-primary); padding: 9px 10px; }
+.recording-preview-app .game-stage { width: 1680px; height: 1050px; transform-origin: top left; position: absolute; color: #69ff35; font-family: "Arial Narrow", "Microsoft YaHei", Arial, sans-serif; font-weight: 700; }
+.recording-preview-app .scene-background { position: absolute; width: 100%; height: 100%; object-fit: cover; user-select: none; pointer-events: none; }
+.recording-preview-app .camera-preview { position: absolute; inset: 0; overflow: hidden; background: #262b30; }
+.recording-preview-app .camera-world, .recording-preview-app .camera-viewmodel { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; user-select: none; }
+.recording-preview-app .camera-world[hidden] { display: none; }
+.recording-preview-app .camera-world { max-width: none; transform-origin: center; }
+.recording-preview-app .camera-preview-status { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 16px; background: #111a; color: #eee; font-size: 24px; }
+.recording-preview-app .camera-preview-status button { padding: 8px 16px; border: 1px solid #ac854b; border-radius: 6px; color: #fff; background: #594122; }
+.recording-preview-app .game-crosshair { position: absolute; left: 830px; top: 511px; font-size: 21px; line-height: 22px; color: #47ff38; font-weight: 400; }
+.recording-preview-app .hud-item { position: absolute; transform-origin: top left; user-select: none; z-index: 3; }
+.recording-preview-app .hud-item > * { pointer-events: none; }
+.recording-preview-app .hud-item.editable { cursor: grab; touch-action: none; outline: 2px dashed transparent; }
+.recording-preview-app .hud-item.editable:hover { outline-color: #ffb554aa; background: #e79a2910; }
+.recording-preview-app .hud-item.selected { outline: 3px solid #f4aa49; z-index: 8; background: #e79a2910; }
+.recording-preview-app .hud-item.selected:active { cursor: grabbing; }
+.recording-preview-app .selection-label { position: absolute; bottom: calc(100% + 5px); left: -3px; background: #e6a049; color: #18140e; font-family: "Microsoft YaHei", sans-serif; font-size: 18px; padding: 5px 10px; border-radius: 3px 3px 0 0; font-weight: 600; display: flex; align-items: center; gap: 9px; white-space: nowrap; }
+.recording-preview-app .hud-topbar .selection-label, .recording-preview-app .hud-radar .selection-label { bottom: auto; top: 100%; }
+.recording-preview-app .game-avatar { width: 49px; height: 50px; display: block; flex-shrink: 0; }
+.recording-preview-app .radar-image { width: 208px; height: 208px; display: block; border: 1px solid #6cff36; border-radius: 50%; opacity: .85; }
+.recording-preview-app .demo-radar .radar-image { width: 240px; height: 240px; border-radius: 0; opacity: 1; overflow: hidden; }
+.recording-preview-app .demo-radar .location { margin-top: 8px; }
+.recording-preview-app .demo-topbar .player-card { background: linear-gradient(#20252e45, #20252e80 80%, transparent); padding-bottom: 5px; }
+.recording-preview-app .demo-topbar .observed-player { background: linear-gradient(#9bdff58c, #6dc9e79c); border-radius: 0 0 8px 8px; box-shadow: inset 0 0 0 1px #c5eeff8a; }
+.recording-preview-app .demo-topbar .team-portraits .player-name { font-size: 11px; line-height: 13px; margin: 0 0 2px; color: #dfd5a6; }
+.recording-preview-app .demo-topbar .team-portraits:first-child .player-name { color: #bddeee; }
+.recording-preview-app .player-details { text-align: center; }
+.recording-preview-app .player-hp { height: 14px; line-height: 14px; position: relative; isolation: isolate; color: #222; font-size: 12px; text-align: left; padding-left: 3px; background: #3b3c40; margin-top: 3px; }
+.recording-preview-app .player-hp > span { position: absolute; inset: 0 auto 0 0; background: #f3f3f0; z-index: -1; }
+.recording-preview-app .player-money { display: block; font-size: 15px; line-height: 18px; margin-top: 14px; color: white; text-shadow: 0 1px 2px #000a; }
+.recording-preview-app .player-details > .game-weapon { width: 47px; height: 17px; display: block; margin: 2px auto; }
+.recording-preview-app .player-utilities { height: 24px; display: flex; justify-content: center; gap: 2px; align-items: center; }
+.recording-preview-app .player-utilities .game-weapon { width: 11px; height: 19px; }
+.recording-preview-app .player-details > .player-armor { width: 14px; height: 17px; }
+.recording-preview-app .spectator-hints { text-align: center; font-size: 9px; font-weight: 400; line-height: 13px; color: #e9e9e6; text-shadow: 0 1px 2px #111; white-space: nowrap; }
+.recording-preview-app .location { text-align: center; margin-top: 21px; font-size: 20px; text-shadow: 0 1px 3px #0008; }
+.recording-preview-app .game-topbar { display: flex; justify-content: space-between; align-items: flex-start; gap: 6px; color: #e9ebed; }
+.recording-preview-app .team-portraits { display: flex; gap: 5px; }
+.recording-preview-app .team-portraits > div { width: 50px; text-align: center; }
+.recording-preview-app .team-portraits small { display: block; font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 1px 2px #000; margin-top: 3px; }
+.recording-preview-app .round-score { min-width: 73px; text-align: center; background: linear-gradient(#172331a8, transparent); }
+.recording-preview-app .round-score strong { font-size: 28px; display: block; line-height: 32px; background: #20242b8a; }
+.recording-preview-app .round-score span { display: flex; justify-content: space-evenly; margin: 4px 0; font-size: 25px; }
+.recording-preview-app .round-score span b:first-child { color: #b5d5e9; }
+.recording-preview-app .round-score span b:last-child { color: #e3d293; }
+.recording-preview-app .round-score small { font-size: 13px; }
+.recording-preview-app .game-topbar.numeric { width: 174px; margin: auto; gap: 2px; }
+.recording-preview-app .numeric .team-portraits { width: 48px; min-height: 70px; justify-content: center; background: linear-gradient(#18232dd9, transparent); text-align: center; }
+.recording-preview-app .numeric .team-portraits b { font-size: 38px; color: #c1e0ed; }
+.recording-preview-app .numeric .team-portraits:last-child b { color: #e5d49b; }
+.recording-preview-app .numeric .team-portraits small { font-size: 12px; margin-top: 0; font-weight: 400; color: #b9c0c5; }
+.recording-preview-app .killfeed-lines { display: flex; flex-direction: column; gap: 6px; align-items: flex-end; }
+.recording-preview-app .killfeed-lines > div { display: flex; align-items: center; justify-content: flex-end; gap: 12px; background: #17191cd6; border: 2px solid #313238aa; border-radius: 4px; padding: 5px 12px; min-height: 34px; color: white; font-size: 17px; box-shadow: 0 2px 4px #0002; }
+.recording-preview-app .killfeed-lines > div.latest { border-color: #a34137; }
+.recording-preview-app .killfeed-lines .ct { color: #a2c4f0; }.recording-preview-app .killfeed-lines .terrorist { color: #e3c875; }
+.recording-preview-app .game-weapon { width: 85px; height: 29px; object-fit: contain; filter: brightness(0) invert(1); }
+.recording-preview-app .killfeed-lines .game-weapon { width: 62px; height: 23px; }
+.recording-preview-app .headshot { color: #ebebeb; font-size: 24px; }
+.recording-preview-app .game-money { font-size: 38px; text-shadow: 0 1px 3px #334922; white-space: nowrap; }
+.recording-preview-app .game-money small { font-size: 30px; margin-left: 8px; }
+.recording-preview-app .game-health { position: relative; display: flex; align-items: center; gap: 7px; }
+.recording-preview-app .game-health strong, .recording-preview-app .game-ammo strong { font-size: 42px; line-height: 46px; border-bottom: 4px solid #6cff36; }
+.recording-preview-app .game-health .armor { font-size: 18px; border: 2px solid #70ff40; border-radius: 4px 4px 13px 13px; padding: 7px 2px; }
+.recording-preview-app .game-health i { position: absolute; left: 75px; right: 0; height: 4px; background: #b53e3c; bottom: -1px; }
+.recording-preview-app .game-ammo { display: flex; align-items: center; gap: 16px; }.recording-preview-app .game-ammo small { font-size: 23px; }
+.recording-preview-app .game-equipment { text-align: right; height: 100%; display: grid; grid-template-rows: repeat(4, 1fr); }
+.recording-preview-app .game-equipment > div { position: relative; padding: 9px 20px 0 0; }
+.recording-preview-app .game-equipment .game-weapon { display: block; margin-left: auto; object-position: right center; filter: brightness(0) saturate(100%) invert(87%) sepia(86%) saturate(1573%) hue-rotate(36deg) brightness(108%) contrast(103%); width: 126px; height: 34px; }
+.recording-preview-app .game-equipment > div:nth-child(2) .game-weapon { width: 70px; }
+.recording-preview-app .game-equipment > div:nth-child(3) .game-weapon { width: 90px; }
+.recording-preview-app .game-equipment small { position: absolute; right: 0; top: 0; color: white; font-size: 13px; line-height: 16px; text-shadow: 0 1px 2px #000; }
+.recording-preview-app .game-equipment span { display: block; white-space: nowrap; font-size: 12px; line-height: 19px; color: #fff; text-shadow: 0 1px 2px #000; }
+.recording-preview-app .game-equipment .grenades { display: flex; align-items: flex-start; justify-content: flex-end; gap: 18px; padding-top: 15px; }
+.recording-preview-app .game-equipment .grenades .game-weapon { width: 25px; height: 32px; margin-left: 0; }
+.recording-preview-app .pov-identity { display: flex; align-items: center; gap: 0; height: 75px; }
+.recording-preview-app .pov-identity span { height: 1px; background: #74ce63; flex: 1; }
+.recording-preview-app .pov-identity > svg { width: 64px; height: 64px; }
+.recording-preview-app .pov-identity b { height: 62px; width: 62px; border: 3px solid #a2d5ec; background: #527c9099; color: #b5e5fa; display: grid; place-items: center; font-size: 43px; border-radius: 50%; box-shadow: 0 0 0 2px #335b7188; }
+.recording-preview-app .spectator-card { position: relative; display: grid; grid-template-columns: 1fr 64px 1fr; align-items: center; height: 72px; background: linear-gradient(90deg,#23272288,#232722b3,#23272288); padding: 3px 11px; border-left: 1px solid #6cff36; border-right: 1px solid #6cff36; font-size: 14px; }
+.recording-preview-app .spectator-card > b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recording-preview-app .spectator-card .game-avatar { border: 2px solid #bee5ff; border-radius: 50%; width: 58px; height: 58px; justify-self: center; }
+.recording-preview-app .spectator-card > span { color: #eee; font-size: 14px; text-align: right; line-height: 17px; }
+.recording-preview-app .spectator-card small { display: block; color: #da87ec; font-size: 12px; margin-top: 3px; }
+.recording-preview-app .game-chat { color: #fff; font-size: 15px; text-shadow: 0 1px 3px #000; line-height: 1.55; }.recording-preview-app .game-chat p { margin: 0; }.recording-preview-app .game-chat span { color: #b0c7ff; }.recording-preview-app .game-chat em { color: #e99a43; font-style: normal; }
+.recording-preview-app .game-voice { display: flex; align-items: center; gap: 8px; font-size: 15px; text-shadow: 0 1px 2px black; }.recording-preview-app .game-voice svg:first-child { color: #fff; }.recording-preview-app .game-voice .game-avatar { width: 23px; height: 23px; }.recording-preview-app .game-voice b { color: #e2ce5f; }
+.recording-preview-app .game-voice-list { display: flex; flex-direction: column; gap: 2px; }
+.recording-preview-app .game-voice span { display: flex; align-items: baseline; gap: 3px; }
+.recording-preview-app .game-voice.friendly b { color: #729bdd; }.recording-preview-app .game-voice.enemy b { color: #e0b756; }
+.recording-preview-app .game-voice small { color: #69ff35; font-size: 14px; font-weight: 400; }
+.recording-preview-app .game-voice i { color: #b53da9; font-size: 11px; font-style: normal; }.recording-preview-app .game-voice.enemy i { color: #e9a547; }
+.recording-preview-app .game-stats { display: flex; justify-content: space-between; font-size: 23px; text-shadow: 0 1px 3px #0008; font-family: "Arial Narrow", monospace; }
+.recording-preview-app .input-visual { display: flex; gap: 22px; align-items: flex-end; height: 150px; }.recording-preview-app .keys { width: 222px; }.recording-preview-app .key-row { display: flex; gap: 4px; margin-bottom: 4px; }.recording-preview-app .key-row i { height: 33px; min-width: 37px; display: grid; place-items: center; border-radius: 5px; background: #272d37d4; border: 1px solid #aab0bc35; color: #a6abb4; font: 700 18px Arial, sans-serif; }.recording-preview-app .key-row .wide { width: 57px; font-size: 12px; }.recording-preview-app .key-row .space { width: 160px; font-size: 12px; }.recording-preview-app .key-row.numbers { margin-left: 61px; }.recording-preview-app .key-row.letters { margin-left: 102px; }.recording-preview-app .key-row .pressed { background: #d98b27; color: white; border-color: #f9bd6d; }.recording-preview-app .mouse-visual { width: 77px; height: 111px; border-radius: 45px 45px 25px 25px; background: #252a33df; position: relative; overflow: hidden; margin-bottom: 2px; border: 1px solid #83899544; }.recording-preview-app .mouse-visual:before { content: ''; position: absolute; left: 50%; height: 43px; border-left: 1px solid #59606b; }.recording-preview-app .mouse-visual span { position: absolute; top: 43px; width: 100%; border-top: 1px solid #59606b; }.recording-preview-app .mouse-visual svg { position: absolute; inset: 0; width: 100%; height: 100%; stroke: #f29b32; fill: none; stroke-width: 1.5; }
+.recording-preview-app .hud-scoreboard { z-index: 7; }
+.recording-preview-app .game-scoreboard { display: block; width: 100%; height: 100%; overflow: visible; font-family: "Arial Narrow", "Microsoft YaHei", sans-serif; font-weight: 400; }
+.recording-preview-app .game-scoreboard .scoreboard-heading { fill: #b5b7ad; font-size: 20px; font-weight: 700; }
+.recording-preview-app .game-scoreboard .scoreboard-time { fill: #a5a69d; font-size: 16px; letter-spacing: 1px; }
+.recording-preview-app .game-scoreboard .scoreboard-heading-cell { fill: #d0d1c8; font-size: 16px; }
+.recording-preview-app .game-scoreboard .scoreboard-score { font-family: "Arial Narrow", Arial, sans-serif; font-size: 68px; font-weight: 700; paint-order: stroke; stroke: #1119; stroke-width: 2px; }
+.recording-preview-app .game-scoreboard .scoreboard-team-label { font-size: 17px; }
+.recording-preview-app .game-scoreboard .scoreboard-alive { fill: #979a91; font-size: 18px; }
+.recording-preview-app .game-scoreboard .scoreboard-ping { fill: #a0a39b; font-size: 16px; }
+.recording-preview-app .game-scoreboard .scoreboard-player-name { font-size: 18px; font-weight: 600; }
+.recording-preview-app .game-scoreboard .scoreboard-value { font-size: 18px; }
+.recording-preview-app .game-scoreboard .scoreboard-halves { fill: #d0d1c6; font-size: 17px; }
+.recording-preview-app .game-scoreboard .scoreboard-round-history { fill: #b6b8ae; font-size: 11px; }
+.recording-preview-app .game-scoreboard .scoreboard-loss { fill: #d0d1c6; font-size: 16px; }
+.recording-preview-app .game-scoreboard .scoreboard-footer { fill: #b2b4aa; font-size: 10px; }
+.recording-preview-app .xray-players { position: absolute; inset: 0; pointer-events: none; }
+.recording-preview-app .death-background { position: absolute; inset: 0; background: #000; z-index: 1; }.recording-preview-app .death-banner { position: absolute; left: 568px; top: 525px; width: 545px; height: 78px; background: #a58b73d9; z-index: 4; display: flex; align-items: center; gap: 20px; color: #e4d6c4; }.recording-preview-app .death-banner .game-avatar { width: 78px; height: 78px; }.recording-preview-app .death-banner strong { font-size: 23px; }.recording-preview-app .death-banner p { font-size: 16px; color: #ed5949; margin: 7px 0 0; }.recording-preview-app .death-banner .game-weapon { margin-left: auto; margin-right: 15px; width: 100px; }
+.recording-preview-app .flash-overlay { position: absolute; inset: 0; background: white; z-index: 20; pointer-events: none; animation: flash-fade 2.2s ease-out forwards; }@keyframes flash-fade { 0%, 25% { opacity: var(--flash-opacity); } 100% { opacity: 0; } }
+
+.recording-preview-app .prototype-note { font-size: 10px; color: var(--cs2-text-muted); line-height: 1.8; margin: 13px 0 0; }.recording-preview-app .sidebar-description { color: var(--cs2-text-secondary); font-size: 11px; line-height: 1.8; margin: -2px 0 15px; }.recording-preview-app .field-label { display: block; color: var(--cs2-text-secondary); font-size: 11px; margin-bottom: 7px; }.recording-preview-app .layout-inspector select { width: 100%; font-size: 12px; }.recording-preview-app .inspector-label { display: flex; justify-content: space-between; margin: 19px 0 6px; font-size: 11px; }.recording-preview-app .inspector-label b { color: var(--cs2-accent); font-weight: 500; }.recording-preview-app .layout-inspector input[type="range"] { width: 100%; }.recording-preview-app .coordinates { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; margin: 14px 0; }.recording-preview-app .coordinates label { display: flex; align-items: center; gap: 6px; color: var(--cs2-text-muted); font-size: 11px; }.recording-preview-app .coordinates input { width: 100%; min-width: 0; padding: 7px 5px; font-size: 11px; }.recording-preview-app .inspector-action { background: var(--cs2-bg-input); border: 1px solid var(--cs2-border); border-radius: 5px; display: flex; justify-content: center; align-items: center; gap: 9px; font-size: 11px; padding: 8px; width: 100%; margin-top: 7px; }.recording-preview-app .inspector-note { background: var(--cs2-amber-surface); padding: 8px; border: 1px solid var(--cs2-amber-border); border-radius: 4px; font-size: 10px; color: var(--cs2-amber-on-surface); line-height: 1.6; }.recording-preview-app .layout-tip { display: flex; gap: 8px; align-items: center; color: var(--cs2-text-muted); margin-top: 15px; }.recording-preview-app .layout-tip p { font-size: 10px; line-height: 1.9; margin: 0; }.recording-preview-app .layout-tip small { color: var(--cs2-text-muted); font-size: 9px; }
+
+.recording-preview-app .primary-button, .recording-preview-app .secondary-button { display: flex; align-items: center; gap: 8px; padding: 10px 17px; border-radius: 6px; font-size: 12px; }.recording-preview-app .primary-button { background: var(--cs2-accent); color: var(--cs2-text-on-accent); border: 1px solid var(--cs2-accent); font-weight: 600; }.recording-preview-app .secondary-button { background: var(--cs2-bg-input); border: 1px solid var(--cs2-border); color: var(--cs2-text-secondary); }.recording-preview-app .primary-button:hover { background: var(--cs2-accent-light); }.recording-preview-app .secondary-button:hover { background: var(--cs2-bg-hover); }.recording-preview-app .toast { position: fixed; z-index: 50; bottom: 87px; left: 50%; transform: translateX(-50%); background: var(--cs2-bg-elevated); border: 1px solid var(--cs2-border); color: var(--cs2-text-primary); border-radius: 8px; padding: 13px 20px; display: flex; align-items: center; gap: 10px; box-shadow: var(--cs2-shadow-lg); }.recording-preview-app .toast svg { color: var(--cs2-accent); }
+
+/* Page, header and main use the same two-column grid. */
+.recording-preview-app { margin: 0; background: var(--cs2-bg-page); }
+.recording-preview-app { width: min(var(--panel-width), calc(100% - var(--space-6) * 2)); max-width: none; margin: var(--space-6) auto; padding: var(--panel-padding); border-radius: 10px; background: var(--cs2-bg-card); box-shadow: var(--cs2-shadow-lg); }
+.recording-preview-app .page-header, .recording-preview-app > main { display: grid; grid-template-columns: var(--columns); column-gap: var(--column-gap); align-items: start; }
+.recording-preview-app .page-header { min-height: var(--header-height); margin-bottom: var(--space-4); align-items: center; }
+.recording-preview-app .header-primary, .recording-preview-app .header-secondary { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-width: 0; min-height: var(--header-height); }
+.recording-preview-app .page-title h1 { display: flex; align-items: center; gap: var(--space-3); margin: 0; font-size: 18px; font-weight: 650; line-height: 24px; }
+.recording-preview-app .page-title h1 span { border: 1px solid var(--cs2-amber-border); border-radius: 4px; padding: 2px 6px; font-size: 10px; font-weight: 400; color: var(--cs2-amber-on-surface); line-height: 16px; }
+.recording-preview-app .editor-toggle { display: flex; align-items: center; gap: var(--space-2); font-size: 12px; color: var(--cs2-text-secondary); }
+.recording-preview-app .editor-toggle > svg { color: var(--cs2-accent); }
+.recording-preview-app .preset-actions { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.recording-preview-app .back-link { display: grid; place-items: center; width: var(--control-height); height: var(--control-height); flex-shrink: 0; color: var(--cs2-text-secondary); text-decoration: none; }
+.recording-preview-app > main { row-gap: var(--space-4); }
+.recording-preview-app .preview-shell, .recording-preview-app .preview-grid { display: contents; }
+.recording-preview-app .viewport-column { grid-column: 1; grid-row: 1; min-width: 0; padding: 0; }
+.recording-preview-app .viewport-frame { width: 100%; aspect-ratio: 16 / 9; display: flex; align-items: center; justify-content: center; margin: 0; border: 0; border-radius: 0; overflow: hidden; background: #000; }
+.recording-preview-app .viewport-host { width: 100%; aspect-ratio: 16 / 9; position: relative; overflow: hidden; }
+.recording-preview-app .game-stage { height: 945px; }
+.recording-preview-app .reference-overlay { position: absolute; top: 0; height: 945px; pointer-events: none; }
+.recording-preview-app .game-crosshair { left: calc(50% - 10px); }
+.recording-preview-app .game-crosshair { left: 50%; top: 50%; transform: translate(-50%, -50%); }
+.recording-preview-app svg.game-crosshair { pointer-events: none; }
+.recording-preview-app .crosshair-presets { display: flex; align-items: center; gap: 20px; padding: 12px 14px; margin-bottom: 12px; border: 1px solid var(--cs2-border); border-radius: 10px; }
+.recording-preview-app .crosshair-heading { display: flex; flex: 1; align-items: center; justify-content: space-between; gap: 12px; font-size: 12px; }
+.recording-preview-app .crosshair-colors { display: flex; flex-wrap: wrap; justify-content: flex-end; max-width: 100%; gap: 6px; }
+@media (max-width: 640px) { .recording-preview-app .crosshair-presets { flex-direction: column; align-items: stretch; } .recording-preview-app .crosshair-colors { width: 100%; } }
+.recording-preview-app .crosshair-colors button { display: flex; align-items: center; justify-content: center; gap: 5px; min-height: 30px; padding: 4px 8px; background: var(--cs2-bg-input); color: var(--cs2-text-primary); border: 1px solid var(--cs2-border); border-radius: 5px; font-size: 11px; white-space: nowrap; }
+.recording-preview-app .crosshair-colors button[aria-checked="true"] { border-color: var(--cs2-accent); background: var(--cs2-amber-surface); }
+.recording-preview-app .crosshair-swatch { display: flex; align-items: center; justify-content: center; width: 20px; height: 20px; background: #303438; border-radius: 3px; }
+.recording-preview-app .target-name-sample { top: 54%; }
+.recording-preview-app .death-banner { top: 50%; left: calc(50% - 272.5px); }
+.recording-preview-app .scene-tools { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: var(--space-2); min-height: var(--toolbar-height); padding: 0; font-size: 10px; color: var(--cs2-text-muted); }
+.recording-preview-app .scene-tools > div { display: flex; align-items: center; gap: var(--space-1); margin-left: auto; }
+.recording-preview-app .scene-tools button { height: 28px; padding: 0 8px; border: 1px solid var(--cs2-border); border-radius: 4px; font-size: 11px; color: var(--cs2-text-secondary); background: var(--cs2-bg-input); white-space: nowrap; }
+.recording-preview-app .scene-tools button.active { color: var(--cs2-accent); border-color: var(--cs2-accent); background: var(--cs2-accent-soft); }
+.recording-preview-app .scene-tools .skybox-preview-trigger { display: inline-flex; align-items: center; gap: 6px; margin-right: auto; }
+.recording-preview-app .skybox-preview-dialog { width: min(1000px, calc(100vw - 32px)); max-height: calc(100vh - 40px); margin: auto; padding: 0; border: 1px solid var(--cs2-border); border-radius: 10px; background: var(--cs2-bg-card); color: var(--cs2-text-primary); box-shadow: var(--cs2-shadow-lg); }
+.recording-preview-app .skybox-preview-dialog::backdrop { background: var(--cs2-bg-overlay); }
+.recording-preview-app .skybox-preview-content > header { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 16px; }
+.recording-preview-app .skybox-preview-content h2 { margin: 0; font-size: 14px; font-weight: 500; }
+.recording-preview-app .skybox-preview-content header button { display: grid; place-items: center; flex-shrink: 0; width: 30px; height: 30px; border: 0; border-radius: 4px; background: transparent; color: var(--cs2-text-secondary); cursor: pointer; }
+.recording-preview-app .skybox-preview-content header button:hover { background: var(--cs2-border-subtle); color: var(--cs2-text-primary); }
+.recording-preview-app .skybox-preview-content > img { display: block; width: 100%; height: auto; max-height: calc(100vh - 120px); object-fit: contain; background: #121313; }
+.recording-preview-app .skybox-preview-content > p { padding: 50px 20px; text-align: center; color: var(--cs2-text-secondary); }
+/* Sidebar rails: all labels/cards start at its left edge and end at its right edge. */
+.recording-preview-app .preview-sidebar { grid-column: 2; grid-row: 1; min-width: 0; margin: 0; padding: 0; border: 0; background: transparent; }
+.recording-preview-app .preview-capture-control { position: relative; margin: 0 0 var(--space-4); }
+.recording-preview-app .sidebar-capture { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); height: var(--control-height); margin: 0; }
+.recording-preview-app .sidebar-capture > strong, .recording-preview-app .sidebar-title > strong { font-size: 14px; font-weight: 500; line-height: 20px; }
+.recording-preview-app .capture-mode-actions { display: grid; grid-template-columns: var(--capture-mode-width) var(--capture-arrow-width); align-items: center; gap: var(--space-1); }
+.recording-preview-app .capture-mode-actions [role="radiogroup"] { width: var(--capture-mode-width); display: grid; grid-template-columns: 1fr 1.65fr; }
+.recording-preview-app .capture-expand { grid-column: 2; display: grid; place-items: center; width: var(--capture-arrow-width); height: var(--control-height); padding: 0; border-radius: 4px; background: transparent; color: var(--cs2-accent); }
+.recording-preview-app .capture-expand:hover { background: var(--cs2-bg-hover); }
+.recording-preview-app .capture-expand[aria-expanded="true"] svg { transform: rotate(180deg); }
+.recording-preview-app .capture-local-status { display: flex; align-items: center; gap: 6px; min-height: 20px; margin-top: var(--space-1); font-size: 10px; line-height: 16px; color: var(--cs2-amber-on-surface); }
+.recording-preview-app .capture-local-status > span { width: 5px; height: 5px; flex-shrink: 0; border-radius: 50%; background: currentColor; }
+.recording-preview-app .capture-local-status[data-state="ready"] { color: var(--cs2-text-success); }
+.recording-preview-app .capture-local-status[data-state="checking"] { color: var(--cs2-text-muted); }
+.recording-preview-app .sidebar-title { display: flex; align-items: center; gap: 6px; min-height: 24px; margin: 0 0 var(--space-2); }
+.recording-preview-app .sidebar-title > svg { color: var(--cs2-accent); }
+.recording-preview-app .sidebar-title > span { margin-left: auto; font-size: 9px; color: var(--cs2-text-muted); }
+/* Full-width settings and footer share the exact header/preview left and sidebar right. */
+.recording-preview-app .settings-shell { grid-column: 1 / -1; grid-row: 2; min-width: 0; width: 100%; margin: 0; padding: 0; border: 0; background: transparent; }
+.recording-preview-app .settings-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); padding: 0; }
+.recording-preview-app .settings-tabs > button { flex: 0 0 auto; min-width: 110px; display: grid; place-items: center; height: var(--tab-height); padding: 0 var(--space-3); border: 1px solid transparent; border-radius: 4px; background: var(--cs2-bg-input); color: var(--cs2-text-muted); font-size: 12px; white-space: nowrap; }
+.recording-preview-app .settings-tabs > button.active { border-color: var(--cs2-accent); background: var(--cs2-accent-soft); color: var(--cs2-accent); }
+/* Expand all options; only the owning modal/page scrolls. */
+.recording-preview-app .settings-content { margin-top: var(--space-3); padding: 0; }
+.recording-preview-app .original-recording-controls > section > div:first-child:has(h2) { display: none; }
+/* POV's master switch and notes stay full-width; subordinate controls pair up. */
+.recording-preview-app #preview-hud { container: hud-options / inline-size; }
+.recording-preview-app #preview-hud > div:last-child { display: grid; grid-template-columns: minmax(0, 1fr); }
+.recording-preview-app #preview-hud > div:last-child > div { border-width: 0; }
+.recording-preview-app #preview-hud > div:last-child > div + div { border-top: 1px solid var(--cs2-border-subtle); }
+.recording-preview-app #preview-hud > div:last-child > div:not(.grid) { grid-column: 1 / -1; }
+.recording-preview-app #preview-hud > div:last-child > .grid { min-height: 54px; padding: 8px 14px; gap: 8px 12px; grid-template-columns: minmax(0, 1fr) auto; }
+@container hud-options (min-width: 760px) {
+  .recording-preview-app #preview-hud > div:last-child { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .recording-preview-app #preview-hud > div:last-child > :nth-child(odd of .grid) { border-right: 1px solid var(--cs2-border-subtle); }
+}
+.recording-preview-app #preview-experimental { container: pov-options / inline-size; }
+.recording-preview-app #preview-experimental .pov-feature-grid { display: grid; grid-template-columns: minmax(0, 1fr); }
+.recording-preview-app #preview-experimental .pov-feature-grid > div { min-height: 54px; padding: 8px 14px; gap: 8px 12px; border-bottom: 1px solid var(--cs2-border-subtle); }
+.recording-preview-app #preview-experimental .pov-feature-grid > div:last-child { border-bottom: 0; }
+.recording-preview-app #preview-experimental .pov-feature-grid > div > div:nth-child(2) > span:has(select) { width: 180px; max-width: 100%; }
+.recording-preview-app #preview-experimental [data-testid="experimental-pov-card"] { min-height: 54px; padding-block: 8px; }
+.recording-preview-app #preview-experimental [data-testid="experimental-pov-note"] { padding-block: 8px; }
+@container pov-options (min-width: 760px) {
+  .recording-preview-app #preview-experimental .pov-feature-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .recording-preview-app #preview-experimental .pov-feature-grid > div { grid-template-columns: minmax(0, 1fr) auto; }
+  .recording-preview-app #preview-experimental .pov-feature-grid > div:nth-child(odd) { border-right: 1px solid var(--cs2-border-subtle); }
+  .recording-preview-app #preview-experimental .pov-feature-grid > div:nth-last-child(-n+2) { border-bottom: 0; }
+}
+.recording-preview-app .page-footer { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); min-height: var(--control-height); margin-top: var(--space-4); padding: 0; position: static; border: 0; background: transparent; box-shadow: none; }
+.recording-preview-app .page-footer > div { display: flex; align-items: center; gap: var(--space-2); }
+.recording-preview-app .page-footer > div:first-child { font-size: 10px; color: var(--cs2-text-secondary); }
+.recording-preview-app .page-footer small { font-size: 10px; color: var(--cs2-text-muted); }
+.recording-preview-app .draft-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--cs2-accent); flex-shrink: 0; }
+.recording-preview-app .page-footer > div:last-child { flex-shrink: 0; }
+.recording-preview-app .page-footer button { height: 36px; padding: 0 var(--space-3); font-size: 12px; }
+.recording-preview-app .page-footer .primary-button:disabled { opacity: .65; }
+.recording-preview-app .capture-details-panel { position: absolute; top: calc(100% + var(--space-2)); right: 0; z-index: 25; width: 480px; max-width: calc(100vw - var(--space-6) * 2); max-height: 460px; overflow-y: auto; padding: var(--space-4); border: 1px solid var(--cs2-border); border-radius: 7px; background: var(--cs2-bg-elevated); box-shadow: var(--cs2-shadow-lg); font-size: 12px; color: var(--cs2-text-secondary); }
+.recording-preview-app .capture-details-actions { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin: var(--space-2) 0 var(--space-3); color: var(--cs2-text-muted); }
+.recording-preview-app .capture-details-content dl > div { align-items: start; }
+.recording-preview-app .capture-details-content dd { max-width: 100%; }
+@media (max-width: 1050px) {
+  .recording-preview-app { --panel-padding: 16px; --column-gap: 16px; --sidebar-width: 264px; margin-block: var(--space-4); }
+  .recording-preview-app .page-footer small { display: none; }
+}
+@media (max-width: 760px) {
+  .recording-preview-app { --panel-padding: 12px; --columns: minmax(0, 1fr); width: 100%; margin: 0; border-radius: 0; }
+  .recording-preview-app .page-header { row-gap: var(--space-2); }
+  .recording-preview-app .preview-sidebar { grid-column: 1; grid-row: 3; }
+  .recording-preview-app .header-secondary { justify-content: space-between; }
+  .recording-preview-app .page-footer { flex-wrap: wrap; }
+  .recording-preview-app .page-footer > div:last-child { margin-left: auto; }
+  .recording-preview-app .capture-details-panel { position: static; width: 100%; margin-top: var(--space-2); max-height: 400px; }
+}
+@media (prefers-reduced-motion: reduce) { .recording-preview-app *, .recording-preview-app *:before, .recording-preview-app *:after { transition-duration: .01ms !important; } }
+
+/* Compact rail: common fields first, optional settings retain their own folds. */
+.recording-preview-app .preview-output-controls > section { margin: 0; }
+.recording-preview-app .preview-output-controls > section > div:first-child:has(h2) { display: none; }
+.recording-preview-app .preview-output-controls button { border-style: solid; }
+.recording-preview-app .preview-output-controls [role="switch"] { border: 0; }
+.recording-preview-app .compact-output { min-width: 0; margin: 0; padding: 0; border: 0; font-size: 12px; }
+.recording-preview-app .compact-field { display: grid; gap: 6px; padding-bottom: 8px; }
+.recording-preview-app .compact-field [role="radiogroup"] { display: flex; width: 100%; }
+.recording-preview-app .compact-field [role="radio"] { flex: 1; justify-content: center; padding-inline: 6px; }
+.recording-preview-app .compact-line { display: grid; grid-template-columns: 98px minmax(0, 1fr); align-items: center; gap: 8px; min-height: 36px; }
+.recording-preview-app .compact-line > label:has([role="switch"]), .recording-preview-app .compact-line > span:has(input[type="number"]) { justify-self: end; }
+.recording-preview-app .compact-line > span:first-child, .recording-preview-app .compact-field > span { color: var(--cs2-text-secondary); }
+.recording-preview-app .compact-line > input { width: 100%; }
+.recording-preview-app .compact-size { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 6px; align-items: center; }
+.recording-preview-app .compact-size input { width: 100%; padding-inline: 6px; text-align: center; }
+.recording-preview-app .compact-size > span { color: var(--cs2-text-muted); }
+.recording-preview-app .compact-help { font-size: 10px; line-height: 1.5; color: var(--cs2-text-muted); margin: 3px 0 8px; }
+.recording-preview-app .compact-error { font-size: 11px; line-height: 1.5; color: var(--cs2-amber-on-surface); margin: 6px 0; }
+.recording-preview-app .output-fold { border-top: 1px solid var(--cs2-border-subtle); margin-top: 6px; }
+.recording-preview-app .output-fold > summary { overflow: hidden; display: flex; align-items: center; gap: 6px; min-height: 36px; cursor: pointer; list-style: none; }
+.recording-preview-app .output-fold > summary::-webkit-details-marker { display: none; }
+.recording-preview-app .output-fold > summary::after { content: '›'; display: grid; place-items: center; flex: 0 0 16px; width: 16px; height: 16px; line-height: 16px; color: var(--cs2-text-muted); font-size: 16px; }
+.recording-preview-app .output-fold[open] > summary::after { transform: rotate(90deg); }
+.recording-preview-app .output-fold > summary > small { margin-left: auto; color: var(--cs2-text-muted); font-size: 10px; }
+.recording-preview-app .output-fold[open] { padding-bottom: 8px; }
+.recording-preview-app .output-fold > summary:focus-visible { outline: 1px solid var(--cs2-accent); outline-offset: -1px; }
+.recording-preview-app .compact-directory { display: flex; gap: 6px; }
+.recording-preview-app .compact-directory > input { min-width: 0; flex: 1; }
+
+.recording-preview-app .compact-save { border-top: 1px solid var(--cs2-border-subtle); margin-top: 6px; padding-top: 6px; }
+.recording-preview-app .compact-directory { min-width: 0; }
+.recording-preview-app .compact-directory > button { padding-inline: 8px; }
+
+
+
+/* Pair T and CT name editors on the same row, using the preview container width. */
+.recording-preview-app #preview-experimental .alias-team-grid { grid-template-columns: minmax(0, 1fr); }
+.recording-preview-app #preview-experimental .alias-team-grid [role="group"] > .grid { min-height: 46px; padding: 7px 14px; gap: 8px 12px; grid-template-columns: minmax(0, 1fr) minmax(100px, 160px); }
+.recording-preview-app #preview-experimental .alias-team-grid .recording-help-label { max-width: 100%; }
+.recording-preview-app #preview-experimental .alias-team-grid .recording-help-label > span { overflow: hidden; text-overflow: ellipsis; }
+.recording-preview-app #preview-experimental .alias-team-grid input { width: 100%; }
+@container pov-options (min-width: 760px) {
+  .recording-preview-app #preview-experimental .alias-team-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .recording-preview-app #preview-experimental .alias-team-grid [data-alias-team="0"] { grid-column: 1 / -1; }
+}
+
+/* Embedded in the existing settings owner; retain its save and record actions. */
+.recording-preview-app.recording-preview-embedded { width: 100%; margin: 0; padding: 0; box-shadow: none; background: transparent; }
+.recording-preview-embedded { container: recording-visual / inline-size; }
+.recording-preview-app .page-header { display: flex; flex-wrap: wrap; position: sticky; top: 0; z-index: 30; gap: 12px; padding-block: 8px; background: var(--cs2-bg-card); }
+.recording-preview-app .page-header .header-primary { flex: 1; }
+.recording-preview-app .return-to-list { display: inline-flex; align-items: center; flex-shrink: 0; gap: 6px; height: 32px; padding: 0 10px; border: 1px solid var(--cs2-amber-border); border-radius: 5px; background: var(--cs2-accent-soft); color: var(--cs2-accent); font-size: 12px; text-decoration: none; }
+.recording-preview-app .return-to-list:hover { background: var(--cs2-accent-soft); border-color: var(--cs2-accent); }
+.recording-preview-embedded .page-header { justify-content: flex-end; position: static; min-height: 26px; padding: 0; margin-bottom: 8px; background: transparent; }
+.recording-preview-embedded .page-header .header-primary { flex: 0 1 auto; }
+@container recording-visual (max-width: 700px) {
+ .recording-preview-embedded > main { --columns: minmax(0, 1fr); }
+ .recording-preview-embedded .preview-grid { grid-template-columns: minmax(0, 1fr); }
+ .recording-preview-embedded .preview-sidebar { grid-column: 1; grid-row: 2; }
+ .recording-preview-embedded .settings-shell { grid-row: 3; }
+}
+
+/* Native HUD anchor measurements, 1920x1080 -> 1680x945 preview units. */
+.recording-preview-app .pov-radar { padding: 19.25px 0 0 19.25px; }
+.recording-preview-app .pov-radar .radar-image { width: 189px; height: 189px; }
+.recording-preview-app .pov-radar .location { width: 224px; margin: 21px 0 0 -9px; font-size: 17.5px; }
+.recording-preview-app .pov-identity { height: 56px; }
+.recording-preview-app .pov-identity > svg { width: 56px; height: 56px; flex-shrink: 0; }
+.recording-preview-app .pov-identity > span { display: none; }
+.recording-preview-app .game-topbar .team-portraits { gap: 3.5px; }
+.recording-preview-app .game-topbar .team-portraits > div { width: 47.25px; }
+.recording-preview-app .game-topbar .game-avatar { width: 47.25px; height: 47.25px; }
+.recording-preview-app .game-topbar .round-score { min-width: 73.5px; }
+
+.recording-preview-app .game-money { position: absolute; right: 19.25px; top: 17.5px; font-size: 29.75px; line-height: 35px; }
+.recording-preview-app .game-money small { font-size: 26.25px; margin-left: 7px; }
+
+/* Shared secondary-control states, with readable disabled previews in both themes. */
+.recording-preview-app .scene-tools button:not(:disabled):not(.active):hover,
+.recording-preview-app .inspector-action:not(:disabled):hover { background: var(--cs2-bg-hover); border-color: var(--cs2-text-muted); color: var(--cs2-text-primary); }
+.recording-preview-app .scene-tools button:disabled { opacity: .45; }
+.recording-preview-app .settings-tabs > button:not(.active):hover { background: var(--cs2-bg-hover); color: var(--cs2-text-primary); }

@@ -1,5 +1,10 @@
 // zh / recording — keep keys scoped to this feature catalog.
 export default {
+  "record.settingsView": "录制设置视图",
+  "record.settingsViewList": "列表",
+  "record.settingsViewVisual": "可视化",
+  "record.settingsViewLoading": "正在加载可视化设置…",
+  "record.settingsReturnToList": "切回列表",
   "queue.posthumousTitle": "死后击杀 · 受害者视角",
   "queue.posthumousPerspective": "录制视角",
   "queue.posthumousLocked": "此片段只录制受害者视角，不再追加回看或录制击杀者视角。死亡后最多保留 1.5 秒。",

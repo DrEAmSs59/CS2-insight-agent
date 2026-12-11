@@ -5,7 +5,7 @@ import tempfile
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from .models import RecordingRequestDTO, RecordingPlan, RequestType, RecordingOptions
 from .plan_builder import build_plan
 from .normalizer import NormalizationError, normalize
@@ -480,6 +480,15 @@ async def execute_recording(
 class QueueRecordingRequest(BaseModel):
     requests: list[RecordingRequestDTO] = Field(..., min_length=1, max_length=100)
     warmup: Optional[dict] = None
+
+    @field_validator("warmup")
+    @classmethod
+    def validate_anyhud(cls, value):
+        if value and value.get("anyhud") is not None:
+            from ..anyhud import AnyHudLayout
+            value = {**value, "anyhud": AnyHudLayout.model_validate(value["anyhud"]).model_dump()}
+        return value
+
     obs: Optional[dict] = None
     pov_hud: Optional[dict] = None  # POV plus independent in-game voice/input presentation choices
     skybox: Optional[dict] = None  # {id: default|built-in id|custom:<uuid hex>}
@@ -612,6 +621,13 @@ async def execute_recording_queue(
             compat.report.removed_win_panel_events,
             demo_path,
         )
+
+    if req.warmup and req.warmup.get("anyhud") is not None:
+        from ..anyhud import AnyHudLayout
+        try:
+            req.warmup["anyhud"] = AnyHudLayout.model_validate(req.warmup["anyhud"])
+        except ValueError as exc:
+            raise HTTPException(422, f"Invalid AnyHUD layout: {exc}") from exc
 
     # Build warmup extras from request warmup dict.
     # Merge pov_hud fields into warmup_extras so execute_plan_queue sees them.

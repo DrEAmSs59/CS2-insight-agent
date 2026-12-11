@@ -65,6 +65,7 @@ export default function ExperimentalPovSection({
   omitDisclaimer = false,
   embedded = false,
   layout = "card",
+  sceneOnly = false, includeSceneEffects = true, compactRows = false, showSkyboxPreview = true,
   className,
 }) {
   const t = useT();
@@ -130,10 +131,10 @@ export default function ExperimentalPovSection({
   }, [t]);
 
   useEffect(() => {
-    if (!visible) return;
+    if (!visible || sceneOnly) return;
     setPovRestoreResult(null);
     void loadPovStatus();
-  }, [visible, experimentalPovEnabled, loadPovStatus]);
+  }, [visible, experimentalPovEnabled, loadPovStatus, sceneOnly]);
 
   const restorePov = useCallback(async () => {
     setPovRestoreBusy(true);
@@ -184,7 +185,7 @@ export default function ExperimentalPovSection({
 
   if (layout === "rows") {
     return (
-      <ExperimentalPovRows
+      <ExperimentalPovRows sceneOnly={sceneOnly} includeSceneEffects={includeSceneEffects} compactRows={compactRows} showSkyboxPreview={showSkyboxPreview}
         t={t}
         experimentalPovEnabled={experimentalPovEnabled}
         onExperimentalPovChange={onExperimentalPovChange}

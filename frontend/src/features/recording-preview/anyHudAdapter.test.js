@@ -1,0 +1,58 @@
+import {describe,it,expect} from 'vitest';
+import fs from 'node:fs';
+import vm from 'node:vm';
+import {createRecordingDraft,previewSettings} from './recordingDraft.js';
+import {ITEMS,getItem,normalizePlacement} from './previewModel.js';
+import {previewViewport,projectHudPlacement} from './previewViewport.js';
+import {layoutToPreview,previewToLayout,ANYHUD_KEYS} from './anyHudAdapter.js';
+import {normalizeAnyHudLayout} from '../../utils/anyHudLayout.js';
+import {warmupUiOptsToPersisted,splitRecordWarmupConfirmPayload} from '../../utils/warmupDefaults.js';
+const native=vm.runInNewContext(fs.readFileSync('../backend/app/anyhud_geometry.js','utf8')+';anyHudGeometry()');
+describe('AnyHUD preview to native geometry',()=>{
+ it.each(['white','green','cyan','yellow','none'])('preserves %s crosshair through edits, save and recording requests',crosshairPreset=>{
+  const r=createRecordingDraft(),s=previewSettings(r,true),v=previewViewport(r);
+  const anyhud=previewToLayout({version:2,components:{},crosshairPreset},{},true,s,v);
+  const persisted=warmupUiOptsToPersisted({...r.warmup,anyhud});
+  const {session,warmupForApi}=splitRecordWarmupConfirmPayload(persisted);
+  expect(warmupForApi.anyhud.crosshairPreset).toBe(crosshairPreset);
+ });
+ it('rejects an unknown crosshair preset instead of silently saving it',()=>{
+  expect(()=>normalizeAnyHudLayout({version:2,components:{},crosshairPreset:'red'})).toThrow();
+ });
+ it.each(['16:9','16:10','4:3'].map(aspect=>['obs',aspect]))('matches %s %s before the final output transform',(engine,aspect)=>{
+  const recording=createRecordingDraft();recording.warmup.aspect_ratio=aspect;
+  const settings=previewSettings(recording,true), viewport=previewViewport(recording);
+  for(const id of Object.keys(ITEMS)){
+   const item=getItem(id,settings),p=normalizePlacement(id,{x:120,y:200,scale:1.25},settings);
+   const layout=previewToLayout(null,{[id]:p},true,settings,viewport);
+   const component=Object.values(layout.components)[0];
+   const game=native.box(component.placement,viewport.width,viewport.height,item.w,item.h,layout.coordinateSpace);
+   const preview=projectHudPlacement(item,p,viewport);
+   expect(game.x).toBeCloseTo(preview.x,5);expect(game.y).toBeCloseTo(preview.y,5);
+   const roundtrip=layoutToPreview(normalizeAnyHudLayout(layout),settings,viewport)[id];
+   expect(roundtrip.x).toBeCloseTo(p.x,5);expect(roundtrip.y).toBeCloseTo(p.y,5);
+  }
+ });
+ it('anchors to the edges even when live contents have a different width',()=>{
+  const r=createRecordingDraft(),s=previewSettings(r,true),v=previewViewport(r);
+  const p=normalizePlacement('money',{x:9999,y:9999,scale:1},s);
+  const l=previewToLayout(null,{money:p},true,s,v);
+  expect(l.components.HudMoney.placement).toMatchObject({x:1,y:1});
+  const b=native.box(l.components.HudMoney.placement,v.width,v.height,190,75,l.coordinateSpace);
+  expect(b.x+b.w).toBe(v.width);expect(b.y+b.h).toBe(v.height);
+ });
+ it('retains hidden and disabled layouts through save and both recording requests',()=>{
+  const r=createRecordingDraft(),s=previewSettings(r,true),v=previewViewport(r);
+  const anyhud=previewToLayout(null,{voice:{x:50,y:100,scale:.75,hidden:true}},false,s,v);
+  const persisted=warmupUiOptsToPersisted({...r.warmup,anyhud});
+  const {session,warmupForApi}=splitRecordWarmupConfirmPayload(persisted);
+  expect(warmupForApi.anyhud).toEqual(anyhud);
+  expect(anyhud.components.voice.visible).toBe(false);expect(anyhud.enabled).toBe(false);
+ });
+ it('preserves existing travel coordinates and unrelated nested components',()=>{
+  const r=createRecordingDraft(),s=previewSettings(r,true),v=previewViewport(r);
+  const old={version:2,defaultVisible:true,components:{radar:{placement:{x:.4,y:.2,scale:1}},'health/child':{visible:false}}};
+  const out=previewToLayout(old,layoutToPreview(old,s,v),true,s,v);
+  expect(out.coordinateSpace).toBe('travel');expect(out.components.radar.placement).toEqual(old.components.radar.placement);expect(out.components['health/child']).toEqual(old.components['health/child']);
+ });
+});

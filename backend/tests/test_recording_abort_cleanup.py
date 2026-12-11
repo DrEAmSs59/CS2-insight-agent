@@ -314,6 +314,8 @@ def test_recording_hud_uses_shared_exit_restore_and_reports_evidence(
             **killfeed_options,
         ):
             assert killfeed_options == {
+                "anyhud_layout": None,
+                "recording_round_banner_reset": True,
                 "persistent_killfeed": False,
                 "killfeed_only": False,
                 "persistent_killfeed_target_xuid": "",

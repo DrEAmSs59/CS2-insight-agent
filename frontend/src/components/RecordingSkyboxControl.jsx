@@ -18,6 +18,7 @@ export default function RecordingSkyboxControl({
   onRecordingSkyboxChange,
   checkboxDisabled = false,
   rainSelected = false,
+  showPreview = true,
   resources = [],
   resourcesError = "",
 }) {
@@ -40,7 +41,7 @@ export default function RecordingSkyboxControl({
   const selectedCustomSkyboxAvailable = customSkyboxOptions.some(
     (item) => item.id === effectiveSkyboxId,
   );
-  const selectedSkyboxPreview = recordingSkyboxPreviewUrl(effectiveSkyboxId, resources);
+  const selectedSkyboxPreview = showPreview ? recordingSkyboxPreviewUrl(effectiveSkyboxId, resources) : null;
   const selectedSkyboxName = recordingSkyboxDisplayName(
     effectiveSkyboxId,
     resources.find((item) => item.id === effectiveSkyboxId)?.display_name,

@@ -101,6 +101,18 @@ CS2-insight-agent/
 
 ---
 
+### Free 可视化录制与 AnyHUD
+
+设置页的录制预设与队列录制前弹窗共享 `RecordingSettingsView`；列表/可视化只改变呈现方式，选择记入本地存储。原有 OBS 输出、转场、节奏、回看、昵称、POV、语音、键鼠和地图效果仍由原设置状态及录制接口负责。可视化不引入 HLAE、Pro 拓展 HUD、死亡效果、跟随玩家 TAB 或滤镜设置。
+
+AnyHUD 编辑器只在可视化界面提供。关闭编辑不会撤销布局；“保存布局”复用原保存回调，并同时保存当前录制设置。布局与准星预设存于 `default_record_warmup.anyhud`，经现有预设导入/导出和 `warmup.anyhud` 请求传入 Free OBS。坐标在拉伸前的游戏画幅中归一化；预览中 4:3、16:10 默认拉伸到 16:9。
+
+后端 `anyhud.py` 验证布局、生成普通 CS2 准星指令，并将应用侧 `anyhud_*.js` 组合到本次临时 VPK。未启用 POV/语音/键鼠时使用最小 HUD 上下文；组合顺序在击杀常驻模板重建之后，沿用现有安装、退出和恢复生命周期。不得以此移入 HLAE/注入模块或覆盖 Free 的 POV 模板。
+
+预览使用独立的已校验静态资源包和固定持枪姿态，不读取玩家游戏、不要求用户提取缓存。源码构建前须将资源包恢复至 `frontend/public/recording-preview`；`frontend/scripts/recording-preview-assets.json` 固定文件大小和 SHA-256，Vite 构建与桌面资源 staging 缺失或不匹配时会失败。游戏提取模型和原始截图不纳入源码提交；新增 JS/Python 运行资源列入 staging 完整性检查。
+
+2026-12-11 的 Free 移植只进行了自动化测试与前端开发构建，尚未进行游戏录制、安装包或像素位置验收。
+
 ### 源码安装
 
 #### 1. Backend

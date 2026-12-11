@@ -1,3 +1,4 @@
+import { verifyRecordingPreviewAssets } from "./recording-preview-assets.mjs";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { spawnSync } from "node:child_process";
@@ -6,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { collectRainRuntimePaths } from "./rain-runtime-paths.mjs";
 
 const frontendRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
+verifyRecordingPreviewAssets();
 const repoRoot = join(frontendRoot, "..");
 const destination = join(frontendRoot, "src-tauri", "bundle-resources");
 const packageVersion = JSON.parse(readFileSync(join(frontendRoot, "package.json"), "utf8")).version;
@@ -113,6 +115,10 @@ copyFiltered("backend", (rel) => {
   return !/^debug_.*\.py$/i.test(path);
 });
 const requiredBackendResources = [
+  "app/anyhud.py",
+  "app/anyhud_geometry.js",
+  "app/anyhud_components.js",
+  "app/anyhud_panorama.js",
   "app/features/lite_cut/contracts/lite_cut_effect_contract.json",
   "app/features/lite_cut/contracts/lite_cut_project_contract.json",
 ];

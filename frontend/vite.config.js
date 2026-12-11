@@ -1,3 +1,4 @@
+import { recordingPreviewAssets } from "./scripts/recording-preview-assets.mjs";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
@@ -12,7 +13,7 @@ const appVersion = process.env.CS2_INSIGHT_APP_VERSION?.trim() || pkg.version;
 
 export default defineConfig({
   base: "./",
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), recordingPreviewAssets()],
   define: {
     __APP_VERSION__: JSON.stringify(appVersion),
   },

@@ -1,0 +1,265 @@
+{
+  "version": 1,
+  "files": {
+    "camera-assets/arms.glb.gz": {
+      "bytes": 5212062,
+      "sha256": "a72eebc2b16445003eb1c38f659c4a729cf25df90d93cffc1339c9b4dbdc2c57"
+    },
+    "camera-assets/idle.bin": {
+      "bytes": 1820,
+      "sha256": "2f3261ca3eeae5261e9a3e3a85ad9fd62e98aa8213df773cb0acf5ec720f2635"
+    },
+    "camera-assets/idle.json": {
+      "bytes": 1174,
+      "sha256": "f6498f676bef389ad732501ee06cbb1638e11743bb53ed3bd12e2bcea33e1ba5"
+    },
+    "camera-assets/manifest.json": {
+      "bytes": 1251,
+      "sha256": "4b8760ba1cea6d56cd75bb2a7472fe3fa61c45c0aa593fb1ad3a559a0d9767af"
+    },
+    "camera-assets/rifle.glb.gz": {
+      "bytes": 3086257,
+      "sha256": "9352455c747e71bd4ed6843c52244c98c5c392a7f215cf26889d633675455987"
+    },
+    "camera-assets/shoulder.webp": {
+      "bytes": 395450,
+      "sha256": "fbac329a965250ebf96be8854fc36709dd0ad461ea5d91d19a4851f42f349a7c"
+    },
+    "camera-assets/world.webp": {
+      "bytes": 357402,
+      "sha256": "f0ed2f54d7e254fa7d00a1357f5d94c20e7640969dbc9dadff14c2ca9a73cc71"
+    },
+    "demo-hud-reference.jpg": {
+      "bytes": 382460,
+      "sha256": "97c930c4746e208a50e7a0974f8157a2701a51e7b7734e21a5ca0d4cda6c834d"
+    },
+    "game-reference/default-shoulder-sky-mask.webp": {
+      "bytes": 44230,
+      "sha256": "1068f140ef2f9ab5e8778745b5a4ac0192695035a9864664233689176ba7c38e"
+    },
+    "game-reference/default-shoulder.webp": {
+      "bytes": 245800,
+      "sha256": "2c86079faa80d5180c702ad2a1a42df0d2f4d0889ec369d1916dfdded3b0389b"
+    },
+    "game-reference/default-world-sky-mask.webp": {
+      "bytes": 30058,
+      "sha256": "d1b760453ce18ceee3b14b44ae229137cbaf298bf8d55df3933ec76584de369f"
+    },
+    "game-reference/default-world.webp": {
+      "bytes": 313620,
+      "sha256": "5ddf6601d2bd93f69cd330623b8d6d490e8d440a1f41082bc91af5ac2396eca6"
+    },
+    "game-reference/demo-controls.webp": {
+      "bytes": 16260,
+      "sha256": "b7eed23f21c3745d325f0a5ab7376b2108fb742573b1de0b81e52212ebe5df14"
+    },
+    "game-reference/grenade-pip.webp": {
+      "bytes": 39298,
+      "sha256": "8705c0837e3e73e1f7c67b3c83d72ac10c9e48f51b5ac5fcbb5bdd7e91e82c50"
+    },
+    "game-reference/grenade-trajectory.webp": {
+      "bytes": 16106,
+      "sha256": "a6505e34485a0f909f16bce54f31682ebcac443a647101a466afa97b86154598"
+    },
+    "game-reference/manifest.json": {
+      "bytes": 11660,
+      "sha256": "a803665c02bad36d5ffdc094f819f092d1f0e8295beee31bb8fbc080588eda50"
+    },
+    "game-reference/night_storm-shoulder-sky-mask.webp": {
+      "bytes": 96666,
+      "sha256": "80e98e4bb221be805576ebe14982d870e573015e65f0bc46c483ac2d75a98ebb"
+    },
+    "game-reference/night_storm-shoulder.webp": {
+      "bytes": 146394,
+      "sha256": "06ca240e7ce5a26a4a8e743d7c328ddc6a1a7c3cef51932991facba291a34b5c"
+    },
+    "game-reference/night_storm-world-sky-mask.webp": {
+      "bytes": 73258,
+      "sha256": "13178af188634fd8fcecc5f615456ff928c52200710df4bc344dd2d1f3e058fe"
+    },
+    "game-reference/night_storm-world.webp": {
+      "bytes": 167352,
+      "sha256": "0676b785f1f1d021905da4427363445427a5e4c12ca84a4f2254b2f8f3c3cfd2"
+    },
+    "game-reference/rain-shoulder-sky-mask.webp": {
+      "bytes": 77428,
+      "sha256": "7d6bcab7cda18dd09bb0e400509e5456ff0b5d50a17eda8b1e0a02992f9f2d56"
+    },
+    "game-reference/rain-shoulder.webp": {
+      "bytes": 202996,
+      "sha256": "7e015813c2132582229b1e731f520b2b488e8df68181840d5969fde2bc5932be"
+    },
+    "game-reference/rain-world-sky-mask.webp": {
+      "bytes": 71810,
+      "sha256": "90684526fef469828a09354943047702fccb88138ff5a20b29e3ac030e4ca3cf"
+    },
+    "game-reference/rain-world.webp": {
+      "bytes": 223804,
+      "sha256": "fb1a32852fb19a8d9a9244289f838850d0cce2b0bbe1273f30f86a8ae1817712"
+    },
+    "game-reference/sky-cartoon-shoulder.webp": {
+      "bytes": 261448,
+      "sha256": "d6f17310b1819ea5c7c0d7b6cac4f585336fdc6d037a8a711c4f8e4638e164df"
+    },
+    "game-reference/sky-cartoon.webp": {
+      "bytes": 338916,
+      "sha256": "aba40a48681835070395e76894f01c85a8964852273f2f94d63dbc14a0759596"
+    },
+    "game-reference/sky-cartoon1-shoulder.webp": {
+      "bytes": 246794,
+      "sha256": "14a2088d81a229ab0581b26a2db51904c0c8149660a83ef8a9ad078759dd1dd9"
+    },
+    "game-reference/sky-cartoon1.webp": {
+      "bytes": 314970,
+      "sha256": "ff79c8cb49f6222fef520cd5c68ef123f4468d4308d7fa59a577498aee195d68"
+    },
+    "game-reference/sky-cartoon10-shoulder.webp": {
+      "bytes": 248982,
+      "sha256": "6a282fa175fd6356025692a542f86f6cb8705ec9848e94bc7f09b2f90f0eccbf"
+    },
+    "game-reference/sky-cartoon10.webp": {
+      "bytes": 317028,
+      "sha256": "5f5d07d5fe2ef9c02449e3aaa5407be0e480c957b0569e8b83aff5704ceb1670"
+    },
+    "game-reference/sky-cartoon2-shoulder.webp": {
+      "bytes": 246708,
+      "sha256": "8ef4d102df506cdab6465f30a7501ce90f70d496cf4323b5fcc1ef0a4374860d"
+    },
+    "game-reference/sky-cartoon2.webp": {
+      "bytes": 324644,
+      "sha256": "55512c0149cf9358be6771799391fc7322c1dd218b62f6dda2918b6020bfb4cd"
+    },
+    "game-reference/sky-cartoon3-shoulder.webp": {
+      "bytes": 249818,
+      "sha256": "78685f79f9beeb4a604dc4fbeb007f25a68b1ce33f2d39d6c29679d3fc845f68"
+    },
+    "game-reference/sky-cartoon3.webp": {
+      "bytes": 317156,
+      "sha256": "86a80208a92f28908c785ae79990d8f16333ddebc1f921c2dac7072af2f5cecd"
+    },
+    "game-reference/sky-cartoon4-shoulder.webp": {
+      "bytes": 268348,
+      "sha256": "ecef20389b6ea5ccd16c696c015f27daf6ac48f27e3f85156ca6c3691f9ee3f3"
+    },
+    "game-reference/sky-cartoon4.webp": {
+      "bytes": 331390,
+      "sha256": "edd3aff395ee65a0ace6cd57a715c6bfc7670dc7b961780b456c5339af7f8637"
+    },
+    "game-reference/sky-cartoon5-shoulder.webp": {
+      "bytes": 246944,
+      "sha256": "758d5b74b23d1b064f2c9df5b97eaec6f0efc2ca5e59376fa8735b41670e348f"
+    },
+    "game-reference/sky-cartoon5.webp": {
+      "bytes": 315154,
+      "sha256": "d4cf55fad587607bc0a3bb31757a04028fd3fc09b6d4e664e8a23df94591eef1"
+    },
+    "game-reference/sky-cartoon6-shoulder.webp": {
+      "bytes": 250746,
+      "sha256": "4190e306c2ba03d1c8896bd5ea3a5f0292e4940ab0df3a860cf98625ff252b3d"
+    },
+    "game-reference/sky-cartoon6.webp": {
+      "bytes": 319692,
+      "sha256": "be6c8c4b684f69ae070f8fe78228dd09e4d8219fd3208831bb093ec1db251276"
+    },
+    "game-reference/sky-cartoon7-shoulder.webp": {
+      "bytes": 249232,
+      "sha256": "f66003d650a91c559f278e4bba0c184095330596daf17bdb2d4976df699f36a7"
+    },
+    "game-reference/sky-cartoon7.webp": {
+      "bytes": 317836,
+      "sha256": "57abf85e9cb337f300f1ff2bbad5212d916f01389499210d3a0d74e09f4adae5"
+    },
+    "game-reference/sky-cartoon8-shoulder.webp": {
+      "bytes": 249154,
+      "sha256": "b43797240632c8fd7300c06d73c8136ab614431b79f60b305614285565c949e8"
+    },
+    "game-reference/sky-cartoon8.webp": {
+      "bytes": 317504,
+      "sha256": "91c3cd2272b83b288cf17f2557052dc7d6903949f459ada2c4d99f5aa726b337"
+    },
+    "game-reference/sky-cartoon9-shoulder.webp": {
+      "bytes": 263626,
+      "sha256": "de644d32c830ff0bb35222daebc15f31d59b67ef7cf702605588333ce97e0462"
+    },
+    "game-reference/sky-cartoon9.webp": {
+      "bytes": 339912,
+      "sha256": "14b60d4d4d4cda0d44565d73180b2afd06ceb8158580f64af4408324131a8c3e"
+    },
+    "game-reference/sky-chroma_blue-shoulder.webp": {
+      "bytes": 259062,
+      "sha256": "d0bcf54832ef94864b08e79ef264c189f3b402147804b6bf4e38bbd295106eb5"
+    },
+    "game-reference/sky-chroma_blue.webp": {
+      "bytes": 337760,
+      "sha256": "a71b8dae8fc846011118cd95980488740a9d4a1dde780162787b97c4f4ceaf3c"
+    },
+    "game-reference/sky-chroma_green-shoulder.webp": {
+      "bytes": 257032,
+      "sha256": "4acb07d933c97f7fdc70119574829624ef341380ab8d7c3a4408f963be3f1018"
+    },
+    "game-reference/sky-chroma_green.webp": {
+      "bytes": 334718,
+      "sha256": "fda31af52a9c5678d6e2062dd5a92a9e57caa45d6bbad40a191c22b3e6b5a1e9"
+    },
+    "game-reference/snow-shoulder-sky-mask.webp": {
+      "bytes": 78608,
+      "sha256": "21f0bc81155561d4d7aafb0e8ccf785c1a04b411debb5e7d1b18e065643c6cb5"
+    },
+    "game-reference/snow-shoulder.webp": {
+      "bytes": 185086,
+      "sha256": "d7624e9cb8d0bbd8ff1ff716c2fb5d916396870ff49b5bac9bbd9a8edb80451b"
+    },
+    "game-reference/snow-world-sky-mask.webp": {
+      "bytes": 72796,
+      "sha256": "a6d6b8d0ead43af5fcce3ce2e243a7a33e725b21492fce2aa374bf14fb745eef"
+    },
+    "game-reference/snow-world.webp": {
+      "bytes": 217452,
+      "sha256": "f80526e062f31360678e8f78c9bbe12b007902dd1afe760f972f478a29ba0283"
+    },
+    "game-reference/team-0.webp": {
+      "bytes": 2944,
+      "sha256": "f1e7186d86222e4f1a9f6beb701ad9f5b560c446adb1de85ec8267b657fee7a7"
+    },
+    "game-reference/team-1.webp": {
+      "bytes": 3054,
+      "sha256": "6a31d7adbd88a9ce95b89344ea8e3a0f6f3c7660947792eb946f05ac382023e8"
+    },
+    "game-reference/waxed_reflection-shoulder-sky-mask.webp": {
+      "bytes": 27342,
+      "sha256": "ae9c5fb97086c6bc84848eacafd4ffe9ca4eb8e4e5bb431ad302effcb0d04e8d"
+    },
+    "game-reference/waxed_reflection-shoulder.webp": {
+      "bytes": 196758,
+      "sha256": "109bc35bd0a78f701776074e18d42684f6a37a340372b4662f5c615a57ff5c8f"
+    },
+    "game-reference/waxed_reflection-world-sky-mask.webp": {
+      "bytes": 46756,
+      "sha256": "52880a310c0f2522b76dbca340352e8c19902293e1ef4b9e72079d844cbf9c1a"
+    },
+    "game-reference/waxed_reflection-world.webp": {
+      "bytes": 244814,
+      "sha256": "3923e35fb042e47431d95fc0148982a7277c79480215620eb0cc32ae19f014c4"
+    },
+    "game-reference/xray-players.webp": {
+      "bytes": 26876,
+      "sha256": "25c7c06b84943c54cc35ea8af6b1b29010067daa044fd78d3f5ad971776edeb7"
+    },
+    "game-reference/xray-shoulder.webp": {
+      "bytes": 1500,
+      "sha256": "8c08b86be8f2fa410154569a7a321ae915aa9c724a204fba47fd0474c9cffceb"
+    },
+    "game-reference/xray-world.webp": {
+      "bytes": 1544,
+      "sha256": "466993d1b8e9fba8685a440156a016d6aeb51c269cb465e3d44a30f4e6942ec1"
+    },
+    "portraits.jpg": {
+      "bytes": 420602,
+      "sha256": "4be0a582642997798e091e799d78a567e96c53238921df6a00d662a35865afde"
+    },
+    "radar.jpg": {
+      "bytes": 498201,
+      "sha256": "b557a67f08a1aea4fcb32d0fb0d93493bf7f4c1cf5cda3547392130f18b97f89"
+    }
+  }
+}

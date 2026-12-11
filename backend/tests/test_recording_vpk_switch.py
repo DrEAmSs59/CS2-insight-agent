@@ -117,6 +117,75 @@ def test_all_effects_off_removes_stale_vpk_before_launch(monkeypatch, tmp_path, 
         assert events[0] == ("restore" if stale else "launch")
 
 
+@pytest.mark.parametrize("enabled", [False, True])
+def test_anyhud_alone_uses_obs_vpk_lifecycle_without_pro_runtime(monkeypatch, tmp_path, enabled):
+    events, installed = [], []
+    class Manager:
+        def __init__(self, _config): pass
+        def install(self, **kwargs):
+            installed.append(kwargs)
+            events.append("install")
+        def status(self): return {"needs_restore": False, "original_gameinfo_sha256": "a" * 64}
+    class Controller:
+        def __init__(self, *_args): pass
+        async def force_stop_recording(self): return True
+    monkeypatch.setattr(pov_hud_manager, "PovHudManager", Manager)
+    monkeypatch.setattr(pov_hud_manager, "restore_pov_after_cs2_exit",
+        lambda *a, **k: events.append("restore") or {"verified": True})
+    monkeypatch.setattr(obs_recording_controller, "OBSRecordingController", Controller)
+    monkeypatch.setattr(plan_builder, "build_plan", lambda _: None)
+    director = OBSDirector(OBSConfig(), str(tmp_path / "never-launch.exe"))
+    def simulated_launch(*_args):
+        events.append("launch")
+        raise RuntimeError("simulated; no game is started")
+    monkeypatch.setattr(director, "_launch_cs2", simulated_launch)
+    monkeypatch.setattr(director, "_kill_cs2", lambda: None)
+    monkeypatch.setattr(director, "_cleanup_cs2_artifacts", lambda: None)
+    dto = SimpleNamespace(request_id="layout-only", demo=SimpleNamespace(
+        demo_path=str(tmp_path / "test.dem"), demo_filename="test.dem"))
+    asyncio.run(director.execute_plan_queue([dto], warmup=RecordingWarmupExtras(
+        anyhud={"version": 2, "enabled": enabled, "components": {"radar": {"visible": False}}},
+        pov_hud_enabled=False, recording_hud_enabled=False, input_hud_enabled=False, pov_voice_mode="mute")))
+    if enabled:
+        assert events == ["install", "launch", "restore"]
+        assert installed[0]["anyhud_layout"]["components"]["radar"]["visible"] is False
+        assert installed[0]["pov_visuals_enabled"] is False
+        assert installed[0]["combat_stats_enabled"] is False
+        assert installed[0]["input_hud_enabled"] is False
+    else:
+        assert events == ["launch"] and not installed
+
+
+def test_anyhud_only_manager_builds_real_free_template_and_restores_files(monkeypatch, tmp_path):
+    from app.demo_voice_hud import VOICE_SCRIPT_PATH, read_inline_vpk
+    from app.panorama_resource import rewrite_panorama_data
+    monkeypatch.setattr(pov_hud_manager.sys, "platform", "win32")
+    monkeypatch.setattr(pov_hud_manager, "is_cs2_running", lambda: False)
+    monkeypatch.setattr(pov_hud_manager, "load_input_report", lambda _: pytest.fail("no input parsing for AnyHUD-only"))
+    monkeypatch.setattr(pov_hud_manager, "build_demo_voice_hud_vpk", lambda *a, **k: pytest.fail("no POV payload for AnyHUD-only"))
+    cs2 = tmp_path / "game/bin/win64/cs2.exe"
+    cs2.parent.mkdir(parents=True)
+    cs2.write_bytes(b"fake-test-exe")
+    csgo = tmp_path / "game/csgo"
+    csgo.mkdir()
+    original = b"FileSystem\n{\n SearchPaths\n {\n Game csgo\n }\n}\n"
+    (csgo / "gameinfo.gi").write_bytes(original)
+    manager = PovHudManager(SimpleNamespace(cs2_path=str(cs2)))
+    monkeypatch.setattr(manager, "get_backup_dir", lambda: tmp_path / "backup")
+    monkeypatch.setattr(manager, "get_project_pov_dir", lambda: Path(__file__).resolve().parents[2] / "pov")
+    manager.install(map_name="de_dust2", demo_path=tmp_path / "sample.dem", require_demo_hud=True,
+        pov_visuals_enabled=False, killfeed_only=True, voice_mode="mute", input_hud_enabled=False,
+        anyhud_layout={"version": 2, "components": {"radar": {"placement": {"x": .2, "y": .3, "scale": 1.25}}}})
+    blocks = []
+    rewrite_panorama_data(read_inline_vpk((csgo / "pov.vpk").read_bytes())[VOICE_SCRIPT_PATH],
+        lambda data: blocks.append(data) or data)
+    assert blocks[0].count(b"/* INSIGHT_ANYHUD_BEGIN */") == 1
+    assert b'"scale":1.25' in blocks[0]
+    assert manager.restore()["verified"]
+    assert not (csgo / "pov.vpk").exists()
+    assert (csgo / "gameinfo.gi").read_bytes() == original
+
+
 @pytest.mark.parametrize("pov_enabled", [True, False])
 @pytest.mark.parametrize("failure", [None, "restore", "install"])
 def test_queue_restores_before_next_demo_and_never_launches_failed_package(

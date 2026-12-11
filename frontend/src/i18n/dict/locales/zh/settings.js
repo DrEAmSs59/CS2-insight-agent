@@ -1,5 +1,8 @@
 // zh / settings — keep keys scoped to this feature catalog.
 export default {
+  "settings.preset.cameraFov": "镜头与FOV",
+  "settings.preset.povExperimental": "POV HUD（实验性）",
+  "settings.preset.scene": "场景效果（实验性）",
   "pov.voiceModeLabel": "语音控制",
   "pov.voiceMode.all": "全部打开",
   "pov.voiceMode.team": "己方",

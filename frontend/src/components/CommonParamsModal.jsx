@@ -1,4 +1,6 @@
-import RecordingSettingsSections from "./RecordingSettingsSections.jsx";
+import RecordingSettingsView from "./RecordingSettingsView.jsx";
+import RecordingSettingsViewToggle from "./RecordingSettingsViewToggle.jsx";
+import { useRecordingSettingsViewStore } from "../stores/recordingSettingsViewStore.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Download, Loader2, Save, Upload, X } from "lucide-react";
 import { RECORD_WARMUP_DEFAULT_OPTIONS } from "./recordingQueue/recordingWarmupDefaults.js";
@@ -58,6 +60,7 @@ export default function CommonParamsModal({
   onSaveUiChange
 }) {
   const t = useT();
+  const settingsView = useRecordingSettingsViewStore(state => state.view);
   const isPage = variant === "page";
   const isEmbedded = variant === "embedded";
   const isModal = !isPage && !isEmbedded;
@@ -181,7 +184,8 @@ export default function CommonParamsModal({
       preset: currentPreset(),
       warmupOpts
     };
-    const result = await onSaveAllCommonParams({
+    let result;
+    try { result = await onSaveAllCommonParams({
       default_record_warmup: warmupUiOptsToPersisted(warmupOpts),
       recording_global_pacing: presetPacing,
       cs2_extra_launch_args: localCs2ExtraLaunchArgs,
@@ -194,12 +198,14 @@ export default function CommonParamsModal({
       recording_map_material: mapMaterialId,
       recording_weather_effect: weatherEffectId
     });
+    } catch (error) { result = { ok: false, error: error?.message || String(error) }; }
     setSaveState(result?.ok ? "saved" : "error");
     if (!result?.ok && result?.error) setSaveError(String(result.error));
     if (result?.ok) {
       setBaseline(snapshot);
       setTimeout(() => setSaveState("idle"), 2000);
     }
+    return result?.ok === true;
   }, [t, configReady, batchRecording, false, currentPreset, onSaveAllCommonParams, saveState, warmupOpts, presetPacing, localCs2ExtraLaunchArgs, localRecordInjectLines, obsTransEnabled, obsTransName, obsTransDurationMs, povEnabled, skyboxId, mapMaterialId, weatherEffectId]);
   const saveDisabled = !configReady || saveState === "saving" || batchRecording;
   const applyPreset = useCallback((preset, nextWarmupOpts) => {
@@ -320,6 +326,7 @@ export default function CommonParamsModal({
   const postFlex = Math.max(post, 0.05);
   const secondsUnit = t("settings.unitSeconds");
   const importExportActions = <>
+      <RecordingSettingsViewToggle disabled={saveDisabled} />
       <input ref={importFileRef} type="file" accept="application/json,.json" className="hidden" onChange={handleImportPreset} />
       <SettingsButton icon={Upload} disabled={!configReady || batchRecording} title={t("record.presetShareDesc")} onClick={() => importFileRef.current?.click()}>
         {t("settings.presetImportBtn")}
@@ -338,6 +345,7 @@ export default function CommonParamsModal({
 
       {null}
 
+      <div hidden={settingsView !== "list"}>
       <SettingsGroup {...presetGroupProps("rp-pacing", t)} description={t("settings.presetPacingDesc")}>
         <div className="px-4 py-3" aria-hidden>
           <div className="flex h-10 w-full overflow-hidden rounded-md border border-cs2-border-subtle text-[11px]">
@@ -418,7 +426,8 @@ export default function CommonParamsModal({
         </SettingsRow>
       </SettingsGroup>
 
-      <RecordingSettingsSections visible={open || isPage || isEmbedded} batchRecording={batchRecording} saveDisabled={saveDisabled} warmupOpts={warmupOpts} patchWarmup={patchWarmup} warmupResolutionError={warmupResolutionError} povEnabled={povEnabled} setPovEnabled={setPovEnabled} skyboxId={skyboxId} setSkyboxId={setSkyboxId} mapMaterialId={mapMaterialId} setMapMaterialId={setMapMaterialId} weatherEffectId={weatherEffectId} setWeatherEffectId={setWeatherEffectId} obsTransEnabled={obsTransEnabled} setObsTransEnabled={setObsTransEnabled} obsTransName={obsTransName} setObsTransName={setObsTransName} obsTransDurationMs={obsTransDurationMs} setObsTransDurationMs={setObsTransDurationMs} localCs2ExtraLaunchArgs={localCs2ExtraLaunchArgs} setLocalCs2ExtraLaunchArgs={setLocalCs2ExtraLaunchArgs} localRecordInjectLines={localRecordInjectLines} setLocalRecordInjectLines={setLocalRecordInjectLines} />
+      </div>
+      <RecordingSettingsView onSaveAnyHud={handleSaveAll} anyHudSaveDisabled={saveDisabled || !onSaveAllCommonParams} visible={open || isPage || isEmbedded} batchRecording={batchRecording} saveDisabled={saveDisabled} warmupOpts={warmupOpts} patchWarmup={patchWarmup} warmupResolutionError={warmupResolutionError} povEnabled={povEnabled} setPovEnabled={setPovEnabled} skyboxId={skyboxId} setSkyboxId={setSkyboxId} mapMaterialId={mapMaterialId} setMapMaterialId={setMapMaterialId} weatherEffectId={weatherEffectId} setWeatherEffectId={setWeatherEffectId} obsTransEnabled={obsTransEnabled} setObsTransEnabled={setObsTransEnabled} obsTransName={obsTransName} setObsTransName={setObsTransName} obsTransDurationMs={obsTransDurationMs} setObsTransDurationMs={setObsTransDurationMs} localCs2ExtraLaunchArgs={localCs2ExtraLaunchArgs} setLocalCs2ExtraLaunchArgs={setLocalCs2ExtraLaunchArgs} localRecordInjectLines={localRecordInjectLines} setLocalRecordInjectLines={setLocalRecordInjectLines} />
     </div>;
   if (isEmbedded) return content;
   if (isPage) {
@@ -426,10 +435,10 @@ export default function CommonParamsModal({
         <div className="min-h-0 flex-1 overflow-y-auto" style={{
         scrollbarGutter: "stable"
       }}>
-          <div className="max-w-[880px] px-4 pb-6 pt-6 sm:px-8 lg:px-10">{content}</div>
+          <div className="max-w-[1120px] px-4 pb-6 pt-6 sm:px-8 lg:px-10">{content}</div>
         </div>
         <div className="shrink-0 px-4 pb-4 sm:px-8 lg:px-10">
-          <div className="flex max-w-[880px] flex-wrap items-center justify-between gap-3 rounded-[10px] border border-cs2-border bg-cs2-bg-elevated py-2 pl-4 pr-2">
+          <div className="flex max-w-[1120px] flex-wrap items-center justify-between gap-3 rounded-[10px] border border-cs2-border bg-cs2-bg-elevated py-2 pl-4 pr-2">
             <p className="text-xs text-cs2-text-muted">
               {saveError ? <span className="text-cs2-rose-on-surface">{saveError}</span> : pendingChanges > 0 ? t("settings.unsavedCount", {
               n: pendingChanges

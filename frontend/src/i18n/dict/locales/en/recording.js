@@ -1,5 +1,10 @@
 // en / recording — keep keys scoped to this feature catalog.
 export default {
+  "record.settingsView": "Recording settings view",
+  "record.settingsViewList": "List",
+  "record.settingsViewVisual": "Visual",
+  "record.settingsViewLoading": "Loading visual settings…",
+  "record.settingsReturnToList": "Back to list",
   "queue.posthumousTitle": "Posthumous kill · Victim POV",
   "queue.posthumousPerspective": "Recording perspective",
   "queue.posthumousLocked": "This clip records only the victim's POV, with no extra replay or killer POV. The death tail is capped at 1.5 seconds.",

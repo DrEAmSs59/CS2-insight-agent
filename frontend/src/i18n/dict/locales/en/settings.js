@@ -1,5 +1,8 @@
 // en / settings — keep keys scoped to this feature catalog.
 export default {
+  "settings.preset.cameraFov": "Camera & FOV",
+  "settings.preset.povExperimental": "POV HUD (Experimental)",
+  "settings.preset.scene": "Scene effects (Experimental)",
   "pov.voiceModeLabel": "Voice control",
   "pov.voiceMode.all": "All on",
   "pov.voiceMode.team": "Team only",

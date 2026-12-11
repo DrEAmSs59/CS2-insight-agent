@@ -387,6 +387,9 @@ def test_panorama_launch_keeps_console_and_gsi_fallback(monkeypatch, tmp_path):
     monkeypatch.setattr(director, "_snapshot_user_configs", lambda: None)
     monkeypatch.setattr(director, "_cleanup_cs2_artifacts", lambda: None)
     monkeypatch.setattr(director, "_clear_voice_ban_files", lambda: None)
+    # This launch-argument fixture is deliberately not a real DEM. Baseline
+    # repair of a writable copy is covered by the compatibility tests.
+    monkeypatch.setattr(obs_director_module, "repair_recording_baseline", lambda _path: None)
     monkeypatch.setattr(
         obs_director_module.subprocess,
         "Popen",

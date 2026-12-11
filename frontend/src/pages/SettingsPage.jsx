@@ -1,3 +1,4 @@
+import { useRecordingSettingsViewStore } from "../stores/recordingSettingsViewStore.js";
 import RecordingSectionMenu from "../components/recordingQueue/RecordingSectionMenu.jsx";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -210,6 +211,7 @@ export default function SettingsPage() {
   const [savedFlash, setSavedFlash] = useState(false);
   const [search, setSearch] = useState("");
   const [activeTab, setActiveTab] = useState(() => resolveTabFromSearch(searchParams));
+  const recordingSettingsView = useRecordingSettingsViewStore(s => s.view);
   const [activeSection, setActiveSection] = useState(RECORDING_PRESET_SECTIONS[0].id);
   const scrollRef = useRef(null);
   const [dataDirInfo, setDataDirInfo] = useState(null);
@@ -928,7 +930,7 @@ export default function SettingsPage() {
             </p>
             {group.items.map(tab => <div key={tab.key} className="contents md:block">
                 {renderNavItem(tab)}
-                {tab.key === "recording" && recordingTab ? <RecordingSectionMenu sections={RECORDING_PRESET_SECTIONS} activeSection={activeSection} onSelect={jumpToSection} ariaLabel={t("settings.presetNavLabel")} className="my-1 ml-[17px] hidden md:flex" /> : null}
+                {tab.key === "recording" && recordingTab ? <RecordingSectionMenu sections={recordingSettingsView === "visual" ? RECORDING_PRESET_SECTIONS.filter(section => ["rp-pacing", "rp-replay"].includes(section.id)) : RECORDING_PRESET_SECTIONS} activeSection={activeSection} onSelect={id => { useRecordingSettingsViewStore.getState().setView("list"); requestAnimationFrame(() => jumpToSection(id)); }} ariaLabel={t("settings.presetNavLabel")} className="my-1 ml-[17px] hidden md:flex" /> : null}
               </div>)}
           </div>)}
       </div>
