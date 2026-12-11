@@ -15,7 +15,7 @@ export function verifyRecordingPreviewAssets(root = resolve(frontend, 'public/re
       errors.push(`${name}: checksum mismatch`);
     }
   }
-  if (errors.length) throw new Error(`Recording preview resources are incomplete. Restore the verified resource archive into frontend/public/recording-preview before building.\n${errors.join('\n')}`);
+  if (errors.length) throw new Error(`Recording preview resources are incomplete. Restore frontend/public/recording-preview from the repository before building.\n${errors.join('\n')}`);
   return Object.keys(manifest.files).length;
 }
 

@@ -129,7 +129,3 @@ backups/
 # Agent / local worktrees
 .worktrees/
 .superpowers/
-
-
-# Verified recording preview resource pack (restore from development assets)
-/frontend/public/recording-preview/

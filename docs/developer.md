@@ -109,7 +109,7 @@ AnyHUD 编辑器只在可视化界面提供。关闭编辑不会撤销布局；�
 
 后端 `anyhud.py` 验证布局、生成普通 CS2 准星指令，并将应用侧 `anyhud_*.js` 组合到本次临时 VPK。未启用 POV/语音/键鼠时使用最小 HUD 上下文；组合顺序在击杀常驻模板重建之后，沿用现有安装、退出和恢复生命周期。不得以此移入 HLAE/注入模块或覆盖 Free 的 POV 模板。
 
-预览使用独立的已校验静态资源包和固定持枪姿态，不读取玩家游戏、不要求用户提取缓存。源码构建前须将资源包恢复至 `frontend/public/recording-preview`；`frontend/scripts/recording-preview-assets.json` 固定文件大小和 SHA-256，Vite 构建与桌面资源 staging 缺失或不匹配时会失败。游戏提取模型和原始截图不纳入源码提交；新增 JS/Python 运行资源列入 staging 完整性检查。
+录制设置预览使用仓库内 `frontend/public/recording-preview` 的必要静态资源和固定持枪姿态，不读取玩家游戏、不要求用户提取缓存。这些资源仅用于录制设置可视化，不包含独立 3D 预览模块、提取工具或其运行时。`frontend/scripts/recording-preview-assets.json` 固定 50 个文件的大小和 SHA-256；Git 保留资源原始字节，Vite 构建与桌面资源 staging 缺失或不匹配时会失败。Vite 将资源复制到 `dist/recording-preview`，Tauri 的 `frontendDist` 收录整个 `dist`，因此安装后无需另行下载预览资源；新增 JS/Python 运行资源也列入 staging 完整性检查。
 
 2026-12-11 的 Free 移植只进行了自动化测试与前端开发构建，尚未进行游戏录制、安装包或像素位置验收。
 

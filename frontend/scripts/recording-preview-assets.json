@@ -13,21 +13,9 @@
       "bytes": 1174,
       "sha256": "f6498f676bef389ad732501ee06cbb1638e11743bb53ed3bd12e2bcea33e1ba5"
     },
-    "camera-assets/manifest.json": {
-      "bytes": 1251,
-      "sha256": "4b8760ba1cea6d56cd75bb2a7472fe3fa61c45c0aa593fb1ad3a559a0d9767af"
-    },
     "camera-assets/rifle.glb.gz": {
       "bytes": 3086257,
       "sha256": "9352455c747e71bd4ed6843c52244c98c5c392a7f215cf26889d633675455987"
-    },
-    "camera-assets/shoulder.webp": {
-      "bytes": 395450,
-      "sha256": "fbac329a965250ebf96be8854fc36709dd0ad461ea5d91d19a4851f42f349a7c"
-    },
-    "camera-assets/world.webp": {
-      "bytes": 357402,
-      "sha256": "f0ed2f54d7e254fa7d00a1357f5d94c20e7640969dbc9dadff14c2ca9a73cc71"
     },
     "demo-hud-reference.jpg": {
       "bytes": 382460,
@@ -60,26 +48,6 @@
     "game-reference/grenade-trajectory.webp": {
       "bytes": 16106,
       "sha256": "a6505e34485a0f909f16bce54f31682ebcac443a647101a466afa97b86154598"
-    },
-    "game-reference/manifest.json": {
-      "bytes": 11660,
-      "sha256": "a803665c02bad36d5ffdc094f819f092d1f0e8295beee31bb8fbc080588eda50"
-    },
-    "game-reference/night_storm-shoulder-sky-mask.webp": {
-      "bytes": 96666,
-      "sha256": "80e98e4bb221be805576ebe14982d870e573015e65f0bc46c483ac2d75a98ebb"
-    },
-    "game-reference/night_storm-shoulder.webp": {
-      "bytes": 146394,
-      "sha256": "06ca240e7ce5a26a4a8e743d7c328ddc6a1a7c3cef51932991facba291a34b5c"
-    },
-    "game-reference/night_storm-world-sky-mask.webp": {
-      "bytes": 73258,
-      "sha256": "13178af188634fd8fcecc5f615456ff928c52200710df4bc344dd2d1f3e058fe"
-    },
-    "game-reference/night_storm-world.webp": {
-      "bytes": 167352,
-      "sha256": "0676b785f1f1d021905da4427363445427a5e4c12ca84a4f2254b2f8f3c3cfd2"
     },
     "game-reference/rain-shoulder-sky-mask.webp": {
       "bytes": 77428,
@@ -201,30 +169,6 @@
       "bytes": 334718,
       "sha256": "fda31af52a9c5678d6e2062dd5a92a9e57caa45d6bbad40a191c22b3e6b5a1e9"
     },
-    "game-reference/snow-shoulder-sky-mask.webp": {
-      "bytes": 78608,
-      "sha256": "21f0bc81155561d4d7aafb0e8ccf785c1a04b411debb5e7d1b18e065643c6cb5"
-    },
-    "game-reference/snow-shoulder.webp": {
-      "bytes": 185086,
-      "sha256": "d7624e9cb8d0bbd8ff1ff716c2fb5d916396870ff49b5bac9bbd9a8edb80451b"
-    },
-    "game-reference/snow-world-sky-mask.webp": {
-      "bytes": 72796,
-      "sha256": "a6d6b8d0ead43af5fcce3ce2e243a7a33e725b21492fce2aa374bf14fb745eef"
-    },
-    "game-reference/snow-world.webp": {
-      "bytes": 217452,
-      "sha256": "f80526e062f31360678e8f78c9bbe12b007902dd1afe760f972f478a29ba0283"
-    },
-    "game-reference/team-0.webp": {
-      "bytes": 2944,
-      "sha256": "f1e7186d86222e4f1a9f6beb701ad9f5b560c446adb1de85ec8267b657fee7a7"
-    },
-    "game-reference/team-1.webp": {
-      "bytes": 3054,
-      "sha256": "6a31d7adbd88a9ce95b89344ea8e3a0f6f3c7660947792eb946f05ac382023e8"
-    },
     "game-reference/waxed_reflection-shoulder-sky-mask.webp": {
       "bytes": 27342,
       "sha256": "ae9c5fb97086c6bc84848eacafd4ffe9ca4eb8e4e5bb431ad302effcb0d04e8d"
@@ -240,10 +184,6 @@
     "game-reference/waxed_reflection-world.webp": {
       "bytes": 244814,
       "sha256": "3923e35fb042e47431d95fc0148982a7277c79480215620eb0cc32ae19f014c4"
-    },
-    "game-reference/xray-players.webp": {
-      "bytes": 26876,
-      "sha256": "25c7c06b84943c54cc35ea8af6b1b29010067daa044fd78d3f5ad971776edeb7"
     },
     "game-reference/xray-shoulder.webp": {
       "bytes": 1500,
