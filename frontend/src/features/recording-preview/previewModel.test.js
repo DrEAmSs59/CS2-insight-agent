@@ -1,6 +1,8 @@
+import { previewViewport, projectHudPlacement } from './previewViewport.js';
+import { layoutToPreview, previewToLayout } from './anyHudAdapter.js';
 import { createRecordingDraft } from './recordingDraft.js';
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_SETTINGS, ITEMS, INPUT_POSITIONS, getPlacement, isVisible, normalizePlacement, readDraft } from './previewModel.js';
+import { DEFAULT_SETTINGS, ITEMS, INPUT_POSITIONS, getItem, getPlacement, isVisible, normalizePlacement, readDraft } from './previewModel.js';
 
 describe('recording visual preview draft', () => {
   it('uses fixed positions when AnyHUD is off and restores the retained custom position on enable', () => {
@@ -40,4 +42,34 @@ describe('recording visual preview draft', () => {
     expect(draft.layout.input).toEqual({ x: 0, y: 1050 - ITEMS.input.h * .5, scale: 0.5, hidden: false });
     expect(draft.layout.unknown).toBeUndefined();
   });
+});
+
+describe('native bottom HUD spacing', () => {
+  it.each(['16:9', '16:10', '4:3'].flatMap(aspect => [[aspect,true],[aspect,false]]))('keeps health and ammo clear at %s (POV %s)', (aspect,pov) => {
+    const recording = createRecordingDraft(); recording.warmup.aspect_ratio = aspect;
+    const viewport = previewViewport(recording), settings = {...DEFAULT_SETTINGS, pov, anyhud:true};
+    for (const saved of [null, {version:2,components:{health:{visible:true},ammo:{visible:true}}}]) {
+      const layout = layoutToPreview(saved,settings,viewport);
+      const bounds = id => {
+        const item=getItem(id,settings), p=getPlacement(id,settings,layout,viewport);
+        return {...projectHudPlacement(item,p,viewport),w:item.w};
+      };
+      const health=bounds('health'), ammo=bounds('ammo'), centre=bounds(pov ? 'bottomDecoration' : 'identity');
+      expect(centre.x-health.x-health.w).toBeCloseTo(pov ? 14 : 1.75);
+      expect(ammo.x-centre.x-centre.w).toBeCloseTo(pov ? 14 : 1.75);
+      if(saved) {
+        const roundtrip=previewToLayout(saved,layout,true,settings,viewport);
+        expect(roundtrip.components.health.placement).toBeUndefined();
+        expect(roundtrip.components.ammo.placement).toBeUndefined();
+      }
+    }
+  });
+});
+
+it.each(['16:9','16:10','4:3'])('keeps the weapon-side input preview above equipment at %s', aspect => {
+  const r=createRecordingDraft();r.warmup.aspect_ratio=aspect;
+  const viewport=previewViewport(r),settings={...DEFAULT_SETTINGS,inputPosition:'weapon_right'};
+  const input=projectHudPlacement(ITEMS.input,getPlacement('input',settings,{},viewport),viewport);
+  const weapons=projectHudPlacement(ITEMS.weapons,getPlacement('weapons',settings,{},viewport),viewport);
+  expect(weapons.y-input.y-ITEMS.input.h).toBeCloseTo(14);
 });

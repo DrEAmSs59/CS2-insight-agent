@@ -200,6 +200,62 @@
     "radar.jpg": {
       "bytes": 498201,
       "sha256": "b557a67f08a1aea4fcb32d0fb0d93493bf7f4c1cf5cda3547392130f18b97f89"
+    },
+    "native-hud/ammo_reserve_magazine.svg": {
+      "bytes": 2446,
+      "sha256": "922432c975fdc03b5b9b93df9f245fbfe25473218a57562d68171fe5cfd01819"
+    },
+    "native-hud/armor_helmet.svg": {
+      "bytes": 12850,
+      "sha256": "56b49a4d60cc68527cdaf4d108bd20627bba87d2d7fe4d7aefaf625e7f6ffdd0"
+    },
+    "native-hud/kill_1.svg": {
+      "bytes": 2364,
+      "sha256": "7e0af94553ac3a773073cc1dd4ccc590fe84a5cc07bfe688f0b34b6dbb2263ca"
+    },
+    "native-hud/kill_2.svg": {
+      "bytes": 2868,
+      "sha256": "480d3bc13d86b7e43ebbcf6498228270893111227ce936cd28da1b434a1140e6"
+    },
+    "native-hud/kill_3.svg": {
+      "bytes": 3004,
+      "sha256": "a40db7eba6a1ba96612ed98cf3ac0290d4f59990e212cc87077a527a722c04ef"
+    },
+    "native-hud/kill_4.svg": {
+      "bytes": 2437,
+      "sha256": "e03b9164da9ac5472ea6faff554adf9bfa0e9ccad774cc52fcd9be26f61adf32"
+    },
+    "native-hud/kill_5.svg": {
+      "bytes": 4808,
+      "sha256": "b21960dadc8a277469b8b92458c88d428d6ed77f34bb195332f64a997421152a"
+    },
+    "native-hud/kill_pip_default.svg": {
+      "bytes": 4447,
+      "sha256": "7cfef6a26ec43da2f3d46706ea82a11fec503625742cec60cfb83281aaf62079"
+    },
+    "native-hud/kill_pip_headshot.svg": {
+      "bytes": 4578,
+      "sha256": "192a5750f2d74e1ee387cf848563fe5dd9f092471d5458a456b37d1ecb000e79"
+    },
+    "native-hud/stratum2-bold.otf": {
+      "bytes": 82340,
+      "sha256": "9c755aea2cd521482294b61dee5f74b25072d492698581f8cd7bd52020da5cbc"
+    },
+    "native-hud/stratum2-medium.otf": {
+      "bytes": 82480,
+      "sha256": "9e806f0fae5fd340c3fa21c0200668ef110d5790f71c92bc6217720e3f595b99"
+    },
+    "native-hud/stratum2_tf_bold.otf": {
+      "bytes": 61752,
+      "sha256": "297a5708f324dc7219ba85d652b4c8d6a63d04f93bfa63080691ae972f3e3df8"
+    },
+    "native-hud/stratum2mono-bold.otf": {
+      "bytes": 43976,
+      "sha256": "1c4cd53140d54b00dcbdbf5a85d689b7b1ccb357c4118c05acc72ed03731fa22"
+    },
+    "native-hud/kill_mask.svg": {
+      "bytes": 1824,
+      "sha256": "2b7e506305b2ca3762b4ab011a4a9789167bb7c42a1dd7138f63dc2e93d9c0b5"
     }
   }
 }

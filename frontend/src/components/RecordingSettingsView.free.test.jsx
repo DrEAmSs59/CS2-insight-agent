@@ -113,3 +113,36 @@ it('round-trips layout and crosshair through Free preset import/export without P
   expect(file.preset).not.toHaveProperty('capture_settings');
   expect(file.preset).not.toHaveProperty('recording_post_process');
 });
+
+
+it('saves cards, lines and emblem as one group', async () => {
+  const save=vi.fn().mockResolvedValue({ok:true});
+  render(<RecordWarmupModal open experimentalPovEnabled onClose={vi.fn()} onConfirm={vi.fn()} onSaveSettings={save}
+    defaultOverrides={{anyhud:{version:2,enabled:true,coordinateSpace:'travel',defaultVisible:true,components:{'bottom-decoration':{visible:true},emblem:{visible:false,placement:{x:.5,y:.98,scale:1}}}}}} />);
+  await visual();click('switch','编辑 AnyHUD');
+  expect(screen.getByRole('option',{name:'底部卡牌、横条与阵营标识'})).toBeTruthy();
+  for(const name of ['击杀卡牌','中央左横条','中央右横条','阵营／观战名片']) expect(screen.queryByRole('option',{name})).toBeNull();
+  fireEvent.change(screen.getByRole('combobox',{name:'当前组件'}),{target:{value:'bottomDecoration'}});
+  fireEvent.change(screen.getByRole('spinbutton',{name:'组件 X 位置'}),{target:{value:'200'}});
+  click('button','隐藏此组件');
+  await act(async()=>click('button','保存布局'));
+  const layout=save.mock.calls[0][0].default_record_warmup.anyhud;
+  expect(layout.components.emblem).toBeUndefined();
+  expect(layout.components['bottom-decoration'].visible).toBe(false);
+  expect(layout.components['bottom-decoration'].placement.x).toBeGreaterThan(0);
+  expect(Object.keys(layout.components).sort()).toEqual(['bottom-decoration']);
+});
+
+it('keeps round kill cards after temporary kill notices expire', async () => {
+  render(<RecordWarmupModal open experimentalPovEnabled onClose={vi.fn()} onConfirm={vi.fn()} defaultOverrides={{ persistent_killfeed: false }} />);
+  await visual();
+  vi.useFakeTimers();
+  try {
+    click('button', '击杀演示');
+    await act(async () => vi.advanceTimersByTime(1400));
+    await act(async () => vi.advanceTimersByTime(4200));
+    expect(document.querySelector('.killfeed-lines')).toBeNull();
+    const cards = document.querySelector('[data-hud="bottomDecoration"]');
+    expect(cards.querySelectorAll('image[href*="/kill_1.svg"], image[href*="/kill_2.svg"], image[href*="/kill_3.svg"]')).toHaveLength(3);
+  } finally { vi.useRealTimers(); }
+});

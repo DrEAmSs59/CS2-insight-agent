@@ -12,6 +12,7 @@ export const ITEMS = {
   health: { name: '生命与护甲', x: 535.5, y: 971.333333, w: 101.5, h: 63 },
   ammo: { name: '弹药', x: 1043, y: 971.333333, w: 115.5, h: 63 },
   weapons: { name: '装备栏', x: 1412.25, y: 688.4554973821989, w: 267.75, h: 276.5 },
+  bottomDecoration: { name: '底部卡牌、横条与阵营标识', x: 651, y: 871.5, w: 378, h: 178.5 },
   identity: { name: '阵营／观战名片', x: 812, y: 974, w: 56, h: 56 },
   chat: { name: '聊天', x: 10, y: 805, w: 440, h: 80 },
   voice: { name: '语音提示', x: 12, y: 900, w: 360, h: 58 },
@@ -29,7 +30,8 @@ export function getItem(id, settings = DEFAULT_SETTINGS) {
   if (settings.pov) return item;
   if (id === 'radar') return { ...item, x: 4, y: 4, w: 240, h: 280 };
   if (id === 'topbar') return { ...item, h: 166.25 };
-  if (id === 'identity') return { ...item, x:630, y:965, w:430, h:85 };
+  // Native HudSpecplayer__Bg is spec-width (460) × 72 at 1080p.
+  if (id === 'identity') return { ...item, name:'观战名片', x:638.75, y:971.333333, w:402.5, h:63 };
   return item;
 }
 export function normalizePlacement(id, placement = {}, settings = DEFAULT_SETTINGS) {
@@ -41,9 +43,27 @@ export function normalizePlacement(id, placement = {}, settings = DEFAULT_SETTIN
     scale, hidden: placement.hidden === true,
   };
 }
-export function getPlacement(id, settings, layout) {
-  if (settings.anyhud && layout[id]) return normalizePlacement(id, layout[id], settings);
-  return normalizePlacement(id, id === 'input' ? INPUT_POSITIONS[settings.inputPosition] : {}, settings);
+export function getDefaultPlacement(id, settings, viewport) {
+  const p = normalizePlacement(id, id === 'input' ? INPUT_POSITIONS[settings.inputPosition] : {}, settings);
+  // Native health/ammo sit at fixed offsets from the screen centre. Mapping
+  // each default independently through travel fractions pulls them into the
+  // centre decoration at 4:3/16:10. Explicit user placements still use travel.
+  if (viewport && ['health', 'ammo'].includes(id)) {
+    const item = getItem(id, settings);
+    const x = Math.max(0, Math.min(viewport.width - item.w, item.x + (viewport.width - 1680) / 2));
+    p.x = x * (1680 - item.w) / Math.max(1, viewport.width - item.w);
+  }
+  if (viewport && id === 'input' && settings.inputPosition === 'weapon_right') {
+    const weapons=getItem('weapons',settings), input=getItem('input',settings);
+    const weaponTop=weapons.y*(viewport.height-weapons.h)/(1050-weapons.h);
+    const targetY=Math.max(0,weaponTop-input.h-14);
+    p.y=targetY*(1050-input.h)/Math.max(1,viewport.height-input.h);
+  }
+  return p;
+}
+export function getPlacement(id, settings, layout, viewport) {
+  if (settings.anyhud && layout[id] && !layout[id].defaultPosition) return normalizePlacement(id, layout[id], settings);
+  return { ...getDefaultPlacement(id, settings, viewport), hidden: settings.anyhud && layout[id]?.hidden === true };
 }
 export function isVisible(id, settings, layout, events) {
   if (settings[id] === false || (id !== 'identity' && !settings[id])) return false;

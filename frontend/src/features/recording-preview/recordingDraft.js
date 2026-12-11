@@ -50,6 +50,7 @@ export function previewSettings(recording, anyhud = false) {
       ? recording.aliases.drafts?.preview?.[`preview-player-${index}`]?.trim() || name : name),
     radar: !simple, topbar: !simple, health: !simple, money: !simple,
     ammo: !simple, weapons: !simple, identity: !simple, crosshair: !simple,
+    bottomDecoration: pov && !simple,
     killfeed: true, persistent: w.persistent_killfeed,
     numeric: pov && w.pov_teamcounter_numeric,
     chat: !w.tv_nochat, voice: w.pov_voice_mode !== 'mute', voiceMode: w.pov_voice_mode,

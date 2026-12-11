@@ -19,6 +19,7 @@ import PreviewCrosshair from './PreviewCrosshair.jsx';
 import { CROSSHAIR_PRESETS, crosshairPreset } from '../../utils/anyHudCrosshair.js';
 import { REFERENCE_ASSETS } from './sceneReferences.js';
 import Avatar from './PreviewAvatar.jsx';
+import { NativeHealth, NativeAmmo, NativeBottomDecoration } from './NativeBottomHud.jsx';
 import Scoreboard from './PreviewScoreboard.jsx';
 import PreviewPresetActions from './PreviewPresetActions.jsx';
 import SkyboxPreviewButton from './SkyboxPreviewButton.jsx';
@@ -76,10 +77,11 @@ function HudContent({ id, settings, events }) {
     case 'topbar': return <Topbar settings={settings} />;
     case 'killfeed': return <div className="killfeed-lines">{[8, 6, 5, 9, 7].slice(0, events.kills).map((victim, i) => <div key={victim} className={i === events.kills - 1 ? 'latest' : ''}><span className="ct">{settings.hideClanTags ? '' : '[TEAM] '}{settings.playerNames[0]}</span><Weapon type="ak47" />{i % 2 === 0 && <span className="headshot">⌖</span>}<span className="terrorist">{settings.playerNames[victim]}</span></div>)}</div>;
     case 'money': return <div className="game-money">$2750{settings.pov && <small>▣</small>}</div>;
-    case 'health': return <div className="game-health"><span className="armor">96</span><strong>77</strong><i /></div>;
-    case 'ammo': return <div className="game-ammo"><strong>20</strong><small>3 ▰</small></div>;
+    case 'health': return <NativeHealth />;
+    case 'ammo': return <NativeAmmo />;
     case 'weapons': return <div className="game-equipment"><div><small>1</small><Weapon type="m4a1_silencer" /><span>M4A1 消音型 | 黑莲花</span></div><div><small>2</small><Weapon type="usp_silencer" /></div><div><small>3</small><Weapon type="knife" /></div><div className="grenades"><small>4</small><Weapon type="incgrenade" /><Weapon type="flashbang" /><Weapon type="hegrenade" /></div></div>;
-    case 'identity': return settings.pov ? <div className="pov-identity"><span /><svg viewBox="808 969 64 64" aria-label="CT 阵营标识"><defs><clipPath id="badge-circle"><circle cx="840" cy="1001" r="31" /></clipPath></defs><image href={`${ASSETS}portraits.jpg`} width="1680" height="1050" clipPath="url(#badge-circle)" /></svg><span /></div> : <><div className="spectator-card"><b>{settings.playerNames[0]}</b><Avatar /><span>M4A1 消音型<small>黑莲花</small></span></div><div className="spectator-hints">[X] X 光 &nbsp; [MOUSE1] 下一名玩家 &nbsp; [SPACE] 视角 &nbsp; [CTRL] 总览</div></>;
+    case 'identity': return settings.pov ? <div className="pov-identity"><svg viewBox="808 969 64 64" aria-label="CT 阵营标识"><defs><clipPath id="badge-circle"><circle cx="840" cy="1001" r="31" /></clipPath></defs><image href={`${ASSETS}portraits.jpg`} width="1680" height="1050" clipPath="url(#badge-circle)" /></svg></div> : <><div className="spectator-card"><b>{settings.playerNames[0]}</b><Avatar /><span>M4A1 消音型<small>黑莲花</small></span></div><div className="spectator-hints">[X] X 光 &nbsp; [MOUSE1] 下一名玩家 &nbsp; [SPACE] 视角 &nbsp; [CTRL] 总览</div></>;
+    case 'bottomDecoration': return <NativeBottomDecoration kills={events.roundKills} />;
     case 'chat': return <div className="game-chat"><p>[ALL] <em>•</em> <span>{settings.playerNames[0]}</span> : This is a text chat preview</p><p>[CT] <em>•</em> <span>{settings.playerNames[1]}</span> : Nice shot!</p></div>;
     case 'voice': return <div className="game-voice-list">{(settings.voiceMode === 'all' ? [1, 8] : settings.voiceMode === 'enemy' ? [8] : [1]).map(index => <div key={index} className={`game-voice ${index > 4 ? 'enemy' : 'friendly'}`} data-voice-team={index > 4 ? 'enemy' : 'friendly'} aria-label={`${index > 4 ? '敌方' : '友方'}语音提示`}><Volume2 size={19} /><Avatar index={index} /><span><i>●</i><b>{settings.playerNames[index]}</b><small> @ {index > 4 ? '炸弹安放区 B' : '中门'}</small></span></div>)}</div>;
     case 'input': return <KeyMouse mode={settings.inputMode} />;
@@ -118,7 +120,7 @@ export default function RecordingSettingsPreview({ recording: liveRecording, con
   const [tab, setTab] = useState('camera');
   useEffect(() => { if (!TABS.some(item => item.id === tab)) setTab('camera'); }, [tab]);
   const [selected, setSelected] = useState('input');
-  const [events, setEvents] = useState({ kills: 3, scoreboard: false, flash: 0 });
+  const [events, setEvents] = useState({ kills: 3, roundKills: 3, scoreboard: false, flash: 0 });
   const [toast, setToast] = useState('');
   const [dirty, setDirty] = useState(false);
   const [hostWidth, setHostWidth] = useState(720);
@@ -127,7 +129,9 @@ export default function RecordingSettingsPreview({ recording: liveRecording, con
   const stageHost = useRef(null);
   const drag = useRef(null);
   const sequenceTimers = useRef([]);
-  const selectedPlacement = getPlacement(selected, settings, layout);
+  const itemIds = Object.keys(ITEMS).filter(id => settings.pov ? id !== 'identity' : id !== 'bottomDecoration');
+  useEffect(() => { if (!itemIds.includes(selected)) setSelected(settings.pov ? 'bottomDecoration' : 'identity'); }, [settings.pov, selected]);
+  const selectedPlacement = getPlacement(selected, settings, layout, viewport);
 
   useEffect(() => {
     const observer = new ResizeObserver(([entry]) => setHostWidth(entry.contentRect.width));
@@ -174,7 +178,7 @@ export default function RecordingSettingsPreview({ recording: liveRecording, con
     drag.current = null;
   }
   function place(id, patch) {
-    writeAnyHud({ ...layout, [id]: normalizePlacement(id, {...getPlacement(id, settings, layout), ...patch}, settings) }, true);
+    writeAnyHud({ ...layout, [id]: normalizePlacement(id, {...getPlacement(id, settings, layout, viewport), ...patch}, settings) }, true);
   }
   function resetPlacement() {
     const next = {...layout}; delete next[selected];
@@ -204,18 +208,18 @@ export default function RecordingSettingsPreview({ recording: liveRecording, con
   function reset() {
     setDraft(readDraft(null));
     sequenceTimers.current.forEach(clearTimeout);
-    setEvents({ kills: 3, scoreboard: false, flash: 0 });
+    setEvents({ kills: 3, roundKills: 3, scoreboard: false, flash: 0 });
     setDirty(true); setToast('已恢复预览默认值；保存后才会覆盖草稿');
   }
   function simulateKills() {
     sequenceTimers.current.forEach(clearTimeout);
-    setEvents(prev => ({ ...prev, kills: 1 }));
-    sequenceTimers.current = [2, 3].map((kills, i) => setTimeout(() => setEvents(prev => ({ ...prev, kills })), (i + 1) * 650));
+    setEvents(prev => ({ ...prev, kills: 1, roundKills: 1 }));
+    sequenceTimers.current = [2, 3].map((kills, i) => setTimeout(() => setEvents(prev => ({ ...prev, kills, roundKills: kills })), (i + 1) * 650));
   }
   function pointerDown(event, id) {
     if (!editingAnyHud || event.button !== 0) return;
     event.preventDefault(); setSelected(id);
-    const placement = getPlacement(id, settings, layout);
+    const placement = getPlacement(id, settings, layout, viewport);
     drag.current = { id, clientX: event.clientX, clientY: event.clientY, x: placement.x, y: placement.y,
       projection: projectHudPlacement(getItem(id, settings), placement, viewport), scaleX: stageScale, scaleY: stageScaleY };
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -251,16 +255,16 @@ export default function RecordingSettingsPreview({ recording: liveRecording, con
                 {!settings.hideTarget && <div className="target-name-sample" style={{ left: viewport.width / 2 - 200 }}>敌人：{settings.playerNames[8]}</div>}
                 {settings.grenadePip && <><div className="grenade-pip-sample"><img src={`${REFERENCE_ASSETS}grenade-pip.webp`} alt="CS2 实机投掷物画中窗" /></div><div className="reference-overlay" style={{ width: 1680, left: (viewport.width - 1680) / 2 }}><img className="grenade-trajectory-reference" src={`${REFERENCE_ASSETS}grenade-trajectory.webp`} alt="CS2 实机投掷物轨迹" /></div></>}
                 {settings.demoPlayback && <div className="demo-playback-sample"><img src={`${REFERENCE_ASSETS}demo-controls.webp`} alt="CS2 实机 Demo 进度条与回放控制条" /><span className="demo-observed-name">{settings.playerNames[0]}</span></div>}
-                {Object.keys(ITEMS).map(id => {
+                {itemIds.map(id => {
                   const item = getItem(id, settings);
                   if (!isVisible(id, settings, layout, events)) return null;
-                  const p = getPlacement(id, settings, layout);
+                  const p = getPlacement(id, settings, layout, viewport);
                   const projected = projectHudPlacement(item, p, viewport);
                   // CS2 raises its bottom HUD above the expanded DemoUI; the
                   // controls must not paint over the spectator card/equipment.
-                  const aboveDemoControls = ['money', 'health', 'ammo', 'weapons', 'identity', 'chat', 'voice'].includes(id)
-                    || (id === 'input' && settings.inputPosition === 'bottom_center');
-                  if (settings.demoPlayback && aboveDemoControls && !(settings.anyhud && layout[id])) projected.y = Math.max(0, projected.y - 86);
+                  const aboveDemoControls = ['money', 'health', 'ammo', 'weapons', 'identity', 'bottomDecoration', 'chat', 'voice'].includes(id)
+                    || (id === 'input' && ['bottom_center', 'weapon_right'].includes(settings.inputPosition));
+                  if (settings.demoPlayback && aboveDemoControls && !(settings.anyhud && layout[id] && !layout[id].defaultPosition)) projected.y = Math.max(0, projected.y - 86);
                   return <div key={id} data-hud={id} className={`hud-item ${editingAnyHud ? 'editable' : ''} ${editingAnyHud && selected === id ? 'selected' : ''} hud-${id}`} style={{ left: projected.x, top: projected.y, width: item.w, height: item.h, transform: `scale(${projected.scale})` }}
                     tabIndex={editingAnyHud ? 0 : undefined} role={editingAnyHud ? 'button' : undefined} aria-label={editingAnyHud ? `编辑${item.name}` : undefined}
                     onFocus={() => editingAnyHud && setSelected(id)} onPointerDown={event => pointerDown(event, id)} onPointerMove={event => pointerMove(event, id)} onPointerUp={() => { drag.current = null; }} onPointerCancel={() => { drag.current = null; }}
@@ -286,7 +290,7 @@ export default function RecordingSettingsPreview({ recording: liveRecording, con
             {editingAnyHud ? <div className="layout-inspector">
               <div className="sidebar-title"><Move size={15} /><strong>布局编辑</strong><span>AnyHUD</span></div>
               <p className="sidebar-description">选中画面中的组件，或从列表选择。关闭上方开关退出编辑，已调整的布局继续生效。</p>
-              <label className="field-label" htmlFor="component-select">当前组件</label><select id="component-select" value={selected} onChange={e => setSelected(e.target.value)}>{Object.entries(ITEMS).map(([id, item]) => <option key={id} value={id}>{item.name}{layout[id]?.hidden ? '（已隐藏）' : ''}</option>)}</select>
+              <label className="field-label" htmlFor="component-select">当前组件</label><select id="component-select" value={selected} onChange={e => setSelected(e.target.value)}>{itemIds.map(id => <option key={id} value={id}>{id === 'identity' ? '观战名片' : ITEMS[id].name}{layout[id]?.hidden ? '（已隐藏）' : ''}</option>)}</select>
               {!isVisible(selected, settings, layout, events) && <p className="inspector-note">{layout[selected]?.hidden ? '此组件已在布局中隐藏。' : selected === 'scoreboard' ? '点击画面下方 TAB 积分板可显示。' : selected === 'killfeed' && settings.killfeed ? '点击“击杀演示”显示示例。' : '需先打开下方对应的显示设置。'}</p>}
               <div className="inspector-label"><label htmlFor="component-scale">大小</label><b>{Math.round(selectedPlacement.scale * 100)}%</b></div>
               <input id="component-scale" aria-label="组件大小" type="range" min="0.5" max="1.75" step="0.05"

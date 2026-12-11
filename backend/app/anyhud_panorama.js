@@ -6,6 +6,11 @@ let root;
 let inventory, nextScan=0, lastSize="";
 const motion=new Map(), paintHosts=new Map(), nativeBounds=new Map(), changed=new Map();
 const placedGroups=new Map();
+// Native decorative siblings also depend on the health/ammo parent's size.
+// These exact inventory paths are shared with the advanced-playback editor.
+const bottomDecorations=new Set(["hud-HA__kills","emblem",
+    "jsHudHealthArmorAmmoMore.Panel.Panel.Panel",
+    "jsHudHealthArmorAmmoMore.Panel.Panel:3.Panel"]);
 let wanted=new Map(), boxes=new Map();
 const setting = key => Object.prototype.hasOwnProperty.call(layout.components,key) ? layout.components[key] : {};
 const valid = p => p && p.IsValid();
@@ -91,7 +96,9 @@ function visibleItem(key){
     return layout.defaultVisible;
 }
 function baseSize(item,rect,W,H,inherited){
-
+    // The native card animation canvas extends below the screen (150x300 at
+    // y=876 in 1080p). Map its visible 150x204 footprint, not the clipped tail.
+    if(item.key==="hud-HA__kills")return [150*H/1080,204*H/1080];
     if(item.key==="killfeed")return [474*H/1080,174*H/1080];
     return rect ? [rect.w*inherited,rect.h*inherited] : [150*H/1080,42*H/1080];
 }
@@ -196,11 +203,13 @@ function arrange(){
     inventory.items.forEach(item=>{
         const p=item.panel,key=item.key;
         if(!valid(p))return;
-        const show=visibleItem(key);
+        const grouped=bottomDecorations.has(key) && Object.prototype.hasOwnProperty.call(layout.components,"bottom-decoration");
+        const show=visibleItem(grouped ? "bottom-decoration" : key);
         if(!show && !ancestorsOfShown.has(key)){
             own(p,"opacity","0");own(p,"hittest",false);own(p,"hittestchildren",false);
         }
-        const place=setting(key).placement;
+        // Hiding must not grow a paint host or reposition its visible siblings.
+        const place=show ? setting(grouped ? "bottom-decoration" : key).placement : null;
         // Position each native component in the game's un-stretched viewport.
         const anchor=p;
         const parent=boxes.get(item.parent), inherited=parent?parent.totalScale:1;
@@ -221,8 +230,12 @@ function arrange(){
             own(p,"height",native.rect.h/p.actualuiscale_y+"px");
             measured=Object.assign({},measured,{h:native.rect.h});
         }
+        if(resized && bottomDecorations.has(key)){
+            styles(p,{width:native.rect.w/p.actualuiscale_x+"px",height:native.rect.h/p.actualuiscale_y+"px"});
+            measured=Object.assign({},measured,{w:native.rect.w,h:native.rect.h});
+        }
         const base=baseSize(item,measured,W,H,inherited);
-        const b=place?geo.box(place,W,H,base[0],base[1],layout.coordinateSpace):measured?
+        const b=place?(grouped?geo.bottomDecoration(key,place,W,H,layout.coordinateSpace):geo.box(place,W,H,base[0],base[1],layout.coordinateSpace)):measured?
             {x:measured.x,y:measured.y,w:measured.w*inherited,h:measured.h*inherited}:
             {x:(W-base[0])/2,y:(H-base[1])/2,w:base[0],h:base[1]};
         if(!place && key==="killfeed"){
@@ -231,8 +244,8 @@ function arrange(){
         }
         if(place && key==="killfeed")moveFeed(item,b,W,H);
         else if(place && measured)moveNative(item,anchor,measured,b,inherited,true);
-        else if(resized && !item.parent && ["health","ammo","emblem","spectator","HudMoney","weapons",
-                "CS2InsightCombatStatsHud","CS2InsightInputHud"].includes(key)
+        else if(show && resized && !item.parent && (bottomDecorations.has(key) || ["health","ammo","emblem","spectator","HudMoney","weapons",
+                "CS2InsightCombatStatsHud","CS2InsightInputHud"].includes(key))
                 && (motion.has(key) || Math.abs(measured.x-native.rect.x)>1 || Math.abs(measured.y-native.rect.y)>1)){
             // Preserve only known stable HUD anchors displaced by a shared
             // paint surface. Generic alerts/hints own animated CSS transforms;

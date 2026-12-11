@@ -129,3 +129,71 @@ assert.match(context.emblemResult.transform,/translate3d\(150\.00px/);
 '''
     result=subprocess.run(['node','-e',script],cwd=ROOT,capture_output=True)
     assert result.returncode==0,result.stderr.decode()
+
+
+def test_bottom_decorations_keep_native_geometry_and_hidden_emblem_does_not_expand_host():
+    script = r'''
+const vm=require('vm'),fs=require('fs'),assert=require('assert');
+const context={anyConfig:{layout:{enabled:true,defaultVisible:true,components:{emblem:{visible:false,placement:{x:.5,y:.98,scale:1}}}}},
+  $:{Schedule(){}},protectedPanel:()=>false};
+vm.createContext(context);
+vm.runInContext(fs.readFileSync('backend/app/anyhud_geometry.js','utf8')+
+  fs.readFileSync('backend/app/anyhud_panorama.js','utf8'),context);
+vm.runInContext(`
+root={actuallayoutwidth:1920,actuallayoutheight:1080};lastSize='1920x1080';
+const host={IsValid:()=>true,GetParent:()=>root};
+const panel=(x,y,w,h)=>({IsValid:()=>true,GetParent:()=>host,style:{},ClearPropertyFromCode(k){delete this.style[k];},actualuiscale_x:1,actualuiscale_y:1,
+ actuallayoutwidth:w,actuallayoutheight:h,GetPositionWithinWindow:()=>({x,y})});
+const emblem=panel(928,996,64,64);
+inventory={items:new Map([['emblem',{key:'emblem',panel:emblem,parent:''}]])};
+arrange();
+if(emblem.style.opacity!=='0'||emblem.style.transform!==undefined||paintHosts.size!==0)throw Error('hide expanded native host');
+// Simulate a shared paint host expanded by a moved health component. The bar
+// now fills a wider parent and both bar/cards were displaced by native flow.
+const left=panel(400,1045,520,1),right=panel(1000,1045,300,1),cards=panel(885,1010,150,300);
+const samples=[['jsHudHealthArmorAmmoMore.Panel.Panel.Panel',left,{x:744,y:1028,w:184,h:1}],
+ ['jsHudHealthArmorAmmoMore.Panel.Panel:3.Panel',right,{x:992,y:1028,w:184,h:1}],
+ ['hud-HA__kills',cards,{x:885,y:876,w:150,h:300}]];
+inventory={items:new Map(samples.map(([key,panel])=>[key,{key,panel,parent:''}]))};
+paintHosts.set(host,{});
+samples.forEach(([,p,rect])=>nativeBounds.set(p,{rect}));
+arrange();
+globalThis.result=samples.map(([key,p])=>({key,style:p.style}));
+globalThis.cardsSize=baseSize({key:'hud-HA__kills'},null,1920,1080,1);
+`,context);
+const [left,right,cards]=context.result;
+assert.equal(left.style.width,'184px');assert.equal(right.style.width,'184px');
+assert.match(left.style.transform,/translate3d\(344\.00px,-17\.00px/);
+assert.match(right.style.transform,/translate3d\(-8\.00px,-17\.00px/);
+assert.match(cards.style.transform,/translate3d\(0\.00px,-134\.00px/);
+assert.equal(cards.style.height,'300px');assert.equal(context.cardsSize[1],204);
+'''
+    result=subprocess.run(['node','-e',script],cwd=ROOT,capture_output=True)
+    assert result.returncode==0,result.stderr.decode()
+
+
+def test_bottom_group_translates_and_hides_cards_lines_and_emblem():
+    script = r'''
+const vm=require('vm'),fs=require('fs'),assert=require('assert');
+const context={anyConfig:{layout:{enabled:true,coordinateSpace:'viewport',defaultVisible:true,
+ components:{'bottom-decoration':{visible:true,placement:{x:100/1920,y:200/1080,scale:1}}}}},
+ $:{Schedule(){}},protectedPanel:()=>true};
+vm.createContext(context);
+vm.runInContext(fs.readFileSync('backend/app/anyhud_geometry.js','utf8')+fs.readFileSync('backend/app/anyhud_panorama.js','utf8'),context);
+vm.runInContext(`
+root={actuallayoutwidth:1920,actuallayoutheight:1080};lastSize='1920x1080';
+const panel=(x,y,w,h)=>({IsValid:()=>true,GetParent:()=>root,style:{},actualuiscale_x:1,actualuiscale_y:1,
+ actuallayoutwidth:w,actuallayoutheight:h,GetPositionWithinWindow:()=>({x,y}),ClearPropertyFromCode(k){delete this.style[k];}});
+const samples=[['hud-HA__kills',panel(885,876,150,300)],
+ ['jsHudHealthArmorAmmoMore.Panel.Panel.Panel',panel(744,1028,184,1)],
+ ['jsHudHealthArmorAmmoMore.Panel.Panel:3.Panel',panel(992,1028,184,1)],['emblem',panel(928,996,64,64)]];
+inventory={items:new Map(samples.map(([key,panel])=>[key,{key,panel,parent:''}]))};
+arrange();globalThis.positions=samples.map(([,p])=>p.style.transform);
+layout.components['bottom-decoration'].visible=false;
+arrange();globalThis.hidden=samples.map(([,p])=>p.style.opacity);
+`,context);
+for(const transform of context.positions)assert.match(transform,/translate3d\(-644\.00px,-676\.00px/);
+for(const opacity of context.hidden)assert.equal(opacity,'0');
+'''
+    result=subprocess.run(['node','-e',script],cwd=ROOT,capture_output=True)
+    assert result.returncode==0,result.stderr.decode()

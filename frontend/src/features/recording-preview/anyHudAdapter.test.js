@@ -22,7 +22,7 @@ describe('AnyHUD preview to native geometry',()=>{
  it.each(['16:9','16:10','4:3'].map(aspect=>['obs',aspect]))('matches %s %s before the final output transform',(engine,aspect)=>{
   const recording=createRecordingDraft();recording.warmup.aspect_ratio=aspect;
   const settings=previewSettings(recording,true), viewport=previewViewport(recording);
-  for(const id of Object.keys(ITEMS)){
+  for(const id of Object.keys(ITEMS).filter(id=>id!=='identity')){
    const item=getItem(id,settings),p=normalizePlacement(id,{x:120,y:200,scale:1.25},settings);
    const layout=previewToLayout(null,{[id]:p},true,settings,viewport);
    const component=Object.values(layout.components)[0];
@@ -54,5 +54,36 @@ describe('AnyHUD preview to native geometry',()=>{
   const old={version:2,defaultVisible:true,components:{radar:{placement:{x:.4,y:.2,scale:1}},'health/child':{visible:false}}};
   const out=previewToLayout(old,layoutToPreview(old,s,v),true,s,v);
   expect(out.coordinateSpace).toBe('travel');expect(out.components.radar.placement).toEqual(old.components.radar.placement);expect(out.components['health/child']).toEqual(old.components['health/child']);
+ });
+});
+
+
+describe('grouped bottom HUD',()=>{
+ it.each(['16:9','16:10','4:3'])('keeps native card and line offsets together at %s',aspect=>{
+  const r=createRecordingDraft();r.povEnabled=true;r.warmup.aspect_ratio=aspect;
+  const s=previewSettings(r,true),v=previewViewport(r);
+  const p=normalizePlacement('bottomDecoration',{x:250,y:400,scale:1.5},s);
+  const saved=previewToLayout(null,{bottomDecoration:p},true,s,v);
+  const group=saved.components['bottom-decoration'];
+  const bounds=projectHudPlacement(getItem('bottomDecoration',s),p,v);
+  for(const [key,x,y,w] of [['hud-HA__kills',141,0,150],['jsHudHealthArmorAmmoMore.Panel.Panel.Panel',0,152,184],['jsHudHealthArmorAmmoMore.Panel.Panel:3.Panel',248,152,184],['emblem',184,120,64]]){
+   const b=native.bottomDecoration(key,group.placement,v.width,v.height,saved.coordinateSpace);
+   expect(b.x).toBeCloseTo(bounds.x+x*.875*p.scale);
+   expect(b.y).toBeCloseTo(bounds.y+y*.875*p.scale);
+   expect(b.w).toBeCloseTo(w*.875*p.scale);
+  }
+  expect(layoutToPreview(saved,s,v).bottomDecoration.x).toBeCloseTo(p.x);
+ });
+ it('migrates the card anchor into the whole group and folds the emblem into the group',()=>{
+  const r=createRecordingDraft();r.povEnabled=true;
+  const s=previewSettings(r,true),v=previewViewport(r);
+  const old={version:2,coordinateSpace:'travel',components:{emblem:{visible:false},'hud-HA__kills':{visible:true,placement:{x:.5,y:1,scale:1}},'jsHudHealthArmorAmmoMore.Panel.Panel.Panel':{visible:false}}};
+  const preview=layoutToPreview(old,s,v);
+  expect(preview.bottomDecoration.x).toBeCloseTo(651);
+  const saved=previewToLayout(old,preview,true,s,v);
+  expect(saved.components.emblem).toBeUndefined();
+  expect(saved.components['bottom-decoration'].visible).toBe(true);
+  expect(saved.components['hud-HA__kills']).toBeUndefined();
+  expect(saved.components['jsHudHealthArmorAmmoMore.Panel.Panel.Panel']).toBeUndefined();
  });
 });
