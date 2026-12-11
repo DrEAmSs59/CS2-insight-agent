@@ -1202,26 +1202,26 @@ def test_checked_in_voice_template_contains_only_an_empty_payload():
     assert b"function chatEventHtml(event)" in script
     assert b"function serverEventHtml(event)" in script
     assert b'|| !event.teamOnly' in script
-    assert b'radioHud.GetParent() === root' in script
-    assert b'hud.style.width = "560px"' in script
-    assert b'hud.style.height = "300px"' in script
+    radio_layout = script.split(b"function ensureRadioHud()")[1].split(b"function hideRadioHud()")[0]
+    assert b'const status = findHudTraverse("Status")' in radio_layout
+    assert b'$.CreatePanel("Panel", status, "CS2InsightRadioHud")' in radio_layout
+    assert b'radioHud.GetParent() === status' in radio_layout
+    assert b'hud.style.width = "100%"' in radio_layout
+    assert b'hud.style.height = "100%"' in radio_layout
     assert b'hud.style.marginLeft = "0px"' in script
     assert b"const RADIO_PANEL_Y_OFFSET = 182 + VOICE_NOTICE_ROW_HEIGHT" in script
-    assert b'hud.style.marginBottom = RADIO_PANEL_Y_OFFSET + "px"' in script
-    assert b'radioHud.style.marginBottom = RADIO_PANEL_Y_OFFSET + "px"' in script
+    assert b'rowStack.style.marginBottom = RADIO_PANEL_Y_OFFSET + "px"' in radio_layout
     assert b"activeVoiceNoticeRows" not in script
     assert b'history.style.height = "100%"' in script
     assert b'history.style.verticalAlign = "bottom"' in script
     assert b'rowStack.style.height = "fit-children"' in script
     assert b'rowStack.style.verticalAlign = "bottom"' in script
-    assert b'rowStack.style.paddingLeft = "8px"' in script
-    assert b'rowStack.style.paddingBottom = "0px"' in script
     assert b'rowStack.style.flowChildren = "down"' in script
     assert b"rowIndex < MAX_VISIBLE_RADIO_MESSAGES" in script
     assert b"row.html = true" in script
-    assert b'row.style.fontFamily = "Stratum2, \'Arial Unicode MS\'"' in script
-    assert b'row.style.fontWeight = "medium"' in script
-    assert b'row.style.textShadow = "0px 0px 1px 1.0 #0000003a"' in script
+    assert b'row.AddClass("AlertText")' in radio_layout
+    assert b'row.style.fontSize' not in radio_layout
+    assert b'nowrap' not in radio_layout
     assert b"const RADIO_MESSAGE_SECONDS = 15.5" in script
     assert b"const RADIO_FADE_IN_END = 0.05" in script
     assert b"const RADIO_FADE_OUT_START = 0.90" in script

@@ -5360,33 +5360,27 @@
     }
 
     function ensureRadioHud() {
-        const root = hudRootPanel();
-        if (!root) {
+        const status = findHudTraverse("Status");
+        if (!status || !status.IsValid()) {
             return null;
         }
-        // ChatHistory's ancestors collapse whenever the engine has no live
-        // message, so the reconstructed radio needs an independent host. Match
-        // current HudVoiceStatus's 560px alert slot. This independent host is
-        // already inside the HUD safe-zone transform, so only AlertText's 8px
-        // left padding is needed; reapplying ChatContainer/ChatFG left insets
-        // produced the visibly shifted ~50px Insight baseline. It does not,
-        // however, inherit HudVoiceStatus's vertical layout origin, so use the
-        // fixed stock message lane rather than reacting to active voice rows.
-        if (radioHud && radioHud.IsValid() && radioHud.GetParent() === root) {
-            radioHud.style.marginBottom = RADIO_PANEL_Y_OFFSET + "px";
+        // Share the native message lane's HUD scale and safe zone. Keep the
+        // replay rows outside the engine's clipped, recycled alert pool.
+        if (radioHud && radioHud.IsValid() && radioHud.GetParent() === status) {
             return radioHud;
         }
         if (radioHud && radioHud.IsValid()) {
             try { radioHud.DeleteAsync(0.0); } catch (errDelete) {}
         }
-        const hud = $.CreatePanel("Panel", root, "CS2InsightRadioHud");
+        const hud = $.CreatePanel("Panel", status, "CS2InsightRadioHud");
         hud.hittest = false;
-        hud.style.width = "560px";
-        hud.style.height = "300px";
+        hud.hittestchildren = false;
+        hud.style.ignoreParentFlow = "true";
+        hud.style.width = "100%";
+        hud.style.height = "100%";
         hud.style.horizontalAlign = "left";
         hud.style.verticalAlign = "bottom";
         hud.style.marginLeft = "0px";
-        hud.style.marginBottom = RADIO_PANEL_Y_OFFSET + "px";
         hud.style.zIndex = "25000";
         hud.style.overflow = "noclip";
 
@@ -5407,10 +5401,7 @@
         rowStack.style.width = "100%";
         rowStack.style.height = "fit-children";
         rowStack.style.verticalAlign = "bottom";
-        rowStack.style.paddingLeft = "8px";
-        rowStack.style.paddingRight = "0px";
-        rowStack.style.paddingTop = "0px";
-        rowStack.style.paddingBottom = "0px";
+        rowStack.style.marginBottom = RADIO_PANEL_Y_OFFSET + "px";
         rowStack.style.flowChildren = "down";
         rowStack.style.overflow = "noclip";
 
@@ -5423,15 +5414,8 @@
             );
             row.hittest = false;
             row.html = true;
-            row.style.width = "100%";
+            row.AddClass("AlertText");
             row.style.height = "fit-children";
-            row.style.fontFamily = "Stratum2, 'Arial Unicode MS'";
-            row.style.fontSize = "18px";
-            row.style.fontWeight = "medium";
-            row.style.letterSpacing = "0px";
-            row.style.textShadow = "0px 0px 1px 1.0 #0000003a";
-            row.style.whiteSpace = "nowrap";
-            row.style.overflow = "noclip";
             row.style.opacity = "0";
             row.style.transitionProperty = "transform";
             row.style.transitionDuration = "0.1s";
