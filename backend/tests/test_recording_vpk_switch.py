@@ -33,7 +33,7 @@ def test_persistent_killfeed_groups_protagonists_and_preserves_requested_cuts(mo
     monkeypatch.setattr(pov_hud_manager, "PovHudManager", Manager)
     monkeypatch.setattr(pov_hud_manager, "restore_pov_after_cs2_exit", lambda *a, **k: {"verified": True})
     monkeypatch.setattr(obs_recording_controller, "OBSRecordingController", Controller)
-    monkeypatch.setattr(plan_builder, "build_plan", lambda dto: SimpleNamespace(request_id=dto.request_id, segments=[
+    monkeypatch.setattr(plan_builder, "build_plan", lambda dto, **kwargs: SimpleNamespace(request_id=dto.request_id, segments=[
         SimpleNamespace(start_tick=int(dto.request_id)*100, end_tick=int(dto.request_id)*100+50, disabled=False, metadata={}),
         SimpleNamespace(start_tick=900, end_tick=999, disabled=True),
     ]))
@@ -91,7 +91,7 @@ def test_all_effects_off_removes_stale_vpk_before_launch(monkeypatch, tmp_path, 
     monkeypatch.setattr(pov_hud_manager, "PovHudManager", Manager)
     monkeypatch.setattr(pov_hud_manager, "restore_pov_after_cs2_exit", restore)
     monkeypatch.setattr(obs_recording_controller, "OBSRecordingController", Controller)
-    monkeypatch.setattr(plan_builder, "build_plan", lambda _: None)
+    monkeypatch.setattr(plan_builder, "build_plan", lambda _, **kwargs: None)
     director = OBSDirector(OBSConfig(), str(tmp_path / "never-launch.exe"))
 
     def launch(*_args):
@@ -133,7 +133,7 @@ def test_anyhud_alone_uses_obs_vpk_lifecycle_without_pro_runtime(monkeypatch, tm
     monkeypatch.setattr(pov_hud_manager, "restore_pov_after_cs2_exit",
         lambda *a, **k: events.append("restore") or {"verified": True})
     monkeypatch.setattr(obs_recording_controller, "OBSRecordingController", Controller)
-    monkeypatch.setattr(plan_builder, "build_plan", lambda _: None)
+    monkeypatch.setattr(plan_builder, "build_plan", lambda _, **kwargs: None)
     director = OBSDirector(OBSConfig(), str(tmp_path / "never-launch.exe"))
     def simulated_launch(*_args):
         events.append("launch")
@@ -222,7 +222,7 @@ def test_queue_restores_before_next_demo_and_never_launches_failed_package(
     monkeypatch.setattr(pov_hud_manager, "PovHudManager", Manager)
     monkeypatch.setattr(pov_hud_manager, "restore_pov_after_cs2_exit", restore)
     monkeypatch.setattr(obs_recording_controller, "OBSRecordingController", Controller)
-    monkeypatch.setattr(plan_builder, "build_plan", lambda _dto: None)
+    monkeypatch.setattr(plan_builder, "build_plan", lambda _dto, **kwargs: None)
     director = OBSDirector(OBSConfig(), "")
 
     def launch(demo, _warmup):

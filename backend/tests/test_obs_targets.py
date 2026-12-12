@@ -239,7 +239,7 @@ def test_queue_resolves_before_launch_and_never_launches_on_resolution_failure(m
     events = []
     installed = []
     original = plan(raw_slot=12)
-    monkeypatch.setattr(plan_builder, "build_plan", lambda _: original)
+    monkeypatch.setattr(plan_builder, "build_plan", lambda _, **kw: original)
     def install(**kwargs):
         events.append("install")
         installed.append(kwargs)
@@ -297,7 +297,7 @@ def test_queue_settles_owned_recording_before_next_request(monkeypatch, tmp_path
 
     events = []
     monkeypatch.setenv("CS2_INSIGHT_PANORAMA_FAST_PATH", "0")
-    def build(dto):
+    def build(dto, **kw):
         result = plan()
         result.request_id = dto.request_id
         return result

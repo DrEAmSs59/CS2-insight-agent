@@ -38,18 +38,30 @@ class NormalizedRequest:
     warnings: list[str]
 
 
-def normalize(dto: RecordingRequestDTO) -> NormalizedRequest:
+DemoEndTicks = dict[tuple[Path, int, int, int, int], int]
+
+
+def _recording_end_tick(path: Path, end_ticks: DemoEndTicks | None) -> int:
+    if end_ticks is None:
+        return read_demo_end_tick(path)
+    stat = path.stat()
+    key = (path.resolve(), stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns)
+    if key not in end_ticks:
+        end_ticks[key] = read_demo_end_tick(path)
+    return end_ticks[key]
+
+
+def normalize(dto: RecordingRequestDTO, *, end_ticks: DemoEndTicks | None = None) -> NormalizedRequest:
     warnings = []
 
     # The request may come from an old saved analysis whose clip-derived end is
-    # not the PBDEMS2 playback boundary.  When the source is available, always
-    # re-read the outer-frame EOF here so a stale frontend value cannot let CS2
-    # naturally finish the demo and return to the main menu.
+    # not the PBDEMS2 playback boundary. Read the outer-frame EOF once per
+    # file revision in this queue, never trusting a saved frontend value.
     demo = dto.demo
     demo_path = Path(demo.demo_path)
     if demo_path.is_file():
         try:
-            actual_demo_end_tick = read_demo_end_tick(demo_path)
+            actual_demo_end_tick = _recording_end_tick(demo_path, end_ticks)
         except (OSError, ValueError) as exc:
             raise NormalizationError(
                 f"could not determine demo EOF for {demo_path}: {exc}"

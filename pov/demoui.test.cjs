@@ -194,7 +194,7 @@ function fn(name) {
 test('shared POV identity resolves live pawn roster, never treats pawn IDs as player slots', () => {
     let hudXuid = '0', players = [{nPawnEntIndex: 7, nPlayerSlot: 3}];
     const slots = [];
-    const ctx = vm.createContext({controller: {GetDemoPlayers: () => players}, GameStateAPI: {
+    const ctx = vm.createContext({visualState: null, controller: {GetDemoPlayers: () => players}, GameStateAPI: {
         GetHudPlayerXuid: () => hudXuid,
         GetPlayerXuidStringFromPlayerSlot: slot => { slots.push(slot); return 'player-' + slot; },
     }});

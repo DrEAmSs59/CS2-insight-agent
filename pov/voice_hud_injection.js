@@ -759,7 +759,7 @@
     let inputMousePathPoints = [];
     let inputHudRenderedXuid = "";
     let inputHudRenderedTick = -1;
-    let inputHudAppliedSignature = "";
+    let inputHudAppliedSignature = {};
     let inputAudioXuid = "";
     let inputAudioLastTick = -1;
     let inputAudioEdgeIndex = -1;
@@ -775,7 +775,6 @@
     let nativeBuyIconMoneyPanel = null;
     let buyIconForced = false;
     let combatStatsRenderedXuid = "";
-    let combatStatsRenderedTick = -1;
     let radarHud = null;
     let flashWashPanel = null;
     let flashTinnitusArmedTick = -1;
@@ -898,6 +897,7 @@
     let enemyIntelLastTick = -1;
 
     function currentPovXuid(state) {
+        if (state && state === visualState && visualXuid !== undefined) return visualXuid;
         let xuid = String(GameStateAPI.GetHudPlayerXuid() || "");
         if ((!xuid || xuid === "0") && state && state.nSpectatingPlayerId >= 0) {
             // DemoUI reports a pawn entity index, not a player slot. Resolve
@@ -913,7 +913,9 @@
                 }
             } catch (errDemoPlayers) {}
         }
-        return normalizeXuid(xuid);
+        const normalized = normalizeXuid(xuid);
+        if (state && state === visualState) visualXuid = normalized;
+        return normalized;
     }
 
     function normalizeXuid(xuid) {
@@ -1145,10 +1147,11 @@
     }
 
     function hudRootPanel() {
+        if (visualRoot && visualRoot.IsValid()) return visualRoot;
         let root = controller;
-        while (root.GetParent()) {
-            root = root.GetParent();
-        }
+        let parent;
+        while ((parent = root.GetParent())) root = parent;
+        if (visualState) visualRoot = root;
         return root;
     }
 
@@ -1361,7 +1364,10 @@
     }
 
     function findHudTraverse(id) {
-        const seeds = [controller, hudRootPanel()];
+        const root = hudRootPanel();
+        const retained = root && root._insightHudChildren;
+        if (retained && retained[id] && retained[id].IsValid()) return retained[id];
+        const seeds = [controller, root];
         try {
             if (typeof $ !== "undefined" && $.GetContextPanel) {
                 seeds.push($.GetContextPanel());
@@ -1371,16 +1377,19 @@
         if (nativeRadar) {
             seeds.push(nativeRadar);
         }
-        const seen = {};
+        const seen = [];
         for (let s = 0; s < seeds.length; s += 1) {
             let panel = seeds[s];
             let guard = 0;
             while (panel && panel.IsValid() && guard < 40) {
-                const key = String(panel.id || "") + ":" + guard + ":" + s;
-                if (!seen[key] && panel.FindChildTraverse) {
-                    seen[key] = true;
+                if (seen.indexOf(panel) < 0 && panel.FindChildTraverse) {
+                    seen.push(panel);
                     const hit = panel.FindChildTraverse(id);
                     if (hit && hit.IsValid()) {
+                        if (root) {
+                            if (!root._insightHudChildren) root._insightHudChildren = {};
+                            root._insightHudChildren[id] = hit;
+                        }
                         return hit;
                     }
                 }
@@ -1460,8 +1469,7 @@
         stockHudAlertHiddenStableFrames = 0;
     }
 
-    function watchDemoTimeJumps() {
-        const state = controller.GetDemoControllerState();
+    function watchDemoTimeJumps(state) {
         if (state && isFinite(Number(state.nTick))) {
             const tick = Number(state.nTick);
             const jumped = transientHudLastTick >= 0
@@ -1500,7 +1508,6 @@
             updateStockHudAlertSeekSuppress(state, tick);
             transientHudLastTick = tick;
         }
-        $.Schedule(0.016, watchDemoTimeJumps);
     }
 
     function findTeamCounterRoot() {
@@ -2133,12 +2140,8 @@
     }
 
     function findVoicePanel() {
-        let root = controller;
-        while (root.GetParent()) {
-            root = root.GetParent();
-        }
-        const status = root.FindChildTraverse("Status");
-        return status && status.IsValid() ? status.FindChildTraverse("VoicePanel") : null;
+        const status = findRetainedChild(hudRootPanel(), "Status");
+        return status && status.IsValid() ? findRetainedChild(status, "VoicePanel") : null;
     }
 
     function flashBlindAt(xuid, tick) {
@@ -2273,7 +2276,7 @@
         } catch (errOp) {}
     }
 
-    function hideStockDefuserChrome(root) {
+    function hideStockDefuserChrome(root, nativeRadar) {
         // Hide stock defuser/C4 chrome. Never DeleteAsync stock panels — that
         // crashes the client when the engine still holds references.
         if (!root || !root.FindChildTraverse) {
@@ -2286,10 +2289,9 @@
             "DefuserIconPackage",
             "CreateBombPack",
         ];
-        for (let i = 0; i < ids.length; i += 1) {
-            const panel = root.FindChildTraverse(ids[i]);
+        function hide(panel) {
             if (!panel || !panel.IsValid()) {
-                continue;
+                return;
             }
             panel.visible = false;
             try {
@@ -2297,6 +2299,13 @@
                 panel.style.visibility = "collapse";
             } catch (errStyle) {}
         }
+        for (let i = 0; i < ids.length; i += 1) {
+            const panel = findRetainedChild(root, ids[i]);
+            hide(panel);
+            const nested = findRetainedChild(nativeRadar, ids[i]);
+            if (nested !== panel) hide(nested);
+        }
+        hide(findRetainedChild(nativeRadar, "DroppedBomb"));
     }
 
     function flashTinnitusEventForBlind(blind) {
@@ -2467,14 +2476,36 @@
     }
 
     function findHudRoot() {
-        let root = controller;
-        while (root.GetParent()) {
-            root = root.GetParent();
-        }
-        return root;
+        return hudRootPanel();
+    }
+
+    function findRetainedChild(root, id) {
+        if (!root || !root.IsValid()) return null;
+        const children = root._insightRetainedChildren || (root._insightRetainedChildren = {});
+        const hit = children[id];
+        if (hit && hit.IsValid()) return hit;
+        // Do not cache misses: CS2 lazily creates panels after seeks/POV changes.
+        children[id] = root.FindChildTraverse(id);
+        return children[id];
+    }
+
+    function setHudStyle(panel, key, value) {
+        // Only for our own panels; native code may rewrite stock panel styles.
+        const previous = panel._insightStyles || (panel._insightStyles = {});
+        if (previous[key] === value) return;
+        panel.style[key] = value;
+        previous[key] = value;
+    }
+
+    function setRadarVisible(panel, visible) {
+        // Only our marker children are owned here. CS2 can re-show native icons.
+        if (panel._insightRadarVisible === visible) return;
+        panel.visible = visible;
+        panel._insightRadarVisible = visible;
     }
 
     function styleKey(panel, active) {
+        if (panel._insightKeyStyle === active) return;
         const inactiveBackground = panel._insightMouseButton ? "#23262D" : "#2A2D34";
         panel.style.backgroundColor = active ? "#E07F0A" : inactiveBackground;
         panel.style.border = active ? "1px solid #F29A32" : "1px solid #3F434D";
@@ -2482,6 +2513,7 @@
         panel.style.boxShadow = active
             ? "fill #E07F0A8C 0px 0px 7px 0px"
             : "none";
+        panel._insightKeyStyle = active;
     }
 
     function createInputKey(parent, spec, index) {
@@ -2698,63 +2730,97 @@
     }
 
     function smoothMousePath(points) {
-        return points.map(function (point, index) {
-            if (index === 0 || index === points.length - 1) {
-                return point;
+        if (points.length < 3) return points;
+        const buffers = smoothMousePath.buffers || (smoothMousePath.buffers = [[], []]);
+        let source = points;
+        // Two light low-pass passes remove one-tick angular spikes while
+        // preserving both the historical tail and the exact live endpoint.
+        for (let pass = 0; pass < 2; pass += 1) {
+            const target = buffers[pass];
+            target.length = points.length;
+            for (let index = 0; index < points.length; index += 1) {
+                const point = source[index];
+                const out = target[index] || (target[index] = {});
+                const edge = index === 0 || index === points.length - 1;
+                out.x = edge ? point.x : (source[index - 1].x + point.x * 2 + source[index + 1].x) * 0.25;
+                out.y = edge ? point.y : (source[index - 1].y + point.y * 2 + source[index + 1].y) * 0.25;
+                out.tick = point.tick;
             }
-            const previous = points[index - 1];
-            const next = points[index + 1];
-            return {
-                x: (previous.x + point.x * 2 + next.x) * 0.25,
-                y: (previous.y + point.y * 2 + next.y) * 0.25,
-                tick: point.tick,
-            };
-        });
+            source = target;
+        }
+        return source;
     }
 
     function updateMouseMotionPad(samples, xuid, tick) {
         if (!inputMousePad || !inputMousePad.IsValid()) {
             return;
         }
-        inputMousePad.visible = Boolean(samples && samples.length);
-        const points = smoothMousePath(advanceMousePath(samples || [], xuid, tick));
+        const visible = Boolean(samples && samples.length);
+        if (inputMousePad.visible !== visible) inputMousePad.visible = visible;
+        const path = advanceMousePath(samples || [], xuid, tick);
+        // Appending or seeking creates a new head. Expiry without movement
+        // changes only the length, so always advance the history before testing.
+        const latest = path[path.length - 1];
+        if (inputMousePad._insightLastPoint === latest && inputMousePad._insightPointCount === path.length) return;
+        // Keep each line on the same pair of samples as the window slides.
+        // Only the smoothed endpoints and newly added lines need new geometry.
+        const previousHead = path.indexOf(inputMousePad._insightLastPoint);
+        if (previousHead >= 0) {
+            const removed = inputMousePad._insightPointCount - 1 - previousHead;
+            for (let i = 0; i < removed; i += 1) {
+                inputMouseTrailSegments.push(inputMouseTrailSegments.shift());
+            }
+        }
+        const points = smoothMousePath(path);
         inputMouseTrailSegments.forEach(function (segment, index) {
             if (!segment || !segment.IsValid()) {
                 return;
             }
             if (index >= points.length - 1) {
-                segment.visible = false;
+                if (segment.visible !== false) segment.visible = false;
                 return;
             }
             const start = points[index];
             const end = points[index + 1];
+            if (!segment.visible) segment.visible = true;
+            const age = (index + 1) / (points.length - 1);
+            if (segment._insightAge !== age) {
+                segment.style.opacity = String((0.06 + age * 0.54).toFixed(3));
+                segment._insightAge = age;
+            }
+            const line = segment._insightGeometry || (segment._insightGeometry = {});
+            if (line.x === start.x && line.y === start.y && line.x2 === end.x && line.y2 === end.y) return;
             const dx = end.x - start.x;
             const dy = end.y - start.y;
-            const distance = Math.max(1, Math.sqrt(dx * dx + dy * dy));
-            const age = (index + 1) / Math.max(1, points.length - 1);
-            segment.visible = true;
-            segment.style.position = mouseCssPx(start.x) + " "
-                + mouseCssPx(start.y) + " 0px";
-            segment.style.width = mouseCssPx(distance);
-            segment.style.opacity = String((0.06 + age * 0.54).toFixed(3));
-            segment.style.transform = "rotateZ("
-                + mouseCssDegrees(Math.atan2(dy, dx) * 180 / Math.PI) + ")";
+            segment.style.position = mouseCssPx(start.x) + " " + mouseCssPx(start.y) + " 0px";
+            segment.style.width = mouseCssPx(Math.max(1, Math.sqrt(dx * dx + dy * dy)));
+            segment.style.transform = "rotateZ(" + mouseCssDegrees(Math.atan2(dy, dx) * 180 / Math.PI) + ")";
+            line.x = start.x;
+            line.y = start.y;
+            line.x2 = end.x;
+            line.y2 = end.y;
         });
         if (!inputMouseHeadDot || !inputMouseHeadDot.IsValid()) {
             return;
         }
+        inputMousePad._insightLastPoint = latest;
+        inputMousePad._insightPointCount = path.length;
         if (!points.length) {
-            inputMouseHeadDot.visible = false;
+            if (inputMouseHeadDot.visible !== false) inputMouseHeadDot.visible = false;
             return;
         }
         const head = points[points.length - 1];
-        inputMouseHeadDot.visible = true;
-        inputMouseHeadDot.style.position = mouseCssPx(head.x - 3) + " "
+        if (!inputMouseHeadDot.visible) inputMouseHeadDot.visible = true;
+        const headPosition = mouseCssPx(head.x - 3) + " "
             + mouseCssPx(head.y - 3) + " 0px";
+        if (inputMouseHeadDot._insightPosition !== headPosition) {
+            inputMouseHeadDot.style.position = headPosition;
+            inputMouseHeadDot._insightPosition = headPosition;
+        }
     }
 
     function inputHudViewportHeight() {
-        const root = findHudRoot();
+        const root = inputHud && inputHud.GetParent ? inputHud.GetParent() : findHudRoot();
         if (root && root.IsValid()) {
             const height = Number(root.actuallayoutheight || 0);
             if (height > 0) {
@@ -2782,17 +2848,15 @@
         }
         const position = runtimeInputHudPosition();
         const vh = inputHudViewportHeight();
+        if (inputHudAppliedSignature.panel === panel && inputHudAppliedSignature.anchor === position
+                && inputHudAppliedSignature.height === vh && inputHudAppliedSignature.scale === inputHudScalePercent) return;
         const bottomCenter = Math.max(0, Math.round(vh * 0.14) - INPUT_HUD_CENTER_DROP_PX);
         const sideBottom = Math.max(0, Math.round(vh * 0.48) - INPUT_HUD_SIDE_DROP_PX);
         const sideInset = 0;
         const matchingRightInset = sideInset + INPUT_HUD_CONTENT_LEFT_PX
             - (INPUT_HUD_WIDTH - INPUT_HUD_CONTENT_RIGHT_PX);
         const inputHudScale = (inputHudScalePercent / 100).toFixed(2);
-        const signature = position + ":" + vh + ":" + inputHudScale;
-        if (signature === inputHudAppliedSignature) {
-            return;
-        }
-        inputHudAppliedSignature = signature;
+        inputHudAppliedSignature = {panel: panel, anchor: position, height: vh, scale: inputHudScalePercent};
         panel.style.position = "0px 0px 0px";
         panel.style.marginTop = "0px";
         panel.style.marginLeft = "0px";
@@ -2820,7 +2884,7 @@
     }
 
     function hideInputHud() {
-        if (inputHud && inputHud.IsValid()) {
+        if (inputHud && inputHud.IsValid() && inputHud.visible) {
             inputHud.visible = false;
         }
         inputHudRenderedXuid = "";
@@ -2846,7 +2910,7 @@
         inputHud.style.flowChildren = "none";
         inputHud.style.zIndex = "1000";
         inputHud.style.opacity = "0.92";
-        inputHudAppliedSignature = "";
+        inputHudAppliedSignature = {};
         applyInputHudPlacement(inputHud);
 
         const specs = [
@@ -3118,7 +3182,10 @@
         // Match that numeral edge, then reserve 54px for the K/D/A row.
         const left = Math.round(x / scaleX) + 50;
         const top = Math.round(y / scaleY) - 54;
+        const last = combatStatsHud._insightPosition;
+        if (last && last.left === left && last.top === top) return;
         combatStatsHud.style.position = left + "px " + top + "px 0px";
+        combatStatsHud._insightPosition = {left: left, top: top};
     }
 
     function ensureCombatStatsHud() {
@@ -3210,36 +3277,30 @@
         combatTotalDamagePanel = totalDamage.value;
         positionCombatStatsHud(mount);
         combatStatsRenderedXuid = "";
-        combatStatsRenderedTick = -1;
         return combatStatsHud;
     }
 
-    function updateCombatStatsHud() {
-        // Schedule first so a transient root rebuild during spec_player cannot
-        // permanently stop this independent HUD lane.
-        $.Schedule(INPUT_HUD_REFRESH_SECONDS, updateCombatStatsHud);
+    function updateCombatStatsHud(state) {
         if (!combatStatsHudEnabled || !combatStats || !advancedPovVisualsActive()
                 || (advancedPlayback && advancedHudHidden)) {
-            if (combatStatsHud && combatStatsHud.IsValid()) {
+            if (combatStatsHud && combatStatsHud.IsValid() && combatStatsHud.visible) {
                 combatStatsHud.visible = false;
             }
             return;
         }
-        const state = controller.GetDemoControllerState();
         const xuid = state ? currentPovXuid(state) : "";
         const states = combatStatesForXuid(xuid);
         if (!state || !xuid || !states) {
-            if (combatStatsHud && combatStatsHud.IsValid()) {
+            if (combatStatsHud && combatStatsHud.IsValid() && combatStatsHud.visible) {
                 combatStatsHud.visible = false;
             }
             combatStatsRenderedXuid = "";
-            combatStatsRenderedTick = -1;
             return;
         }
         const tick = Number(state.nTick || 0);
         const visibleState = combatStatAt(states, tick);
         if (!visibleState) {
-            if (combatStatsHud && combatStatsHud.IsValid()) {
+            if (combatStatsHud && combatStatsHud.IsValid() && combatStatsHud.visible) {
                 combatStatsHud.visible = false;
             }
             return;
@@ -3249,8 +3310,8 @@
             return;
         }
         positionCombatStatsHud(findHudTraverse("HudLowerLeft"));
-        panel.visible = true;
-        if (combatStatsRenderedXuid === xuid && combatStatsRenderedTick === tick) {
+        if (!panel.visible) panel.visible = true;
+        if (combatStatsRenderedXuid === xuid && panel._insightCombatState === visibleState) {
             return;
         }
         const instant = combatStatsRenderedXuid !== xuid;
@@ -3260,7 +3321,7 @@
         setCombatDigitPanel(combatRoundDamagePanel, visibleState.roundDamage, instant);
         setCombatDigitPanel(combatTotalDamagePanel, visibleState.totalDamage, instant);
         combatStatsRenderedXuid = xuid;
-        combatStatsRenderedTick = tick;
+        panel._insightCombatState = visibleState;
     }
 
     function inputAudioEdgeIndexAtOrBefore(edges, tick) {
@@ -3357,11 +3418,7 @@
         );
     }
 
-    function updateInputHud() {
-        // Register the next pass first. A transient Panorama panel invalidation
-        // during spec_player must not permanently kill the keyboard/mouse loop.
-        $.Schedule(INPUT_HUD_REFRESH_SECONDS, updateInputHud);
-        const state = controller.GetDemoControllerState();
+    function updateInputHud(state) {
         if (!state) {
             hideInputHud();
             clearInputAudio();
@@ -3390,7 +3447,7 @@
         }
 
         const panel = ensureInputHud();
-        panel.visible = true;
+        if (!panel.visible) panel.visible = true;
         if (inputAudioEnabled) {
             advanceInputAudio(inputAudioEdgesByXuid[xuid] || [], xuid, tick);
         } else {
@@ -3404,6 +3461,12 @@
         const weaponSlot = weaponSlotPulseAt(weaponSelectTracksByXuid[xuid] || [], tick);
         const handSwitchActive = Boolean(inputMaskAt(handSwitchTracksByXuid[xuid] || [], tick));
         const mouseSamples = mouseTracksByXuid[xuid] || [];
+        const keys = panel._insightKeys;
+        if (keys && keys.mask === mask && keys.slot === weaponSlot && keys.hand === handSwitchActive
+                && keys.mode === inputHudDisplayMode) {
+            updateMouseMotionPad(mouseSamples, xuid, tick);
+            return;
+        }
         inputKeyPanels.forEach(function (key) {
             if (!key.panel || !key.panel.IsValid()) {
                 return;
@@ -3413,11 +3476,16 @@
                 : (key.weaponSlot > 0
                     ? weaponSlot === key.weaponSlot
                     : Boolean(mask & (1 << key.bit)));
-            key.panel.visible = inputHudDisplayMode === "always"
+            const visible = inputHudDisplayMode === "always"
                 || (inputHudDisplayMode === "hybrid" && !key.onlyWhenActive)
                 || active;
+            if (key.renderedVisible !== visible) {
+                key.panel.visible = visible;
+                key.renderedVisible = visible;
+            }
             styleKey(key.panel, active);
         });
+        panel._insightKeys = {mask: mask, slot: weaponSlot, hand: handSwitchActive, mode: inputHudDisplayMode};
         updateMouseMotionPad(mouseSamples, xuid, tick);
     }
 
@@ -3520,13 +3588,13 @@
 
     function findNativeRadar() {
         const root = findHudRoot();
-        const radar = root.FindChildTraverse("HudRadar");
+        const radar = findRetainedChild(root, "HudRadar");
         return radar && radar.IsValid() ? radar : null;
     }
 
     function hideLegacyCustomRadar() {
         const root = findHudRoot();
-        const legacy = root.FindChildTraverse("CS2InsightRadarHud");
+        const legacy = findRetainedChild(root, "CS2InsightRadarHud");
         // Only remove the old root-level screenshot radar, not the overlay we parent
         // under the native map transform.
         if (legacy && legacy.IsValid() && legacy.GetParent() === root) {
@@ -3553,17 +3621,17 @@
         // applies always_centered / scale / rotate there. Markers must live here
         // in absolute overview UV space so each player stays at their own map
         // position instead of being re-projected through the POV.
-        const roundTf = nativeRadar.FindChildTraverse("Radar__Round--InnerTransform");
-        const squareTf = nativeRadar.FindChildTraverse("Radar__Square--InnerTransform");
-        const squareRoot = nativeRadar.FindChildTraverse("Radar__Square");
-        const roundRoot = nativeRadar.FindChildTraverse("Radar__Round");
+        const roundTf = findRetainedChild(nativeRadar, "Radar__Round--InnerTransform");
+        const squareTf = findRetainedChild(nativeRadar, "Radar__Square--InnerTransform");
+        const squareRoot = findRetainedChild(nativeRadar, "Radar__Square");
+        const roundRoot = findRetainedChild(nativeRadar, "Radar__Round");
         if (squareTf && squareTf.IsValid() && panelIsVisible(squareRoot)) {
             return squareTf;
         }
         if (roundTf && roundTf.IsValid() && panelIsVisible(roundRoot)) {
             return roundTf;
         }
-        return roundTf || squareTf || nativeRadar.FindChildTraverse("Radar") || nativeRadar;
+        return roundTf || squareTf || findRetainedChild(nativeRadar, "Radar") || nativeRadar;
     }
 
     function hideNativeRadarPlayerIcons(nativeRadar) {
@@ -3572,7 +3640,7 @@
         // facing pointer), native RI_PlayerSoundContainer, map transforms, bomb
         // zones, or the place-name label. Sound visibility is selected explicitly
         // in updatePovSoundRings instead of being an accidental PlayerIcons side effect.
-        const nativeSoundRoot = nativeRadar.FindChildTraverse("RI_PlayerSoundContainer");
+        const nativeSoundRoot = findRetainedChild(nativeRadar, "RI_PlayerSoundContainer");
 
         function belongsToNativeSoundRoot(panel) {
             if (!radarTrack.nativeSoundComplete || !nativeSoundRoot || !nativeSoundRoot.IsValid()) {
@@ -3630,10 +3698,10 @@
             }
         }
 
-        const radar = nativeRadar.FindChildTraverse("Radar") || nativeRadar;
+        const radar = findRetainedChild(nativeRadar, "Radar") || nativeRadar;
         const roots = [radar];
-        const roundTf = nativeRadar.FindChildTraverse("Radar__Round--InnerTransform");
-        const squareTf = nativeRadar.FindChildTraverse("Radar__Square--InnerTransform");
+        const roundTf = findRetainedChild(nativeRadar, "Radar__Round--InnerTransform");
+        const squareTf = findRetainedChild(nativeRadar, "Radar__Square--InnerTransform");
         if (roundTf) {
             roots.push(roundTf);
         }
@@ -3663,31 +3731,12 @@
             }
         }
 
-        const rim = nativeRadar.FindChildTraverse("DirectionArrow");
+        const rim = findRetainedChild(nativeRadar, "DirectionArrow");
         if (rim && rim.IsValid()) {
             rim.visible = true;
         }
 
-        hideStockDefuserChrome(hudRootPanel());
-        // Nested stock bomb/defuser packages survive the shallow child walk.
-        const stockChromeIds = [
-            "RI_BombDefuserPackage",
-            "RI_DefuserPackage",
-            "DroppedBomb",
-            "DefuserIconDropped",
-            "DefuserIconPackage",
-            "CreateBombPack",
-        ];
-        for (let s = 0; s < stockChromeIds.length; s += 1) {
-            const chrome = nativeRadar.FindChildTraverse(stockChromeIds[s]);
-            if (chrome && chrome.IsValid()) {
-                chrome.visible = false;
-                try {
-                    chrome.style.opacity = "0.0";
-                    chrome.style.visibility = "collapse";
-                } catch (errChrome) {}
-            }
-        }
+        hideStockDefuserChrome(hudRootPanel(), nativeRadar);
     }
 
     function unclipRadarForSoundRings(nativeRadar) {
@@ -3699,7 +3748,7 @@
             "CS2InsightRadarHud",
         ];
         for (let i = 0; i < ids.length; i += 1) {
-            const panel = nativeRadar.FindChildTraverse(ids[i]);
+            const panel = findRetainedChild(nativeRadar, ids[i]);
             if (!panel || !panel.IsValid() || !panel.style) {
                 continue;
             }
@@ -3712,15 +3761,15 @@
 
     function resolveRadarChromeParent(nativeRadar) {
         // Round/Square root: outside Inner circle clip, inside #Radar outer clip.
-        const squareRoot = nativeRadar.FindChildTraverse("Radar__Square");
-        const roundRoot = nativeRadar.FindChildTraverse("Radar__Round");
+        const squareRoot = findRetainedChild(nativeRadar, "Radar__Square");
+        const roundRoot = findRetainedChild(nativeRadar, "Radar__Round");
         if (squareRoot && squareRoot.IsValid() && panelIsVisible(squareRoot)) {
             return squareRoot;
         }
         if (roundRoot && roundRoot.IsValid()) {
             return roundRoot;
         }
-        return nativeRadar.FindChildTraverse("Radar") || nativeRadar;
+        return findRetainedChild(nativeRadar, "Radar") || nativeRadar;
     }
 
     function ensureRadarLayerOrder(chrome) {
@@ -3770,12 +3819,11 @@
     function ensureRadarUnclipHud(nativeRadar) {
         // Mirror stock RI_PlayerSoundContainer: a full #Radar-sized sibling of
         // Round--Inner, so POV effects are bounded only by #Radar's outer clip.
-        const radar = nativeRadar.FindChildTraverse("Radar") || nativeRadar;
+        const radar = findRetainedChild(nativeRadar, "Radar") || nativeRadar;
         if (!radar || !radar.IsValid()) {
             return null;
         }
         if (radarUnclipHud && radarUnclipHud.IsValid() && radarUnclipHud.GetParent() === radar) {
-            radarUnclipHud.style.overflow = "noclip";
             return radarUnclipHud;
         }
         let existing = radar.FindChildTraverse("CS2InsightRadarUnclip");
@@ -3862,6 +3910,7 @@
             ring.style.verticalAlign = "top";
             ring.style.overflow = "noclip";
             ring.style.zIndex = "81";
+            ring._insightSoundKey = "";
             ring.visible = false;
             return ring;
         }
@@ -4049,8 +4098,6 @@
             return null;
         }
         if (radarHud && radarHud.IsValid() && radarHud.GetParent() === host) {
-            radarHud.style.overflow = "noclip";
-            radarHud.style.zIndex = "15";
             return radarHud;
         }
         const nativeRadar = findNativeRadar();
@@ -4259,8 +4306,16 @@
         applyNativeBuyIconVisible(Boolean(sample && sample.alive && sample.canBuy));
     }
 
-    function updateRadarHud() {
-        if (!radarTrack) {
+    // Keep the original 100 ms retry interval while the native radar is
+    // rebuilding, hidden or in the spectator profile.
+    let radarRetryPending = false;
+    function deferRadarUpdate() {
+        radarRetryPending = true;
+        $.Schedule(0.1, function () { radarRetryPending = false; });
+    }
+
+    function updateRadarHud(state) {
+        if (!radarTrack || radarRetryPending) {
             return;
         }
         if (advancedPlayback && advancedHudHidden) {
@@ -4271,7 +4326,7 @@
                 radarUnclipHud.visible = false;
             }
             advancedSetPanelRuntimeVisible(findNativeRadar(), false);
-            $.Schedule(0.1, updateRadarHud);
+            deferRadarUpdate();
             return;
         }
         const spectatorAllPlayers = Boolean(
@@ -4285,7 +4340,7 @@
                 radarUnclipHud.visible = false;
             }
             restoreNativeRadarForAdvancedSpectator();
-            $.Schedule(0.1, updateRadarHud);
+            deferRadarUpdate();
             return;
         }
         if (spectatorAllPlayers) {
@@ -4299,21 +4354,20 @@
                 radarUnclipHud.visible = false;
             }
             restoreNativeRadarForAdvancedSpectator();
-            $.Schedule(0.1, updateRadarHud);
+            deferRadarUpdate();
             return;
         }
-        const state = controller.GetDemoControllerState();
         if (!state) {
             if (radarHud && radarHud.IsValid()) {
                 radarHud.visible = false;
             }
-            $.Schedule(0.1, updateRadarHud);
+            deferRadarUpdate();
             return;
         }
 
         const hud = ensureRadarHud();
         if (!hud) {
-            $.Schedule(0.1, updateRadarHud);
+            deferRadarUpdate();
             return;
         }
         const povXuid = currentPovXuid(state);
@@ -4325,11 +4379,6 @@
         }
 
         let povSample = null;
-        radarTrack.players.forEach(function (player) {
-            if (String(player.xuid) === String(povXuid)) {
-                povSample = radarSampleAt(player, tick, radarTrack.stride);
-            }
-        });
 
         // Seek / round rewind clears stale last-known / death marks.
         if (enemyIntelLastTick >= 0 && tick + 64 < enemyIntelLastTick) {
@@ -4351,8 +4400,10 @@
             const sameTeam = povTeam !== 0 && playerTeam === povTeam;
             const marker = ensureRadarMarker(player, hud, index);
             const sample = radarSampleAt(player, tick, radarTrack.stride);
+            const isPov = String(player.xuid) === String(povXuid);
+            if (isPov) povSample = sample;
             if (!sample || !rosterPlayer || povTeam === 0) {
-                marker.visible = false;
+                setRadarVisible(marker, false);
                 return;
             }
 
@@ -4402,15 +4453,15 @@
 
             if ((!sameTeam && !showEnemy && !showGhost && !showDeath)
                 || (sameTeam && !sample.alive && !showDeath)) {
-                marker.visible = false;
+                setRadarVisible(marker, false);
                 if (player.enemyPip && player.enemyPip.IsValid()) {
-                    player.enemyPip.visible = false;
+                    setRadarVisible(player.enemyPip, false);
                 }
                 if (player.enemyGhost && player.enemyGhost.IsValid()) {
-                    player.enemyGhost.visible = false;
+                    setRadarVisible(player.enemyGhost, false);
                 }
                 if (player.deathIcon && player.deathIcon.IsValid()) {
-                    player.deathIcon.visible = false;
+                    setRadarVisible(player.deathIcon, false);
                 }
                 return;
             }
@@ -4418,83 +4469,82 @@
             const drawX = showDeath ? death.x : (showGhost ? intel.x : sample.x);
             const drawY = showDeath ? death.y : (showGhost ? intel.y : sample.y);
             const percent = worldToRadarPercent(drawX, drawY, radarTrack.transform);
-            const isPov = String(player.xuid) === String(povXuid);
             const color = playerColorHex(player.xuid, player.colorSlot);
             const cssYaw = yawToCssRotation(sample.yaw);
 
-            marker.visible = true;
-            marker.style.position = percent.x + "% " + percent.y + "% 0px";
-            marker.style.zIndex = isPov ? "25" : (showDeath ? "23" : (showEnemy ? "22" : (showGhost ? "21" : "20")));
-            marker.style.opacity = "1.0";
-            marker.style.overflow = "noclip";
+            setRadarVisible(marker, true);
+            setHudStyle(marker, "position", percent.x + "% " + percent.y + "% 0px");
+            setHudStyle(marker, "zIndex", isPov ? "25" : (showDeath ? "23" : (showEnemy ? "22" : (showGhost ? "21" : "20"))));
+            setHudStyle(marker, "opacity", "1.0");
+            setHudStyle(marker, "overflow", "noclip");
 
             if (player.rotated && player.rotated.IsValid()) {
-                player.rotated.style.transform = "rotateZ(" + cssYaw + "deg)";
-                player.rotated.style.overflow = "noclip";
+                setHudStyle(player.rotated, "transform", "rotateZ(" + cssYaw + "deg)");
+                setHudStyle(player.rotated, "overflow", "noclip");
                 // Enemies only need pip/ghost/death; hide teammate chrome.
-                player.rotated.visible = sameTeam && sample.alive && !showDeath;
+                setRadarVisible(player.rotated, sameTeam && sample.alive && !showDeath);
             }
             const carrying = sameTeam && sample.alive && sample.hasC4 && !showDeath;
             if (player.frustum && player.frustum.IsValid()) {
                 // Draw the POV cone in #Radar's unclipped sibling layer below.
-                player.frustum.visible = false;
+                setRadarVisible(player.frustum, false);
             }
             if (player.pip && player.pip.IsValid()) {
                 // Stock: CreateBombPack replaces the colored pip while carrying;
                 // DirectionalIndicator stays on PI_FirstRotated.
-                player.pip.visible = sameTeam && sample.alive && !carrying && !showDeath;
-                player.pip.style.washColor = sample.alive ? color : "#6d7680";
+                setRadarVisible(player.pip, sameTeam && sample.alive && !carrying && !showDeath);
+                setHudStyle(player.pip, "washColor", sample.alive ? color : "#6d7680");
                 // Same size as teammates so stock DirectionalIndicator (y:32) seats
                 // on the pip nose — larger POV pip made the tip look glued-on.
-                player.pip.style.width = "11px";
-                player.pip.style.height = "11px";
-                player.pip.style.brightness = isPov ? "1.15" : "1.0";
+                setHudStyle(player.pip, "width", "11px");
+                setHudStyle(player.pip, "height", "11px");
+                setHudStyle(player.pip, "brightness", isPov ? "1.15" : "1.0");
             }
             if (player.facing && player.facing.IsValid()) {
                 // Keep the small facing tip while carrying C4 (stock behavior).
-                player.facing.visible = sameTeam && sample.alive && !showDeath;
-                player.facing.style.washColor = "#ffffffff";
-                player.facing.style.height = "20px";
-                player.facing.style.width = "11px";
-                player.facing.style.y = "32px";
-                player.facing.style.x = "0px";
-                player.facing.style.horizontalAlign = "center";
+                setRadarVisible(player.facing, sameTeam && sample.alive && !showDeath);
+                setHudStyle(player.facing, "washColor", "#ffffffff");
+                setHudStyle(player.facing, "height", "20px");
+                setHudStyle(player.facing, "width", "11px");
+                setHudStyle(player.facing, "y", "32px");
+                setHudStyle(player.facing, "x", "0px");
+                setHudStyle(player.facing, "horizontalAlign", "center");
             }
             if (player.c4Icon && player.c4Icon.IsValid()) {
-                player.c4Icon.visible = carrying;
+                setRadarVisible(player.c4Icon, carrying);
                 if (carrying) {
-                    player.c4Icon.style.washColor = color;
+                    setHudStyle(player.c4Icon, "washColor", color);
                 }
             }
             if (player.enemyPip && player.enemyPip.IsValid()) {
-                player.enemyPip.visible = showEnemy && !showDeath;
+                setRadarVisible(player.enemyPip, showEnemy && !showDeath);
                 if (showEnemy) {
-                    player.enemyPip.style.width = "14px";
-                    player.enemyPip.style.height = "14px";
-                    player.enemyPip.style.opacity = "1.0";
-                    player.enemyPip.style.visibility = "visible";
-                    player.enemyPip.style.washColor = "#ff1919FF";
-                    player.enemyPip.style.brightness = "1.35";
+                    setHudStyle(player.enemyPip, "width", "14px");
+                    setHudStyle(player.enemyPip, "height", "14px");
+                    setHudStyle(player.enemyPip, "opacity", "1.0");
+                    setHudStyle(player.enemyPip, "visibility", "visible");
+                    setHudStyle(player.enemyPip, "washColor", "#ff1919FF");
+                    setHudStyle(player.enemyPip, "brightness", "1.35");
                 }
             }
             if (player.enemyGhost && player.enemyGhost.IsValid()) {
-                player.enemyGhost.visible = showGhost && !showDeath;
+                setRadarVisible(player.enemyGhost, showGhost && !showDeath);
                 if (showGhost) {
-                    player.enemyGhost.style.opacity = "0.95";
-                    player.enemyGhost.style.visibility = "visible";
-                    player.enemyGhost.style.washColor = "#ff1919FF";
-                    player.enemyGhost.style.brightness = "1.4";
+                    setHudStyle(player.enemyGhost, "opacity", "0.95");
+                    setHudStyle(player.enemyGhost, "visibility", "visible");
+                    setHudStyle(player.enemyGhost, "washColor", "#ff1919FF");
+                    setHudStyle(player.enemyGhost, "brightness", "1.4");
                 }
             }
             if (player.deathIcon && player.deathIcon.IsValid()) {
-                player.deathIcon.visible = showDeath;
+                setRadarVisible(player.deathIcon, showDeath);
                 if (showDeath) {
                     // Allies: per-player colorSlot. Enemies: stock red.
-                    player.deathIcon.style.washColor = death.sameTeam
+                    setHudStyle(player.deathIcon, "washColor", death.sameTeam
                         ? allyDeathColorHex(death.colorSlot)
-                        : "#ff1919FF";
-                    player.deathIcon.style.opacity = "0.9";
-                    player.deathIcon.style.visibility = "visible";
+                        : "#ff1919FF");
+                    setHudStyle(player.deathIcon, "opacity", "0.9");
+                    setHudStyle(player.deathIcon, "visibility", "visible");
                 }
             }
         });
@@ -4503,15 +4553,21 @@
             updatePlantedBombMarker(hud, tick, povTeam, povXuid);
             const nativeRadar = findNativeRadar();
             if (nativeRadar) {
-                hideNativeRadarPlayerIcons(nativeRadar);
-                updatePovUnclipFx(nativeRadar, tick, povXuid, povSample, povTeam);
-                updatePovSoundRings(nativeRadar, tick, povXuid, povSample);
+                // ensureRadarHud already suppressed stock icons. Both effects
+                // use the same panels and scale for this frame only.
+                const centeredScale = nativeRadarCenteredScale();
+                const geometry = {
+                    fx: ensurePovRadarFx(nativeRadar),
+                    centeredScale: centeredScale,
+                    iconScale: nativeRadarIconScale(centeredScale),
+                };
+                updatePovUnclipFx(nativeRadar, tick, povXuid, povSample, povTeam, geometry);
+                updatePovSoundRings(nativeRadar, tick, povXuid, povSample, geometry);
                 updateRadarCombatBorder(nativeRadar, tick, povXuid);
             }
         } catch (radarErr) {
             // Never let FX/teamcounter kill the radar loop (native team dots return).
         }
-        $.Schedule(0, updateRadarHud);
     }
 
     function updateRadarCombatBorder(nativeRadar, tick, povXuid) {
@@ -4544,7 +4600,7 @@
         const width = firing ? "3px" : "1px";
         const ids = ["Radar__Round--Border", "Radar__Square--Border"];
         for (let i = 0; i < ids.length; i += 1) {
-            const border = nativeRadar.FindChildTraverse(ids[i]);
+            const border = findRetainedChild(nativeRadar, ids[i]);
             if (!border || !border.IsValid() || !border.style) {
                 continue;
             }
@@ -4625,7 +4681,7 @@
         if (!nativeRadar || !nativeRadar.IsValid()) {
             return;
         }
-        const soundRoot = nativeRadar.FindChildTraverse("RI_PlayerSoundContainer");
+        const soundRoot = findRetainedChild(nativeRadar, "RI_PlayerSoundContainer");
         if (soundRoot && soundRoot.IsValid()) {
             soundRoot.visible = Boolean(visible);
         }
@@ -4635,14 +4691,14 @@
         if (!povRadarFx || !Array.isArray(povRadarFx.soundRings)) {
             return;
         }
-        povRadarFx.soundRings.forEach(function (ring) {
-            if (ring && ring.IsValid()) {
+        povRadarFx.soundRings.forEach(function (ring, slot) {
+            if (ring && ring.IsValid() && ring._insightSoundKey !== "") {
                 ring.visible = false;
                 ring._insightSoundKey = "";
                 ring.RemoveClass("player-sound-max");
             }
+            povRadarFx.soundSlotKeys[slot] = "";
         });
-        povRadarFx.soundSlotKeys = povRadarFx.soundRings.map(function () { return ""; });
     }
 
     function povSoundKey(sound) {
@@ -4734,7 +4790,7 @@
             return;
         }
         if (!anchor || !anchor.IsValid() || !sound || !(diamPx > 0)) {
-            ring.visible = false;
+            if (ring.visible) ring.visible = false;
             ring._insightSoundKey = "";
             return;
         }
@@ -4743,32 +4799,32 @@
                 ring.SetParent(anchor);
             }
         } catch (err) {
-            ring.visible = false;
+            if (ring.visible) ring.visible = false;
             return;
         }
         const half = diamPx / 2;
         const soundKey = povSoundKey(sound);
         const retriggered = ring._insightSoundKey !== soundKey;
         ring._insightSoundKey = soundKey;
-        ring.visible = true;
-        ring.style.width = diamPx + "px";
-        ring.style.height = diamPx + "px";
+        if (!ring.visible) ring.visible = true;
+        setHudStyle(ring, "width", diamPx + "px");
+        setHudStyle(ring, "height", diamPx + "px");
         // The anchor is the shared center of #Radar and the forced
         // cl_radar_always_centered POV marker, outside Round--Inner's clip.
-        ring.style.position = "0px 0px 0px";
-        ring.style.marginLeft = (-half) + "px";
-        ring.style.marginTop = (-half) + "px";
+        setHudStyle(ring, "position", "0px 0px 0px");
+        setHudStyle(ring, "marginLeft", (-half) + "px");
+        setHudStyle(ring, "marginTop", (-half) + "px");
         const durationTicks = Math.max(1, Math.round((sound.durationMs / 1000) * tickRate));
         const progress = Math.max(0, Math.min(1, (tick - sound.tick) / durationTicks));
         // Stock .PlayerSound has no opacity animation. The step flag denotes a
         // steady state; only transient knife/reload/jump pulses use our fade.
-        ring.style.opacity = sound.step
+        setHudStyle(ring, "opacity", sound.step
             ? "1"
-            : String(Math.max(0.45, 1 - progress * 0.55));
+            : String(Math.max(0.45, 1 - progress * 0.55)));
         // Keep the stock thin stroke for every radius. Compact 98u pulses gain
         // visibility from the layout minimum, not from a heavier/brighter rim.
-        ring.style.border = "1px solid #ffffff40";
-        ring.style.brightness = retriggered ? "1.2" : "1";
+        setHudStyle(ring, "border", "1px solid #ffffff40");
+        setHudStyle(ring, "brightness", retriggered ? "1.2" : "1");
         let hasMaxClass = false;
         try {
             hasMaxClass = Boolean(ring.BHasClass && ring.BHasClass("player-sound-max"));
@@ -4780,7 +4836,7 @@
         }
     }
 
-    function updatePovSoundRings(nativeRadar, tick, povXuid, povSample) {
+    function updatePovSoundRings(nativeRadar, tick, povXuid, povSample, geometry) {
         // nativeSoundComplete describes the event source, not Panorama playback.
         // Some GOTV demos retain a perfect player_sound table but CS2 does not
         // instantiate visible RI_PlayerSoundContainer children while spectating the
@@ -4789,16 +4845,20 @@
         // Suppress the stock root to avoid doubled rings on builds that do replay it.
         setNativeSoundRingsVisible(nativeRadar, false);
         unclipRadarForSoundRings(nativeRadar);
-        const fx = ensurePovRadarFx(nativeRadar);
+        const fx = geometry.fx;
         if (!fx || !povSample || !povSample.alive || !povXuid) {
             hideInsightSoundRings();
             return;
         }
         fx.anchor.visible = true;
-        fx.anchor.style.position = "50% 50% 0px";
+        setHudStyle(fx.anchor, "position", "50% 50% 0px");
         const active = findActivePovSounds(tick, povXuid, false);
+        if (!active.length) {
+            hideInsightSoundRings();
+            return;
+        }
         const assigned = assignPovSoundsToSlots(fx, active);
-        const radarFrame = nativeRadar.FindChildTraverse("Radar") || nativeRadar;
+        const radarFrame = findRetainedChild(nativeRadar, "Radar") || nativeRadar;
         const frameWidth = radarFrame && radarFrame.IsValid()
             ? (radarFrame.actuallayoutwidth || 0)
             : 0;
@@ -4806,8 +4866,8 @@
             ? (radarFrame.actuallayoutheight || frameWidth)
             : frameWidth;
         const maxClassThreshold = Math.max(0, Math.min(frameWidth, frameHeight) * 0.5 * 0.98);
-        const centeredScale = nativeRadarCenteredScale();
-        const iconScale = nativeRadarIconScale(centeredScale);
+        const centeredScale = geometry.centeredScale;
+        const iconScale = geometry.iconScale;
         function ringLayout(sound) {
             if (!sound) {
                 return { diameter: 0, maxed: false };
@@ -4860,16 +4920,10 @@
         hideInsightSoundRings();
     }
 
-    function updatePovUnclipFx(nativeRadar, tick, povXuid, povSample, povTeam) {
+    function updatePovUnclipFx(nativeRadar, tick, povXuid, povSample, povTeam, geometry) {
         // This helper owns the custom POV viewing frustum. It shares the
         // unclipped #Radar-center anchor with sound circles.
-        radarTrack.players.forEach(function (player) {
-            if (player.frustum && player.frustum.IsValid()) {
-                player.frustum.visible = false;
-            }
-        });
-
-        const fx = ensurePovRadarFx(nativeRadar);
+        const fx = geometry.fx;
         if (!fx) {
             hidePovRadarFx();
             return;
@@ -4881,7 +4935,7 @@
 
         const cssYaw = yawToCssRotation(povSample.yaw);
         fx.anchor.visible = true;
-        fx.anchor.style.position = "50% 50% 0px";
+        setHudStyle(fx.anchor, "position", "50% 50% 0px");
         if (fx.rotated && fx.rotated.IsValid()) {
             // With a rotating, always-centered radar the POV always points up.
             // If the user disabled radar rotation, retain the world-yaw cone.
@@ -4892,20 +4946,20 @@
                     radarRotates = setting !== "0" && setting !== "false";
                 }
             } catch (errSetting) {}
-            const iconScale = nativeRadarIconScale(nativeRadarCenteredScale());
+            const iconScale = geometry.iconScale;
             // Native scales the complete PlayerIcons package around the player
             // origin. Resizing ViewFrustrum itself moves the SVG tip off-center.
-            fx.rotated.style.transform = "rotateZ(" + (radarRotates ? 0 : cssYaw)
-                + "deg) scale3d(" + iconScale + ", " + iconScale + ", 1)";
+            setHudStyle(fx.rotated, "transform", "rotateZ(" + (radarRotates ? 0 : cssYaw)
+                + "deg) scale3d(" + iconScale + ", " + iconScale + ", 1)");
             fx.rotated.visible = true;
         }
         if (fx.frustum && fx.frustum.IsValid()) {
             fx.frustum.visible = true;
-            fx.frustum.style.width = "128px";
-            fx.frustum.style.height = "64px";
-            fx.frustum.style.y = "-12px";
-            fx.frustum.style.washColor = "#ffffffff";
-            fx.frustum.style.opacity = "0.08";
+            setHudStyle(fx.frustum, "width", "128px");
+            setHudStyle(fx.frustum, "height", "64px");
+            setHudStyle(fx.frustum, "y", "-12px");
+            setHudStyle(fx.frustum, "washColor", "#ffffffff");
+            setHudStyle(fx.frustum, "opacity", "0.08");
         }
 
     }
@@ -5525,37 +5579,31 @@
                 1,
                 Math.round(RADIO_MESSAGE_SECONDS * radioTrack.tickRate),
             );
-            visible = visible.concat(radioTrack.events.filter(function (event) {
-                if (event.tick < radioEpochTick
-                        || event.tick > tick
-                        || event.tick + radioLifetimeTicks <= tick) {
-                    return false;
+            const after = Math.max(radioEpochTick - 1, tick - radioLifetimeTicks);
+            for (let i = firstEventAfter(radioTrack.events, after); i < radioTrack.events.length; i++) {
+                const event = radioTrack.events[i];
+                if (event.tick > tick) break;
+                if (povTeam !== 0 && event.team === povTeam) visible.push(event);
+            }
+            for (let i = firstEventAfter(radioTrack.messages, after); i < radioTrack.messages.length; i++) {
+                const event = radioTrack.messages[i];
+                if (event.tick > tick) break;
+                if (event.type !== "chat" || !event.teamOnly || (povTeam !== 0 && event.team === povTeam)) {
+                    visible.push(event);
                 }
-                return povTeam !== 0 && event.team === povTeam;
-            }));
-            visible = visible.concat(radioTrack.messages.filter(function (event) {
-                if (event.tick < radioEpochTick
-                        || event.tick > tick
-                        || event.tick + radioLifetimeTicks <= tick) {
-                    return false;
-                }
-                return event.type !== "chat"
-                    || !event.teamOnly
-                    || (povTeam !== 0 && event.team === povTeam);
-            }));
+            }
         }
         if (killFeedbackTrack && povXuid) {
             const cashLifetimeTicks = Math.max(
                 1,
                 Math.round(RADIO_MESSAGE_SECONDS * killFeedbackTrack.tickRate),
             );
-            visible = visible.concat(killFeedbackEvents.filter(function (event) {
-                return event.reward > 0
-                    && event.attackerXuid === povXuid
-                    && event.tick >= radioEpochTick
-                    && event.tick <= tick
-                    && event.tick + cashLifetimeTicks > tick;
-            }));
+            const after = Math.max(radioEpochTick - 1, tick - cashLifetimeTicks);
+            for (let i = firstEventAfter(killFeedbackEvents, after); i < killFeedbackEvents.length; i++) {
+                const event = killFeedbackEvents[i];
+                if (event.tick > tick) break;
+                if (event.reward > 0 && event.attackerXuid === povXuid) visible.push(event);
+            }
         }
         // Stable sort retains demo arrival order for events sharing one tick.
         visible.sort(function (left, right) { return left.tick - right.tick; });
@@ -5677,18 +5725,26 @@
         GameInterfaceAPI.ConsoleCommand("snd_sos_start_soundevent " + KILL_CONFIRMATION_EVENT);
     }
 
-    function updateKillFeedback() {
+    // Tracks are ordered by tick. Seek directly to the first event after the lower bound.
+    function firstEventAfter(events, tick) {
+        let lo = 0, hi = events.length;
+        while (lo < hi) {
+            const mid = (lo + hi) >>> 1;
+            if (events[mid].tick <= tick) lo = mid + 1;
+            else hi = mid;
+        }
+        return lo;
+    }
+
+    function updateKillFeedback(state) {
         if (!killFeedbackEvents) {
             return;
         }
-        const state = controller.GetDemoControllerState();
         if (!state) {
-            $.Schedule(0.1, updateKillFeedback);
             return;
         }
         if (!advancedPovVisualsActive()) {
             killFeedbackLastTick = Number(state.nTick || 0);
-            $.Schedule(0.1, updateKillFeedback);
             return;
         }
         const tick = state.nTick;
@@ -5696,11 +5752,8 @@
         if (prev >= 0 && tick > prev && (tick - prev) <= KILL_FEEDBACK_CATCHUP_TICKS) {
             const povXuid = currentPovXuid(state);
             if (povXuid && povXuid !== "0") {
-                for (let i = 0; i < killFeedbackEvents.length; i += 1) {
+                for (let i = firstEventAfter(killFeedbackEvents, prev); i < killFeedbackEvents.length; i += 1) {
                     const event = killFeedbackEvents[i];
-                    if (event.tick <= prev) {
-                        continue;
-                    }
                     if (event.tick > tick) {
                         break;
                     }
@@ -5711,7 +5764,6 @@
             }
         }
         killFeedbackLastTick = tick;
-        $.Schedule(0, updateKillFeedback);
     }
 
     function update() {
@@ -5728,6 +5780,10 @@
 
         const povTeam = updateVoiceAudience(state);
 
+        if (!speakers.length) {
+            $.Schedule(0.05, update);
+            return;
+        }
         const voicePanel = findVoicePanel();
         if (!voicePanel || !voicePanel.IsValid()) {
             speakers.forEach(function (speaker) {
@@ -8089,26 +8145,55 @@
         $.Schedule(0.1, advancedMenuTick);
     }
 
+    // A synchronous visual pass owns one live snapshot. Never retain it
+    // across scheduled callbacks, seeks, or changes of the observed player.
+    let visualState = null;
+    let visualXuid;
+    let visualRoot = null;
+    const nativeHudErrors = {};
+
+    function renderHudPart(callback, state) {
+        try { callback(state); } catch (err) {
+            if (!nativeHudErrors[callback.name]) {
+                nativeHudErrors[callback.name] = true;
+                $.Msg("CS2I_HUD_ERROR:" + callback.name + ":" + String(err));
+            }
+        }
+    }
+
+    function updateNativeHudFrame() {
+        // Only the POV radar and kill feedback need render-frame cadence.
+        const everyFrame = povHudFeaturesEnabled && (radarTrack || killFeedbackEvents);
+        $.Schedule(everyFrame ? 0 : INPUT_HUD_REFRESH_SECONDS, updateNativeHudFrame);
+        const state = controller.GetDemoControllerState();
+        visualState = state;
+        try {
+            renderHudPart(updateInputHud, state);
+            if (povHudFeaturesEnabled && combatStats && combatStatsHudEnabled) {
+                renderHudPart(updateCombatStatsHud, state);
+            }
+            renderHudPart(watchDemoTimeJumps, state);
+            if (povHudFeaturesEnabled && radarTrack) renderHudPart(updateRadarHud, state);
+            if (povHudFeaturesEnabled && killFeedbackEvents) renderHudPart(updateKillFeedback, state);
+        } finally {
+            visualState = null;
+            visualXuid = undefined;
+            visualRoot = null;
+        }
+    }
+
     $.Schedule(0, ensureDemoVoicesUnmuted);
     $.Schedule(0, update);
-    $.Schedule(INPUT_HUD_REFRESH_SECONDS, updateInputHud);
-    if (combatStats && combatStatsHudEnabled) {
-        $.Schedule(0, updateCombatStatsHud);
-    }
     const povHudFeaturesEnabled = Boolean(recordingPovVisualsEnabled || advancedPlayback);
     if (povHudFeaturesEnabled) {
         $.Schedule(0, tickTeamCounterHud);
         $.Schedule(0, updateOverheadInfoHud);
         $.Schedule(0, tickFlashBlindHud);
     }
-    $.Schedule(0, watchDemoTimeJumps);
+    $.Schedule(0, updateNativeHudFrame);
     suppressNativeLowerLeft();
     if (povHudFeaturesEnabled && radarTrack) {
-        $.Schedule(0, updateRadarHud);
         $.Schedule(0, updateBuyIconHud);
-    }
-    if (povHudFeaturesEnabled && killFeedbackEvents) {
-        $.Schedule(0, updateKillFeedback);
     }
     if (radioTrack || (povHudFeaturesEnabled && killFeedbackTrack)) {
         $.Schedule(0, updateRadioHud);

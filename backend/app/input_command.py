@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from bisect import bisect_right
 import json
+from operator import itemgetter
 import os
 from pathlib import Path
 import subprocess
@@ -29,7 +30,6 @@ from .demo_input_policy import demo_disables_player_input
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _EXTRACTOR_NAME = "demo-input-hud-track.exe" if sys.platform == "win32" else "demo-input-hud-track"
 _INPUT_REPORT_MIN_FORMAT_VERSION = 10
-_REPORT_CACHE_MAX = 8
 _CACHE_LOCK = threading.Lock()
 _LOAD_LOCKS = tuple(threading.Lock() for _ in range(8))
 _report_cache: dict[tuple[str, int, int], dict[str, Any]] = {}
@@ -166,8 +166,8 @@ def load_input_report(demo_path: str | Path) -> dict[str, Any]:
                 f"decode_errors={decode_errors}, commands_without_player_slot={missing_slots}"
             )
         with _CACHE_LOCK:
-            if len(_report_cache) >= _REPORT_CACHE_MAX:
-                _report_cache.pop(next(iter(_report_cache)))
+            # A single match can contain hundreds of thousands of edges.
+            _report_cache.clear()
             _report_cache[key] = report
         return report
 
@@ -263,8 +263,7 @@ def _player_slot_intervals(
 def _mask_union_between(changes: list[tuple[int, int]], start: int, end: int) -> int:
     if start >= end or not changes:
         return 0
-    ticks = [tick for tick, _ in changes]
-    index = bisect_right(ticks, start) - 1
+    index = bisect_right(changes, start, key=itemgetter(0)) - 1
     mask = changes[index][1] if index >= 0 else 0
     cursor = index + 1
     while cursor < len(changes) and changes[cursor][0] < end:
@@ -301,6 +300,7 @@ def extract_player_input_track(
         end_tick=end_i,
     )
 
+    requested_slots = {slot for slot, _, _ in intervals}
     tracks_by_slot: dict[int, list[tuple[int, int]]] = {}
     for raw_track in report.get("tracks", []):
         if not isinstance(raw_track, Mapping):
@@ -310,10 +310,10 @@ def extract_player_input_track(
         except (TypeError, ValueError, OverflowError):
             continue
         encoded = raw_track.get("encoded")
-        if isinstance(encoded, str) and encoded:
+        if slot in requested_slots and isinstance(encoded, str) and encoded:
             tracks_by_slot[slot] = _decode_changes(encoded)
 
-    missing_slots = sorted({slot for slot, _, _ in intervals} - tracks_by_slot.keys())
+    missing_slots = sorted(requested_slots - tracks_by_slot.keys())
     if missing_slots:
         raise InputCommandError(
             f"input report has no button track for matched player slot(s): {missing_slots}"

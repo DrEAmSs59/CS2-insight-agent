@@ -20,6 +20,7 @@ import struct
 from typing import Any, Callable, Iterable, Mapping
 import zlib
 
+from .demo_hud_parser import SharedDemoParser
 from .panorama_resource import rewrite_panorama_data
 from .pov_constants import DEFAULT_POV_VOICE_MODE, normalize_pov_voice_mode
 
@@ -4818,6 +4819,14 @@ def build_demo_voice_hud_vpk(
     recording_control: Mapping[str, Any] | None = None,
 ) -> DemoVoiceHudBuild:
     from .demo_input_policy import demo_disables_player_input
+
+    # All tracks in this VPK come from one playback file. Keep the parser
+    # local to this build so the next recording always sees its own data.
+    if parser_factory is None:
+        shared = SharedDemoParser(str(demo_path))
+
+        def parser_factory(_path: str) -> SharedDemoParser:
+            return shared
 
     input_unavailable = demo_disables_player_input(demo_path, parser_factory=parser_factory)
     payload, stats = build_voice_payload(demo_path, parser_factory=parser_factory)

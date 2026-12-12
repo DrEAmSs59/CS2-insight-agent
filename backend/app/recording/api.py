@@ -346,7 +346,7 @@ def recording_abort():
 @router.post("/plan", response_model=dict)
 async def create_recording_plan(dto: RecordingRequestDTO) -> dict:
     try:
-        plan = build_plan(dto)
+        plan = await asyncio.to_thread(build_plan, dto)
     except NormalizationError as e:
         raise HTTPException(status_code=422, detail=str(e))
     except ValueError as e:
@@ -411,7 +411,7 @@ async def execute_recording(
     Returns execution result summary.
     """
     try:
-        plan = build_plan(dto)
+        plan = await asyncio.to_thread(build_plan, dto)
     except NormalizationError as e:
         raise HTTPException(status_code=422, detail=str(e))
     except ValueError as e:

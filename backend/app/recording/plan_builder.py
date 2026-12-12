@@ -5,15 +5,15 @@ from pathlib import Path
 from .models import (
     RecordingRequestDTO, RecordingPlan, RequestType
 )
-from .normalizer import normalize
+from .normalizer import DemoEndTicks, normalize
 from .planners.event_clip_planner import plan_event_clip
 from .planners.event_compilation_planner import order_grouped_replays, plan_event_compilation
 from .planners.round_pov_planner import plan_round_pov
 from .postprocess.segment_postprocessor import postprocess_segments
 
 
-def build_plan(dto: RecordingRequestDTO) -> RecordingPlan:
-    req = normalize(dto)
+def build_plan(dto: RecordingRequestDTO, *, end_ticks: DemoEndTicks | None = None) -> RecordingPlan:
+    req = normalize(dto, end_ticks=end_ticks)
 
     extra_warnings: list[str] = list(req.warnings)
     from ..posthumous_kills import read_posthumous_kills_isolated, kills_at_tick

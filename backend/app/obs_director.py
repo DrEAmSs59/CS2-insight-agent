@@ -73,6 +73,20 @@ from .win_cs2_console import ensure_cs2_foreground, find_cs2_hwnd, inject_obs_co
 logger = logging.getLogger(__name__)
 
 
+async def _install_recording_hud(manager, **options) -> None:
+    """Keep the abort endpoint responsive, but never race install with restore."""
+    worker = asyncio.create_task(asyncio.to_thread(manager.install, **options))
+    cancelled = False
+    while not worker.done():
+        try:
+            await asyncio.shield(worker)
+        except asyncio.CancelledError:
+            cancelled = True
+    worker.result()
+    if cancelled:
+        raise asyncio.CancelledError
+
+
 def _prepare_recording_playback_demo_copy(
     source: Path,
     destination: Path,
@@ -3813,13 +3827,14 @@ class OBSDirector:
 
         try:
             # ── Phase 0: CS2 启动前预构建录制计划 ──────────────────────────
+            end_ticks = {}
             _plan_cache: dict = {}   # {request_id: RecordingPlan}
             logger.info("[RecordingV3] Pre-building %d plans", len(requests))
             for dto in requests:
                 if self._abort_requested():
                     break
                 try:
-                    _plan_cache[dto.request_id] = build_plan(dto)
+                    _plan_cache[dto.request_id] = await asyncio.to_thread(build_plan, dto, end_ticks=end_ticks)
                 except Exception as _bp_e:
                     logger.warning("[RecordingV3] pre-build plan failed %s: %s", dto.request_id, _bp_e)
 
@@ -3997,7 +4012,8 @@ class OBSDirector:
                                 for plan in [_plan_cache.get(dto.request_id)] if plan is not None
                                 for segment in plan.segments if not segment.disabled
                             ] if persistent_killfeed_v3 else []
-                            pov_mgr_v3.install(
+                            await _install_recording_hud(
+                                pov_mgr_v3,
                                 anyhud_layout=anyhud_v3.model_dump() if anyhud_v3 else None,
                                 map_name=demo_map_name,
                                 demo_path=demo_abs,
@@ -4029,7 +4045,8 @@ class OBSDirector:
                                 ),
                             )
                         else:
-                            pov_mgr_v3.install(
+                            await _install_recording_hud(
+                                pov_mgr_v3,
                                 map_name=demo_map_name,
                                 skybox_id=skybox_id_v3,
                                 map_material_id=map_material_id_v3,
@@ -4050,6 +4067,7 @@ class OBSDirector:
                             f"录制 VPK 准备失败（{demo_name}）：{_pov_e}"
                         ) from _pov_e
 
+                self._check_abort()
                 # ── CS2 launch ────────────────────────────────────────────────
                 try:
                     if skybox_id_v3 in CHROMA_SKYBOX_IDS:
@@ -4194,7 +4212,7 @@ class OBSDirector:
                         logger.info("[RecordingV3] build plan (fallback): request_id=%s type=%s",
                                     dto.request_id, dto.request_type.value)
                         try:
-                            plan = build_plan(dto)
+                            plan = await asyncio.to_thread(build_plan, dto, end_ticks=end_ticks)
                             plan = (await asyncio.to_thread(prepare_obs_plan_targets, [plan], demo_abs))[0]
                         except NormalizationError as e:
                             logger.warning("[RecordingV3] Normalization failed: %s", e)

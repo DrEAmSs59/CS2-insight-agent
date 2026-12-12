@@ -1,4 +1,5 @@
 import asyncio
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -9,6 +10,7 @@ from app.obs_director import (
     CS2UnexpectedExitError,
     OBSDirector,
     RecordingWarmupExtras,
+    _install_recording_hud,
 )
 from app.recording import plan_builder
 from app.recording.executor import obs_recording_controller
@@ -20,6 +22,36 @@ from app.recording.models import (
     RequestType,
     SourceType,
 )
+
+
+def test_cancellation_waits_for_install_before_restoring():
+    async def run():
+        loop = asyncio.get_running_loop()
+        started = asyncio.Event()
+        finish = threading.Event()
+        events = []
+
+        def install():
+            loop.call_soon_threadsafe(started.set)
+            assert finish.wait(5)
+            events.append("installed")
+
+        async def session():
+            try:
+                await _install_recording_hud(SimpleNamespace(install=install))
+            finally:
+                events.append("restored")
+
+        task = asyncio.create_task(session())
+        await asyncio.wait_for(started.wait(), 5)
+        task.cancel()
+        await asyncio.sleep(0)
+        finish.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert events == ["installed", "restored"]
+
+    asyncio.run(run())
 
 
 def test_abort_before_cs2_launch_runs_final_cleanup_and_returns_aborted(monkeypatch, tmp_path):
@@ -357,7 +389,7 @@ def test_recording_hud_uses_shared_exit_restore_and_reports_evidence(
         "OBSRecordingController",
         FakeFinalController,
     )
-    def skip_plan_build(_request):
+    def skip_plan_build(_request, **kwargs):
         raise RuntimeError("skip plan build")
 
     monkeypatch.setattr(
