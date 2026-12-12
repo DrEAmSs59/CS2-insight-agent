@@ -15,6 +15,7 @@ CS2 客户端播 demo 时 RCON 不可靠，故用前台窗口 + 模拟键盘输�
 from __future__ import annotations
 
 import logging
+import os
 import sys
 import time
 
@@ -30,8 +31,16 @@ __all__ = [
 ]
 
 
-def _console_batches(commands: list[str], max_chars: int) -> list[str]:
+def _console_batches(commands: list[str], max_chars: int | None = None) -> list[str]:
     """Batch commands without letting a line comment swallow the next command."""
+    if max_chars is None:
+        # Leave room for CS2's console tokenizer when combining warmup commands.
+        try:
+            requested = int(os.environ["CS2_INSIGHT_CONSOLE_BATCH_MAX_CHARS"])
+            max_chars = max(128, min(4096, requested))
+        except (KeyError, ValueError):
+            max_chars = 384
+
     batches: list[str] = []
     current = ""
     for command in commands:
@@ -80,8 +89,6 @@ if sys.platform != "win32":
         return False
 
 else:
-    import os
-
     import ctypes
     from ctypes import wintypes
 
@@ -409,14 +416,7 @@ else:
         cmds = [str(ln).strip() for ln in lines if ln and str(ln).strip()]
         if not cmds:
             return True
-        try:
-            batch_max_chars = int(
-                (os.environ.get("CS2_INSIGHT_CONSOLE_BATCH_MAX_CHARS") or "900").strip()
-            )
-        except ValueError:
-            batch_max_chars = 900
-        batch_max_chars = max(128, min(4096, batch_max_chars))
-        batches = _console_batches(cmds, batch_max_chars) if batch_commands else cmds
+        batches = _console_batches(cmds) if batch_commands else cmds
         logger.info(
             "CS2 控制台批量注入 %d 条指令（%d 批）: %s",
             len(cmds),
