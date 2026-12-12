@@ -1,4 +1,5 @@
 import React, { useId } from 'react';
+import { useT } from '../../i18n/useT.js';
 
 const ASSETS = '/recording-preview/native-hud/';
 
@@ -11,8 +12,9 @@ function GreenAssets({ id, additive = false }) {
 }
 
 export function NativeHealth() {
+  const t = useT();
   const tint = useId();
-  return <svg className="native-bottom-hud" viewBox="0 0 116 72" aria-label="生命 77 护甲 96">
+  return <svg className="native-bottom-hud" viewBox="0 0 116 72" aria-label={t('record.preview.hp')}>
     <defs><GreenAssets id={tint} /></defs>
     <image href={`${ASSETS}armor_helmet.svg`} x="0" y="19" width="46" height="44" filter={`url(#${tint})`} />
     <text className="native-hud-number" x="23" y="46" fontSize="18" textAnchor="middle">96</text>
@@ -23,8 +25,9 @@ export function NativeHealth() {
 }
 
 export function NativeAmmo() {
+  const t = useT();
   const tint = useId();
-  return <svg className="native-bottom-hud" viewBox="0 0 132 72" aria-label="弹药 20 备用弹匣 3">
+  return <svg className="native-bottom-hud" viewBox="0 0 132 72" aria-label={t('record.preview.ammo')}>
     <defs><GreenAssets id={tint} /></defs>
     <text className="native-hud-number" x="35" y="47" fontSize="42" textAnchor="middle">20</text>
     <text className="native-hud-number" x="99" y="44" fontSize="32" textAnchor="end">3</text>
@@ -41,11 +44,12 @@ const CARDS = [[], [[0, 0, 0]], [[-2, 2, -6], [2, 0, 6]],
   [[-7, 8, -24], [-3, 6, -12], [0, 4, 0], [3, 2, 12], [7, 0, 24]]];
 
 export function NativeBottomDecoration({ kills }) {
+  const t = useT();
   const id = useId();
   const cards = CARDS[Math.max(0, Math.min(5, Math.trunc(kills) || 0))];
   const imageWidth = 152 * 48 / 126;
   const imageX = (150 - imageWidth) / 2;
-  return <svg className="pov-bottom-decoration" viewBox="0 0 432 204" aria-label="底部卡牌、横条与阵营标识">
+  return <svg className="pov-bottom-decoration" viewBox="0 0 432 204" aria-label={t('record.preview.element.bottomDecoration')}>
     <defs>
       <GreenAssets id={`${id}-tint`} additive />
       <linearGradient id={`${id}-line`} gradientUnits="userSpaceOnUse" x1="0" y1="152" x2="184" y2="152">
@@ -65,7 +69,7 @@ export function NativeBottomDecoration({ kills }) {
         <image href={`${ASSETS}kill_pip_${i % 2 === 0 ? 'headshot' : 'default'}.svg`} x={imageX} y="74" width={imageWidth} height="152" filter={`url(#${id}-tint)`} />
       </g>)}
     </g>
-    <svg x="184" y="120" width="64" height="64" viewBox="808 969 64 64" aria-label="CT 阵营标识">
+    <svg x="184" y="120" width="64" height="64" viewBox="808 969 64 64" aria-label={t('record.preview.ctLogo')}>
       <defs><clipPath id={`${id}-emblem`}><circle cx="840" cy="1001" r="31" /></clipPath></defs>
       <image href="/recording-preview/portraits.jpg" width="1680" height="1050" clipPath={`url(#${id}-emblem)`} />
     </svg>

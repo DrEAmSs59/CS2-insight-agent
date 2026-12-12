@@ -3,9 +3,11 @@ import fs from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import RecordingOptionHelp from './RecordingOptionHelp.jsx';
+import { useLocaleStore } from '../i18n/localeStore.js';
 
 let styles;
 beforeEach(() => {
+  useLocaleStore.setState({ effectiveLocale: 'zh' });
   // Vitest transforms CSS imports; inject the actual stylesheet to exercise
   // selector matching against the body portal, not just its React contents.
   styles = document.createElement('style');

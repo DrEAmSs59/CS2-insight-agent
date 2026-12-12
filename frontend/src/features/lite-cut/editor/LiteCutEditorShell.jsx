@@ -511,7 +511,7 @@ export default function LiteCutEditorShell({
       if (selectedClip.type === "text") {
         return {
           id: selectedClip.id,
-          title: selectedClip.text?.content || "Text",
+          title: selectedClip.text?.content || t("liteCut.inspector.text"),
           mediaKind: "asset",
           kind: "text",
           duration: Number(selectedClip.duration) || 3,
@@ -520,7 +520,7 @@ export default function LiteCutEditorShell({
       const aid = selectedClip.meta?.asset_id;
       return {
         id: aid,
-        title: selectedClip.meta?.name || "叠加素材",
+        title: selectedClip.meta?.name || t("liteCut.media.overlay"),
         mediaKind: "asset",
         kind: selectedClip.meta?.kind || "image",
         assetStreamUrl: aid
@@ -534,7 +534,7 @@ export default function LiteCutEditorShell({
       };
     }
     return clipToMedia(activeClip, mediaCache);
-  }, [activeClip, assetPreviewVersions, mediaCache, selectedClip, selectedTrackId]);
+  }, [activeClip, assetPreviewVersions, mediaCache, selectedClip, selectedTrackId, t]);
 
   const overlayTransform = selectedTrackId === "overlay" ? sceneTransformAt(selectedClip, playheadSec) : null;
   const overlayHasKeyframe = Boolean(
@@ -1791,7 +1791,7 @@ export default function LiteCutEditorShell({
             isAudioClip={activeClipIsAudio}
             clipMuted={audioEditingMuted}
             trackVolume={activeTrackVolume}
-            trackLabel={audioEditingTrack?.name || audioEditingTrack?.label || "轨道"}
+            trackLabel={audioEditingTrack?.name || audioEditingTrack?.label || t("liteCut.track.fallback")}
             onTrackVolumeChange={(volume) => audioEditingTrackId && audioEditingTrackId !== "overlay" && updateTrack(audioEditingTrackId, { volume }, { recordHistory: false })}
             clipFadeInSec={activeClipFadeInSec}
             clipFadeOutSec={activeClipFadeOutSec}

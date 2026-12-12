@@ -316,7 +316,7 @@ export default function RecordingResultModal({
   results = [],
 }) {
   const t = useT();
-  const locale = useLocaleStore((state) => state.locale);
+  const locale = useLocaleStore((state) => state.effectiveLocale);
   const [copiedIdx, setCopiedIdx] = useState(null);
   const [mediaDurations, setMediaDurations] = useState({});
   const persistedDurationKeys = useRef(new Set());

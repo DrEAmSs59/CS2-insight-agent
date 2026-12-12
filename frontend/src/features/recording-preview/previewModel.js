@@ -5,19 +5,19 @@ export const DEFAULT_SETTINGS = previewSettings(createRecordingDraft());
 // CS2 2000952 native panel anchors measured at 1920x1080. Sizes use the
 // 1680x945 preview plane; saved legacy Y uses the historical 1050 travel plane.
 export const ITEMS = {
-  radar: { name: '雷达与地点', x: 0, y: 0, w: 262.5, h: 248.5 },
-  topbar: { name: '头像与回合信息', x: 549.5, y: 3.5, w: 581, h: 154 },
-  killfeed: { name: '击杀信息', x: 1270, y: 95, w: 414.75, h: 152.25 },
-  money: { name: '金钱', x: 0, y: 980, w: 178.5, h: 70 },
-  health: { name: '生命与护甲', x: 535.5, y: 971.333333, w: 101.5, h: 63 },
-  ammo: { name: '弹药', x: 1043, y: 971.333333, w: 115.5, h: 63 },
-  weapons: { name: '装备栏', x: 1412.25, y: 688.4554973821989, w: 267.75, h: 276.5 },
-  bottomDecoration: { name: '底部卡牌、横条与阵营标识', x: 651, y: 871.5, w: 378, h: 178.5 },
-  identity: { name: '阵营／观战名片', x: 812, y: 974, w: 56, h: 56 },
-  chat: { name: '聊天', x: 10, y: 805, w: 440, h: 80 },
-  voice: { name: '语音提示', x: 12, y: 900, w: 360, h: 58 },
-  input: { name: '键鼠显示', x: 679.4375, y: 783.4592696629213, w: 321.125, h: 166.25 },
-  scoreboard: { name: 'TAB 积分板', x: 420, y: 256.375, w: 840, h: 537.25 },
+  radar: { nameKey: 'record.preview.element.radar', x: 0, y: 0, w: 262.5, h: 248.5 },
+  topbar: { nameKey: 'record.preview.element.topbar', x: 549.5, y: 3.5, w: 581, h: 154 },
+  killfeed: { nameKey: 'record.preview.element.killfeed', x: 1270, y: 95, w: 414.75, h: 152.25 },
+  money: { nameKey: 'record.preview.element.money', x: 0, y: 980, w: 178.5, h: 70 },
+  health: { nameKey: 'record.preview.element.health', x: 535.5, y: 971.333333, w: 101.5, h: 63 },
+  ammo: { nameKey: 'record.preview.element.ammo', x: 1043, y: 971.333333, w: 115.5, h: 63 },
+  weapons: { nameKey: 'record.preview.element.weapons', x: 1412.25, y: 688.4554973821989, w: 267.75, h: 276.5 },
+  bottomDecoration: { nameKey: 'record.preview.element.bottomDecoration', x: 651, y: 871.5, w: 378, h: 178.5 },
+  identity: { nameKey: 'record.preview.element.identity', x: 812, y: 974, w: 56, h: 56 },
+  chat: { nameKey: 'record.preview.element.chat', x: 10, y: 805, w: 440, h: 80 },
+  voice: { nameKey: 'record.preview.element.voice', x: 12, y: 900, w: 360, h: 58 },
+  input: { nameKey: 'record.preview.element.input', x: 679.4375, y: 783.4592696629213, w: 321.125, h: 166.25 },
+  scoreboard: { nameKey: 'record.preview.scoreboard', x: 420, y: 256.375, w: 840, h: 537.25 },
 };
 export const INPUT_POSITIONS = {
   bottom_center: { x: 679.4375, y: 783.4592696629213 },
@@ -31,7 +31,7 @@ export function getItem(id, settings = DEFAULT_SETTINGS) {
   if (id === 'radar') return { ...item, x: 4, y: 4, w: 240, h: 280 };
   if (id === 'topbar') return { ...item, h: 166.25 };
   // Native HudSpecplayer__Bg is spec-width (460) × 72 at 1080p.
-  if (id === 'identity') return { ...item, name:'观战名片', x:638.75, y:971.333333, w:402.5, h:63 };
+  if (id === 'identity') return { ...item, x:638.75, y:971.333333, w:402.5, h:63 };
   return item;
 }
 export function normalizePlacement(id, placement = {}, settings = DEFAULT_SETTINGS) {

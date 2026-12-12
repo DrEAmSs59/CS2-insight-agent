@@ -1,11 +1,19 @@
 import React, { useId } from 'react';
+import { useT } from '../../i18n/useT.js';
 import { Signal, Skull, Trophy } from 'lucide-react';
 import Avatar from './PreviewAvatar.jsx';
 
 // Geometry measured from hud-tab-bots.jpg: (480, 278), 960 × 584 at 1920 × 1080.
 // Keep the ten editable sample identities; no tournament branding or captured names.
 const COLUMNS = [592, 639, 689, 739, 798, 854];
-const HEADINGS = ['金钱', '杀敌数', '死亡数', '助攻数', '爆%', '伤害'];
+const HEADINGS = [
+  'record.preview.score.money',
+  'record.preview.score.kills',
+  'record.preview.score.deaths',
+  'record.preview.score.assists',
+  'record.preview.score.headshots',
+  'record.preview.score.damage',
+];
 const COLORS = ['#b6d8ed', '#dfca7b'];
 const ROWS = [
   ['$2750', 2, 1, 0, 50, 381], ['$50', 2, 2, 1, 0, 111],
@@ -16,9 +24,10 @@ const ROWS = [
 ];
 
 export default function PreviewScoreboard({ names }) {
+  const t = useT();
   const texture = useId();
   const playerClip = useId();
-  return <svg className="game-scoreboard" viewBox="0 0 960 584" aria-label="TAB 积分板示例">
+  return <svg className="game-scoreboard" viewBox="0 0 960 584" aria-label={t('record.preview.scoreSample')}>
     <defs>
       <pattern id={texture} width="3" height="3" patternUnits="userSpaceOnUse">
         <path d="M0 0H3M0 0V3" stroke="#b5b5a3" strokeWidth=".6" opacity=".08" />
@@ -32,18 +41,18 @@ export default function PreviewScoreboard({ names }) {
       <path d="M12 0H23V23H5Z" fill="#2f4764" />
       <path d="M14 5L11 9L8 16M11 10L16 12L19 9M11 11L14 18" fill="none" stroke="#ddd" strokeWidth="3" />
     </g>
-    <text x="60" y="45" className="scoreboard-heading">竞技模式 | 炙热沙城 II</text>
+    <text x="60" y="45" className="scoreboard-heading">{t('record.preview.competitive')}</text>
     <text x="880" y="40" textAnchor="end" className="scoreboard-time">5:46</text>
     <path d="M20 57H880" stroke="#a1a398" strokeOpacity=".2" />
     <Signal x="140" y="98" width="20" height="22" color="#d0d1c8" />
-    {HEADINGS.map((label, column) => <text key={label} x={COLUMNS[column]} y="119" textAnchor="middle" className="scoreboard-heading-cell">{label}</text>)}
+    {HEADINGS.map((label, column) => <text key={label} x={COLUMNS[column]} y="119" textAnchor="middle" className="scoreboard-heading-cell">{t(label)}</text>)}
 
     {[0, 1].map(team => <g key={team} fill={COLORS[team]}>
       <circle cx="60" cy={team ? 404 : 162} r="39" fill={COLORS[team]} opacity={team ? '.14' : '.07'} />
       <circle cx="60" cy={team ? 404 : 162} r="38" fill="none" stroke={COLORS[team]} strokeOpacity=".13" strokeWidth="2" />
       <text x="60" y={team ? 427 : 185} textAnchor="middle" className="scoreboard-score">{team ? 2 : 0}</text>
       <text x="60" y={team ? 461 : 220} textAnchor="middle" className="scoreboard-team-label">{team ? 'T' : 'CT'}</text>
-      <text x="60" y={team ? 490 : 249} textAnchor="middle" className="scoreboard-alive">存活：5/5</text>
+      <text x="60" y={team ? 490 : 249} textAnchor="middle" className="scoreboard-alive">{t('record.preview.teamAlive')}</text>
       {names.slice(team * 5, team * 5 + 5).map((name, row) => {
         const index = team * 5 + row;
         return <g key={index} transform={`translate(0 ${team ? 364 + row * 26 : 122 + row * 26})`}>
@@ -58,8 +67,8 @@ export default function PreviewScoreboard({ names }) {
 
     <g className="scoreboard-halves" textAnchor="middle">
       <text x="40" y="276" fill={COLORS[0]}>0</text><text x="80" y="276" fill={COLORS[0]}>0</text>
-      <text x="40" y="302">前半</text><text x="80" y="302">后半</text>
-      <text x="40" y="326">场</text><text x="80" y="326">场</text>
+      <text x="40" y="302">{t('record.preview.first')}</text><text x="80" y="302">{t('record.preview.second')}</text>
+      <text x="40" y="326">{t('record.preview.half')}</text><text x="80" y="326">{t('record.preview.half')}</text>
       <text x="40" y="355" fill={COLORS[1]}>2</text><text x="80" y="355" fill={COLORS[1]}>0</text>
     </g>
     <g className="scoreboard-round-history">
@@ -72,8 +81,8 @@ export default function PreviewScoreboard({ names }) {
     </g>
     <g className="scoreboard-loss">
       {[0, 1].map(team => <g key={team}>{[0, 1, 2, 3].map(n => <path key={n} d={`M${816 + n * 15} ${team ? 328 : 290}h12`} stroke={n === 0 ? COLORS[team] : '#111'} strokeWidth="2" />)}</g>)}
-      <text x="816" y="315">战败补偿</text>
+      <text x="816" y="315">{t('record.preview.lossBonus')}</text>
     </g>
-    <text x="930" y="565" textAnchor="end" className="scoreboard-footer">[MOUSE2] 启用光标</text>
+    <text x="930" y="565" textAnchor="end" className="scoreboard-footer">{t('record.preview.cursor')}</text>
   </svg>;
 }

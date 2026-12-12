@@ -1123,6 +1123,7 @@ export default function App() {
           current_version: currentVersion || prev?.current_version || "",
           latest_version: incomingLatest || prev?.latest_version || null,
           release_notes: incomingNotes || prev?.release_notes || "",
+          release_notes_en: statusPayload?.release_notes_en ?? prev?.release_notes_en ?? "",
           update_mode: incomingMode || prev?.update_mode || "normal",
           progress: statusPayload?.progress || null,
           error:

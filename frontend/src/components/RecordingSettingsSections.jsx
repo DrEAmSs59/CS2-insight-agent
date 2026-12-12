@@ -152,7 +152,7 @@ export default function RecordingSettingsSections({
         <SettingsSubhead>{t("settings.presetHudSpectator")}</SettingsSubhead>
         {HUD_ROWS.map(row => {
         const locked = Boolean(row.povLock && povEnabled);
-        return <SettingsRow key={row.key} label={t(row.titleKey)} description={locked ? t("settings.presetHudPovLocked") : t(row.descKey)} tooltip={row.tooltipKey ? t(row.tooltipKey) : row.code} disabled={locked}>
+        return <SettingsRow key={row.key} label={t(row.titleKey)} description={locked ? t("settings.presetHudPovLocked") : t(row.descKey)} tooltip={row.key === "hide_clan_tags" ? t("record.preview.clanTag", { code: row.code }) : row.tooltipKey ? t(row.tooltipKey) : row.code} disabled={locked}>
               <Switch ariaLabel={t(row.titleKey)} checked={!locked && !!warmupOpts[row.key]} disabled={locked} onChange={checked => patchWarmup({
             [row.key]: checked
           })} />

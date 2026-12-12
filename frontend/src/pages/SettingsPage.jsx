@@ -202,6 +202,7 @@ function MessageText({
 export default function SettingsPage() {
   const t = useT();
   const effectiveLocale = useLocaleStore(state => state.effectiveLocale);
+  const officialDomain = effectiveLocale === "en" ? "ciacut.win" : "ciacut.cc";
   const [searchParams] = useSearchParams();
   const [config, setConfig] = useState(null);
   const [savedConfig, setSavedConfig] = useState(null);
@@ -1263,9 +1264,9 @@ export default function SettingsPage() {
                   </SettingsRow>
                 </SettingsGroup>
 
-                <SettingsGroup title={t("settings.groupFeedback")} search={hidden(t("settings.groupFeedback"), "github issue bug ciacut.cc", t("settings.aboutOfficialWebsite"), t("settings.btnSponsor"))}>
-                  <SettingsRow label={t("settings.aboutOfficialWebsite")} description="ciacut.cc">
-                    <SettingsButton variant="ghost" icon={ExternalLink} onClick={() => openExternalLink("https://ciacut.cc")}>
+                <SettingsGroup title={t("settings.groupFeedback")} search={hidden(t("settings.groupFeedback"), "github issue bug", officialDomain, t("settings.aboutOfficialWebsite"), t("settings.btnSponsor"))}>
+                  <SettingsRow label={t("settings.aboutOfficialWebsite")} description={officialDomain} testId="settings-official-website">
+                    <SettingsButton variant="ghost" icon={ExternalLink} onClick={() => openExternalLink(`https://${officialDomain}`)}>
                       {t("settings.aboutOpen")}
                     </SettingsButton>
                   </SettingsRow>

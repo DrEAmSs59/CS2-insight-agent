@@ -4,6 +4,7 @@
  * inventory-item-tile, inventory-filter, modal, modal-button, editor-label,
  * editor-input and editor-step-range-with-input. Insight supplies data/actions. */
 import { useEffect, useId, useRef, useState } from "react";
+import { useT } from "../../i18n/useT.js";
 import { createPortal } from "react-dom";
 import { Funnel } from "lucide-react";
 import Button from "../../components/ui/Button.jsx";
@@ -65,6 +66,7 @@ export function LucasToolSelect({ kind = "filter", label, value, options, onChan
 }
 
 export function LucasModal({ open, suspended = false, onClose, title, subtitle, headerRight, headerContent, children, footer, maxWidth = "max-w-[720px]", maxHeight = "max-h-[90vh]", contentClassName = "", zIndex = 115, fillHeight = false, className = "" }) {
+  const t = useT();
   const titleId = useId(), root = useRef(null), close = useRef(onClose);
   close.current = onClose;
   useEffect(() => {
@@ -87,7 +89,7 @@ export function LucasModal({ open, suspended = false, onClose, title, subtitle, 
   // Local 3D takes over the workspace without unmounting the editing draft.
   return createPortal(<div className="lucas-modal-backdrop" style={{ zIndex, display: suspended ? "none" : undefined }} inert={suspended || undefined} aria-hidden={suspended || undefined} onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
     <section ref={root} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby={titleId} className={`lucas-modal ${className} ${maxWidth} ${maxHeight} ${fillHeight ? "h-full" : ""}`}>
-      {headerContent ? <header id={titleId}>{headerContent}</header> : <div className="lucas-modal-header-wrap"><header className="lucas-modal-header"><h2 id={titleId}>{title}</h2>{headerRight}<button type="button" onClick={onClose} aria-label="关闭 / Close"><LucasIcon name="xmark"/></button></header></div>}
+      {headerContent ? <header id={titleId}>{headerContent}</header> : <div className="lucas-modal-header-wrap"><header className="lucas-modal-header"><h2 id={titleId}>{title}</h2>{headerRight}<button type="button" onClick={onClose} aria-label={t("common.close")}><LucasIcon name="xmark"/></button></header></div>}
       {subtitle && <p className="lucas-modal-subtitle">{subtitle}</p>}
       <div className={`lucas-modal-content ${contentClassName}`}>{children}</div>
       {footer && <footer className="lucas-modal-footer">{footer}</footer>}

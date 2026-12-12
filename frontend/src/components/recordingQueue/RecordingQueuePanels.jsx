@@ -561,7 +561,7 @@ function QueueItemCard({
   updateItemPacing,
 }) {
   const t = useT();
-  const locale = useLocaleStore((s) => s.locale);
+  const locale = useLocaleStore((s) => s.effectiveLocale);
   const cd = item.clipData || {};
   const tl = isTimelineSourceClip(cd);
   const hideQueueAi = tl || cd.category === "compilation";

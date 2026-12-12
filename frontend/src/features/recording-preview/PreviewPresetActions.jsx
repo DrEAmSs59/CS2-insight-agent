@@ -48,7 +48,7 @@ export default function PreviewPresetActions({ recording, updateRecording, onMes
   }
 
   return <div className="preset-actions">
-    <input ref={input} type="file" accept="application/json,.json" hidden aria-label="预设 JSON 文件" onChange={importPreset} />
+    <input ref={input} type="file" accept="application/json,.json" hidden aria-label={t('record.preview.presetFile')} onChange={importPreset} />
     <SettingsButton icon={Upload} onClick={() => input.current?.click()} title={t('record.presetShareDesc')}>{t('settings.presetImportBtn')}</SettingsButton>
     <SettingsButton icon={Download} onClick={exportPreset} title={t('record.presetShareDesc')}>{t('settings.presetExportBtn')}</SettingsButton>
   </div>;

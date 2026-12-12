@@ -1,5 +1,7 @@
 // zh / app — keep keys scoped to this feature catalog.
 export default {
+  "app.desktop.selectDemo": "选择 CS2 Demo",
+  "app.desktop.selectFolder": "选择文件夹",
   "app.licenseChecking": "正在验证 Pro 授权…",
   "app.licenseActivateTitle": "激活 Pro",
   "app.licenseActivateDesc": "输入开发者登记的邮箱和发给你的激活码。一台电脑、一个激活码、一个邮箱互相绑定。",

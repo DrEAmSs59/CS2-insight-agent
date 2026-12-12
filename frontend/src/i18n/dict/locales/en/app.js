@@ -1,5 +1,7 @@
 // en / app — keep keys scoped to this feature catalog.
 export default {
+  "app.desktop.selectDemo": "Select CS2 demos",
+  "app.desktop.selectFolder": "Select a folder",
   "app.licenseChecking": "Verifying your Pro licence…",
   "app.licenseActivateTitle": "Activate Pro",
   "app.licenseActivateDesc": "Enter the email the developer registered and the activation code you received. One computer, one activation code and one email are bound together.",

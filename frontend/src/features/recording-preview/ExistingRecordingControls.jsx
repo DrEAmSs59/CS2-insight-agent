@@ -5,7 +5,7 @@ import PlayerAliasesSection from '../../components/PlayerAliasesSection.jsx';
 import { PLAYER_ALIAS_ENTRY_VISIBLE } from '../../utils/playerAliases.js';
 import { validateWarmupResolution } from '../../utils/warmupDefaults.js';
 import { useT } from '../../i18n/useT.js';
-import { PREVIEW_ALIAS_DEMOS, PREVIEW_ALIAS_ROSTERS } from './previewPlayers.js';
+import { PREVIEW_ALIAS_ROSTERS } from './previewPlayers.js';
 import { RECORD_WARMUP_DEFAULT_OBS_TRANSITION } from '../../components/recordingQueue/recordingWarmupDefaults.js';
 
 // Reuse the original controls, resource inspection and explicit recovery action.
@@ -34,9 +34,9 @@ export default function ExistingRecordingControls({ recording, update, capabilit
       localCs2ExtraLaunchArgs={recording.launchArgs} setLocalCs2ExtraLaunchArgs={set('launchArgs')}
       localRecordInjectLines={recording.consoleLines} setLocalRecordInjectLines={set('consoleLines')}
       experimentalContent={PLAYER_ALIAS_ENTRY_VISIBLE ? <PlayerAliasesSection
-        demos={PREVIEW_ALIAS_DEMOS} providedRosters={PREVIEW_ALIAS_ROSTERS}
+        demos={[{ key: 'preview', label: t('record.preview.players') }]} providedRosters={PREVIEW_ALIAS_ROSTERS}
         value={recording.aliases} onChange={set('aliases')} layout="rows"
-        description="使用综合预览的示例玩家；改名仅保存在本机预览草稿中。"
+        description={t('record.preview.aliases')}
       /> : null}
     />
   </SettingsHelpContext.Provider>;

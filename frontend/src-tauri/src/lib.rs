@@ -817,6 +817,34 @@ fn stop_backend(app: &AppHandle) {
     let _ = backend.child.wait();
 }
 
+// Read the Free installer choice before React mounts.
+fn installer_locale_script() -> Option<String> {
+    let path = PathBuf::from(std::env::var_os("APPDATA")?)
+        .join("CS2 Insight Agent")
+        .join("installer-locale.txt");
+    let mut marker = fs::File::open(path).ok()?;
+    let metadata = marker.metadata().ok()?;
+    if metadata.len() != 2 {
+        return None;
+    }
+    let mut bytes = [0; 2];
+    marker.read_exact(&mut bytes).ok()?;
+    let locale = match &bytes {
+        b"en" => "en",
+        b"zh" => "zh",
+        _ => return None,
+    };
+    let stamp = metadata
+        .modified()
+        .ok()?
+        .duration_since(UNIX_EPOCH)
+        .ok()?
+        .as_nanos();
+    Some(format!(
+        "window.__CS2_INSTALL_LOCALE__ = {{ locale: '{locale}', id: '{locale}-{stamp}' }};"
+    ))
+}
+
 pub fn run() {
     // Held for the whole process lifetime; the OS releases it on exit.
     let _runtime_lock = match runtime_lock::acquire(edition::CURRENT) {
@@ -841,6 +869,11 @@ pub fn run() {
                 let _ = window.set_focus();
             }
         }))
+        .plugin(
+            tauri::plugin::Builder::<tauri::Wry>::new("installer-locale")
+                .js_init_script(installer_locale_script().unwrap_or_default())
+                .build(),
+        )
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())

@@ -1,10 +1,12 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useT } from '../i18n/useT.js';
 import { createPortal } from 'react-dom';
 import { CircleHelp, X } from 'lucide-react';
 import './RecordingOptionHelp.css';
 
 // Clickable help stays outside the scrolling rail and never changes the setting.
 export default function RecordingOptionHelp({ label, children }) {
+  const t = useT();
   const [open, setOpen] = useState(false);
   const [position, setPosition] = useState({ left: 12, top: 12 });
   const trigger = useRef(null);
@@ -38,11 +40,11 @@ export default function RecordingOptionHelp({ label, children }) {
     return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape, true); };
   }, [open]);
   return <span className="recording-help-label"><span>{label}</span><button ref={trigger} type="button"
-    className="recording-help-trigger" aria-label={`${label}说明`} aria-expanded={open} aria-controls={open ? id : undefined}
+    className="recording-help-trigger" aria-label={t('record.preview.help', { label })} aria-expanded={open} aria-controls={open ? id : undefined}
     onClick={e => { e.preventDefault(); e.stopPropagation(); setOpen(v => !v); }}><CircleHelp size={13} aria-hidden="true" /></button>
-    {open && createPortal(<div ref={panel} id={id} role="dialog" aria-label={`${label}说明`} tabIndex={-1}
+    {open && createPortal(<div ref={panel} id={id} role="dialog" aria-label={t('record.preview.help', { label })} tabIndex={-1}
       className="recording-help-popover" style={position} onClick={e => e.stopPropagation()}>
-      <header><strong>{label}</strong><button type="button" aria-label="关闭说明" onClick={close}><X size={14} /></button></header>
+      <header><strong>{label}</strong><button type="button" aria-label={t('record.preview.closeHelp')} onClick={close}><X size={14} /></button></header>
       <div>{children}</div>
     </div>, document.body)}
   </span>;
