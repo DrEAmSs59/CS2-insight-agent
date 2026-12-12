@@ -3106,3 +3106,68 @@ def test_pov_manager_installs_generated_voice_package(monkeypatch, tmp_path: Pat
         ),
     )
     assert (csgo / "pov.vpk").read_bytes() == b"generated"
+
+
+@pytest.mark.parametrize("first_result", ["ok", "partial", "oversized"])
+def test_recording_tracks_reuse_only_complete_results_and_reset_session_settings(
+    monkeypatch, tmp_path, first_result,
+):
+    import os
+
+    from app import demo_voice_hud as hud
+
+    path = tmp_path / "source.dem"
+    path.write_bytes(b"first")
+    template = Path(__file__).resolve().parents[2] / "pov" / "pov_voice_template.vpk"
+    calls = []
+
+    def collect(*args):
+        calls.append(path.read_bytes())
+        return hud._pad_payload_slots([["location"], ["voice"], [], []]), dict(
+            voice_packets=2, speakers=1, intervals=1, location_changes=0,
+            location_parse_failed=int(first_result == "partial" and len(calls) == 1),
+        )
+
+    monkeypatch.setattr(hud, "_recent_recording", None)
+    monkeypatch.setattr(hud, "_collect_hud_tracks", collect)
+    monkeypatch.setattr(hud, "SharedDemoParser", _FakeParser)
+    inputs = {"format_version": 10, "tracks": []}
+
+    def build(**kwargs):
+        result = hud.build_demo_voice_hud_vpk(path, template, input_track_report=inputs, **kwargs)
+        script = read_inline_vpk(result.vpk_bytes)[VOICE_SCRIPT_PATH]
+        return json.loads(script.split(VOICE_DATA_BEGIN)[1].split(VOICE_DATA_END)[0]), result
+
+    with monkeypatch.context() as patch:
+        if first_result == "oversized":
+            patch.setattr(hud, "_MAX_RECORDING_TRACK_BYTES", 1)
+        first, muted = build(
+            pov_visuals_enabled=True, voice_mode="mute", input_hud_enabled=False,
+            recording_control={"session_id": "one", "segments": [
+                {"operation_id": "cut", "start_tick": 10, "end_tick": 20, "target_slot": 1},
+            ]},
+            session_console_commands=["echo one"],
+        )
+    inputs.update(source_demo="another-session/source.dem", elapsed_seconds=4.2)
+    second, audible = build(
+        pov_visuals_enabled=False, voice_mode="team", session_console_commands=["echo two"],
+    )
+    expected = [b"first"] if first_result == "ok" else [b"first", b"first"]
+    assert calls == expected
+    assert first[1] == [] and muted.voice_packets == 0
+    assert second[1] == ["voice"] and audible.voice_packets == 2
+    assert first[14] == ["echo one"] and second[14] == ["echo two"]
+    assert first[21] and not second[21]
+    assert first[20] == 1 and second[20] == 0
+    assert first[18][0] == 0 and second[18][0] == 1
+    assert b"echo one" not in b"".join(hud._recent_recording.slots)
+    build()
+    assert calls == expected
+
+    inputs["tracks"].append({"slot": 1})
+    build()
+    stat = path.stat()
+    path.write_bytes(b"other")
+    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    build()
+    assert calls == expected + [b"first", b"other"]

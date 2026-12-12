@@ -207,34 +207,66 @@ def test_upload_demo_saves_file_off_the_event_loop_thread(monkeypatch, tmp_path:
     assert ensure_threads and ensure_threads[0] != caller_thread
 
 
-def test_open_local_repairs_and_returns_the_real_source(monkeypatch, tmp_path: Path):
+def test_open_local_repairs_working_copy_and_returns_the_real_source(monkeypatch, tmp_path: Path):
+    from app import demo_cache
+    from app.demo_db import DemoDB
+    from app.features.demo_library import roster
+    from unittest.mock import AsyncMock
+
     original = tmp_path / "manual.dem"
     original.write_bytes(b"manual-demo")
+    db = DemoDB(tmp_path / "library.sqlite")
+    cache = tmp_path / "cache"
+
     ensured: list[Path] = []
     inspected: list[Path] = []
 
     def fake_ensure(path):
         ensured.append(Path(path))
+        assert path.parent == cache
+        path.write_bytes(b"repaired")
         return _compat_result(cached=False)
 
     async def fake_meta(path: Path):
         inspected.append(path)
         return [{"name": "player"}], {"map_name": "de_nuke"}, None
 
+    monkeypatch.setattr(demo_analysis_api, "demo_db", db)
+    monkeypatch.setattr(demo_analysis_api, "demo_library_hub", SimpleNamespace(notify=AsyncMock()))
+    monkeypatch.setattr(demo_analysis_api, "_player_keyboard_input_for_open", AsyncMock(return_value=None))
     monkeypatch.setattr(demo_analysis_api, "ensure_demo_compatible", fake_ensure)
+    monkeypatch.setattr(roster, "demo_db", db)
+    monkeypatch.setattr(demo_cache, "resolve_demo_cache_root", lambda cfg=None: cache)
     monkeypatch.setattr(demo_analysis_api, "safe_upload_demo_meta", fake_meta)
-    registered = _stub_analysis_registration(monkeypatch)
 
-    response = asyncio.run(demo_analysis_api.open_local_demos(demo_analysis_api.OpenLocalDemosBody(paths=[str(original)])))
+    async def scenario():
+        await db.init_db()
+        body = demo_analysis_api.OpenLocalDemosBody(paths=[str(original), str(original)])
+        response = await demo_analysis_api.open_local_demos(body)
+        item, repeated = response["uploads"]
+        assert item["id"] == repeated["id"]
+        row = await DemoDB(db.db_path).get_demo_by_id(item["id"])
+        working = await demo_cache.ensure_row_cached(db, row)
+        assert list(cache.glob("*.dem")) == [working]
+        assert working.read_bytes() == b"repaired"
+        assert row["cached_source_md5"] == hashlib.md5(b"manual-demo").hexdigest()
+        assert ensured == inspected == [working, working]
+        await db.update_status(str(original), "done")
+        await db.save_result(str(original), {"players": {"player": {}}})
+        await demo_analysis_api.open_local_demos(demo_analysis_api.OpenLocalDemosBody(paths=[str(original)]))
+        reopened = DemoDB(db.db_path)
+        assert (await reopened.get_demo_by_id(item["id"]))["status"] == "done"
+        assert await reopened.get_result(str(original))
+        monkeypatch.setattr(roster, "demo_db", reopened)
+        result = await roster.get_or_index_demo_roster(item["id"], str(original), scan_on_miss=False)
+        assert result["cache_hit"] and result["players"][0]["name"] == "player"
+        return item
 
-    item = response["uploads"][0]
-    assert item["id"] == 73
+    item = asyncio.run(scenario())
     assert item["path"] == str(original.resolve())
     assert item["uploaded_path"] is None
     assert item["compatibility"]["cached"] is False
-    assert ensured == [original.resolve()]
-    assert inspected == [original.resolve()]
-    assert registered == [original.resolve()]
+    assert original.read_bytes() == b"manual-demo"
 
 
 def test_open_local_reports_non_dem_as_invalid_extension(tmp_path: Path):

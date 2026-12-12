@@ -1,3 +1,4 @@
+import os
 import sys
 from dataclasses import replace
 
@@ -15,6 +16,7 @@ from app.demo_terminal_phase import TerminalPhaseResult
 def stub_entity_parser(monkeypatch):
     # Synthetic packet fixtures do not contain real entity serializers.
     monkeypatch.setattr(service, "repair_terminal_phase_in_place", lambda _path: TerminalPhaseResult(0, None, None))
+    monkeypatch.setattr(service, "_recent_repair", None)
 
 
 def _clean_report() -> PlaybackDemoReport:
@@ -45,6 +47,122 @@ def _varint(value: int) -> bytes:
 def _frame(command: int, tick: int, payload: bytes, *, declared_size=None) -> bytes:
     size = len(payload) if declared_size is None else declared_size
     return _varint(command) + _varint(tick) + _varint(size) + payload
+
+
+def test_session_copy_reuse_requires_verified_content_on_both_sides(monkeypatch, tmp_path):
+    source = tmp_path / "original.dem"
+    copied = tmp_path / "source.dem"
+    data = b"A" * service._EDGE_BYTES + b"x" + b"B" * service._EDGE_BYTES
+    changed = data.replace(b"x", b"y")
+    source.write_bytes(data)
+    copied.write_bytes(data)
+    cache = tmp_path / "compat.json"
+    monkeypatch.setattr(service, "_cache_path", lambda: cache)
+    calls = []
+
+    def audit(candidate, **options):
+        assert candidate != source
+        calls.append(candidate)
+        return _clean_report()
+
+    monkeypatch.setattr(service, "repair_demo_in_place", audit)
+    monkeypatch.setattr(service, "repair_terminal_phase_in_place",
+                        lambda path: TerminalPhaseResult(0, None, None, service.demo_sha256(path)))
+    # A legacy record can be upgraded only by rechecking a private copy.
+    service._record_result(source, replace(_clean_report(), terminal_phase_checked=True))
+    digest = service.demo_sha256(source)
+    assert not service.ensure_recording_copy_compatible(source, copied, digest).cached
+    assert service.ensure_recording_copy_compatible(source, copied, digest).cached
+    assert len(calls) == 1
+
+    # Same size and identical edge blocks, different session bytes.
+    copied.write_bytes(changed)
+    assert not service.ensure_recording_copy_compatible(source, copied, digest).cached
+    assert source.read_bytes() == data
+    assert service.ensure_demo_compatible(source).report.playback_sha256 == digest
+    assert len(service._load_cache(cache)["records"]) == 1
+
+    # A source changed in the middle with restored mtime must miss too.
+    stat = source.stat()
+    source.write_bytes(changed)
+    os.utime(source, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    new_digest = service.demo_sha256(source)
+    assert not service.ensure_recording_copy_compatible(source, copied, new_digest).cached
+    assert service.ensure_recording_copy_compatible(source, copied, new_digest).cached
+    assert len(calls) == 3
+
+
+def test_recording_replays_only_a_verified_bounded_repair(monkeypatch, tmp_path):
+    source = tmp_path / "raw.dem"
+    raw = b"PBDEMS2\0" + bytes(8) + b"x" * (2 * service._EDGE_BYTES + 65536) + b"end"
+    source.write_bytes(raw)
+    digest = service.demo_sha256(source)
+    cache = tmp_path / "compat.json"
+    monkeypatch.setattr(service, "_cache_path", lambda: cache)
+    monkeypatch.setattr(service, "repair_demo_in_place", lambda path, **kw: _clean_report())
+    calls = []
+
+    def terminal(path):
+        calls.append(path)
+        data = path.read_bytes()
+        path.write_bytes(data[:8] + b"modified" + data[16:-3] + b"!")
+        return TerminalPhaseResult(1, 50, 50, service.demo_sha256(path))
+
+    monkeypatch.setattr(service, "repair_terminal_phase_in_place", terminal)
+    with pytest.raises(ValueError, match="independent"):
+        service.ensure_recording_copy_compatible(source, source, digest)
+    a, b = tmp_path / "first.dem", tmp_path / "second.dem"
+    a.write_bytes(raw)
+    first = service.ensure_recording_copy_compatible(source, a, digest)
+    b.write_bytes(raw)
+    second = service.ensure_recording_copy_compatible(source, b, digest)
+    assert not first.cached and second.cached and first.report == second.report
+    assert len(calls) == 1 and a.read_bytes() == b.read_bytes()
+    assert len(service._recent_repair.tail) <= 65536 and not cache.exists()
+
+    # An edited session must not inherit the original's terminal repair.
+    middle = len(raw) // 2
+    b.write_bytes(raw[:middle] + b"y" + raw[middle + 1:])
+    assert not service.ensure_recording_copy_compatible(source, b, digest).cached
+    assert len(calls) == 2 and b.read_bytes()[middle] == ord("y")
+    b.write_bytes(raw)
+    service._recent_repair = replace(service._recent_repair, tail=b"corrupt")
+    with pytest.raises(RuntimeError, match="verified playback"):
+        service.ensure_recording_copy_compatible(source, b, digest)
+    assert b.read_bytes() == source.read_bytes() == raw
+
+
+def test_independent_baselines_reuse_verified_repair_but_strict_reads_recheck(monkeypatch, tmp_path):
+    raw = b"PBDEMS2\0" + bytes(8) + b"payload"
+    source = tmp_path / "original.dem"
+    source.write_bytes(raw)
+    audits = []
+    monkeypatch.setattr(service, "_cache_path", lambda: tmp_path / "compat.json")
+
+    def audit(path, **options):
+        audits.append(options.get("allow_truncated_packet_tail"))
+        return _clean_report()
+
+    def terminal(path):
+        path.write_bytes(path.read_bytes()[:-1] + b"!")
+        return TerminalPhaseResult(1, 50, 50, service.demo_sha256(path))
+
+    monkeypatch.setattr(service, "repair_demo_in_place", audit)
+    monkeypatch.setattr(service, "repair_terminal_phase_in_place", terminal)
+    first = service.ensure_compatible_baseline(source, tmp_path / "first")
+    second = service.ensure_compatible_baseline(source, tmp_path / "second")
+    assert audits == [True]
+    assert first != second and first.read_bytes() == second.read_bytes() == raw[:-1] + b"!"
+    service.ensure_compatible_baseline(source, tmp_path / "strict", allow_truncated_packet_tail=False)
+    assert audits == [True, False]
+    assert source.read_bytes() == raw
+
+
+def test_recording_skips_repairs_over_the_memory_budget(monkeypatch, tmp_path):
+    source, repaired = tmp_path / "raw.dem", tmp_path / "fixed.dem"
+    source.write_bytes(bytes(16 + service._MAX_REPAIR_TAIL + 1))
+    repaired.write_bytes(bytes(16) + b"x" + bytes(service._MAX_REPAIR_TAIL))
+    assert service._recording_repair(source, repaired, service.demo_sha256(source), _clean_report()) is None
 
 
 def test_ensure_demo_compatible_persists_and_reuses_fingerprint(monkeypatch, tmp_path: Path):
@@ -174,6 +292,87 @@ def test_compatible_baseline_repairs_once_and_never_mutates_original(
     assert source.read_bytes() == source_bytes
     assert len(calls) == 1
     assert first.with_suffix(".json").is_file()
+
+
+def test_baseline_ownership_survives_migration_and_protects_last_copy(monkeypatch, tmp_path):
+    import asyncio
+    from app import demo_cache
+    from app.demo_db import DemoDB
+    from app.env_utils import AppConfig
+
+    monkeypatch.setenv("CS2_INSIGHT_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("CS2_INSIGHT_CONFIG", str(tmp_path / "config.json"))
+    old, new = tmp_path / "old", tmp_path / "new"
+    config = AppConfig(demo_cache_directory=str(old))
+    monkeypatch.setattr(demo_cache, "load_config", lambda: config)
+    monkeypatch.setattr(demo_cache, "save_config", lambda cfg: None)
+    monkeypatch.setattr(service, "_cache_path", lambda: tmp_path / "compat-cache.json")
+    monkeypatch.setattr(service, "repair_demo_in_place", lambda path, **kwargs: _clean_report())
+    source, missing = tmp_path / "source.dem", tmp_path / "missing.dem"
+    source.write_bytes(b"source")
+    missing.write_bytes(b"only copy")
+    first = service.ensure_compatible_baseline(source, old)
+    second = service.ensure_compatible_baseline(missing, old)
+    missing.unlink()
+    unrelated = old / ".skin-compat-v1-unknown.json"
+    unrelated.write_bytes(b"\xff")
+    unrelated.with_suffix(".dem").write_bytes(b"unrelated")
+    status = demo_cache.cache_status_payload(cache_rows=[])
+    assert (status["file_count"], status["baseline_count"]) == (4, 2)
+    assert status["total_bytes"] == sum(
+        path.stat().st_size for demo in [first, second] for path in (demo, demo.with_suffix(".json"))
+    )
+
+    async def scenario():
+        db = DemoDB(tmp_path / "db.sqlite")
+        await db.init_db()
+        await db.add_demo(str(source), status="done")
+        working = await demo_cache.ensure_row_cached(db, await db.get_demo_by_path(str(source)))
+        duplicate = service.ensure_compatible_baseline(working, old)
+        migrated = await demo_cache.migrate_demo_cache_root(db, str(new))
+        assert (migrated["moved"], migrated["skipped"]) == (5, 2)
+        assert not duplicate.exists() and not (new / duplicate.name).exists()
+        assert (new / working.name).read_bytes() == b"source"
+        assert not first.exists() and not second.exists()
+        assert unrelated.with_suffix(".dem").read_bytes() == b"unrelated"
+        assert unrelated.read_bytes() == b"\xff"
+        assert demo_cache.cache_status_payload(cache_rows=[])["baseline_count"] == 2
+        assert service.ensure_compatible_baseline(source, new) == new / first.name
+        result = await demo_cache.clear_demo_cache(db)
+        assert (result["removed_files"], result["protected_demos"]) == (3, 1)
+        assert source.read_bytes() == b"source" and not (new / first.name).exists()
+        assert (new / second.name).read_bytes() == b"only copy"
+        assert demo_cache.cache_status_payload(cache_rows=[])["baseline_count"] == 1
+
+    asyncio.run(scenario())
+
+
+def test_readonly_playback_reuses_verified_copy_and_preserves_source(monkeypatch, tmp_path):
+    import stat
+    source = tmp_path / "original.dem"
+    source.write_bytes(b"original")
+    source.chmod(stat.S_IREAD)
+    calls = []
+
+    def repair(candidate, **_options):
+        assert not candidate.samefile(source)
+        assert candidate.stat().st_mode & stat.S_IWUSR
+        calls.append(candidate)
+        candidate.write_bytes(b"repaired")
+        return replace(_clean_report(), outcome="repaired")
+
+    monkeypatch.setattr(service, "resolve_demo_cache_root", lambda: tmp_path / "copies")
+    monkeypatch.setattr(service, "_cache_path", lambda: tmp_path / "cache.json")
+    monkeypatch.setattr(service, "repair_demo_in_place", repair)
+    try:
+        working, first = service.compatible_demo_for_read(source)
+        again, second = service.compatible_demo_for_read(source)
+        assert not first.cached and second.cached and again == working
+        assert service.compatible_demo_for_read(working)[0] == working
+        assert len(calls) == 1 and working.read_bytes() == b"repaired"
+        assert source.read_bytes() == b"original" and not source.stat().st_mode & stat.S_IWUSR
+    finally:
+        source.chmod(stat.S_IWRITE | stat.S_IREAD)
 
 
 def test_compatible_baseline_invalidates_when_original_changes(monkeypatch, tmp_path: Path):

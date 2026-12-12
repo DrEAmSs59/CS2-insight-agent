@@ -750,6 +750,7 @@ def extract_dynamic_effect_tracks(
     tick_rate: float,
     map_name: str | None = None,
     demo_path: str | None = None,
+    whole_match: bool = False,
 ) -> dict[str, Any]:
     """Extract sparse inferno/smoke effect tracks for a replay tick window."""
     del map_name  # reserved for future map-specific calibration
@@ -779,9 +780,9 @@ def extract_dynamic_effect_tracks(
 
     if path:
         try:
-            from .replay_effects_cache import filter_tracks_for_window, load_tracks
+            from .replay_effects_cache import load_tracks
 
-            cached = load_tracks(path)
+            cached = load_tracks(path, tick_rate=tick_rate, start_tick=start_tick, end_tick=end_tick)
             if cached is not None:
                 full_tracks = list(cached.get("tracks") or [])
                 capabilities = cached.get("capabilities") or capabilities
@@ -800,12 +801,13 @@ def extract_dynamic_effect_tracks(
             end_hint=max(int(end_tick), 1),
         )
         warnings.extend(build_warnings)
-        if path and full_tracks:
+        if path and full_tracks and not whole_match:
             try:
                 from .replay_effects_cache import save_tracks
 
                 save_tracks(
                     path,
+                    tick_rate=tick_rate,
                     tracks=full_tracks,
                     capabilities=capabilities,
                     warnings=warnings,
@@ -813,7 +815,10 @@ def extract_dynamic_effect_tracks(
             except Exception as exc:  # noqa: BLE001
                 warnings.append(f"effects cache save failed: {type(exc).__name__}: {exc}")
 
-    if path:
+    if whole_match:
+        # The match writer publishes the shared archive before its Parquet index.
+        effects = full_tracks
+    elif path:
         from .replay_effects_cache import filter_tracks_for_window
 
         effects = filter_tracks_for_window(

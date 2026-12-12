@@ -22,6 +22,7 @@ export function buildLoadedLibraryDemo(item, playersResult) {
         )
       : null;
   const autoPlayer =
+    item.primary_target ||
     orderedPlayers?.[0] ||
     cachedResult?.auto_target_player ||
     cachedMeta?.target_player ||
@@ -36,6 +37,8 @@ export function buildLoadedLibraryDemo(item, playersResult) {
     players: playersResult.players || [],
     match_meta: playersResult.match_meta || cachedMeta || null,
     cached_result: cachedResult,
+    analysis_index: item.analysis_index,
+    analyzed_targets: item.analyzed_targets,
     cached_auto_player: autoPlayer,
     has_player_keyboard_input: nullableKeyboardInputFlag(
       item?.has_player_keyboard_input,
@@ -95,6 +98,7 @@ function parsedMatchFromDemo(demo) {
 
 function selectedPlayersForDemo(demo, resolvedPlayers) {
   if (resolvedPlayers !== undefined) return resolvedPlayers ?? [];
+  if (demo.analyzed_targets?.length) return demo.analyzed_targets;
 
   const result = demo.cached_result;
   if (result) {
@@ -119,6 +123,12 @@ function selectedPlayersForDemo(demo, resolvedPlayers) {
 }
 
 function freezeToDeathDraftForDemo(demo) {
+  if (Object.hasOwn(demo.analysis_index ?? {}, "freeze_to_death_round_filter")) {
+    return freezeToDeathDraftFromClipFilter(
+      demo.analysis_index.freeze_to_death_round_filter,
+      demo.match_meta?.total_rounds || 24,
+    );
+  }
   const result = demo.cached_result;
   if (!result) return null;
 

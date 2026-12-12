@@ -33,6 +33,14 @@ export function hasCompleteCachedDemoAnalysis(demo) {
   const roster = demoAnalysisRoster(demo);
   if (!roster.length) return false;
 
+  const index = demo?.analysis_index;
+  if (index) {
+    if (index.algorithm_version !== DEMO_ANALYSIS_WORKSPACE_ALGORITHM_VERSION
+        || !Array.isArray(index.players)) return false;
+    const cached = new Set(index.players.map(normalizedName));
+    return roster.every((name) => cached.has(normalizedName(name)));
+  }
+
   const result = demo?.cached_result;
   const cachedPlayers = result?.players;
   const workspace = result?.analysis_workspace;

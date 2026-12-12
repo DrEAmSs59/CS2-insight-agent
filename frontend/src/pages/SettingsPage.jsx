@@ -511,7 +511,7 @@ export default function SettingsPage() {
     } catch (e) {
       setDemoCacheMsg({
         tone: "error",
-        text: e.response?.data?.detail || e.message || t("settings.demoCacheMigrateFailed")
+        text: e.response?.data?.detail?.message || e.response?.data?.detail || e.message || t("settings.demoCacheMigrateFailed"),
       });
     } finally {
       setDemoCacheBusy(false);
@@ -534,13 +534,14 @@ export default function SettingsPage() {
         tone: "ok",
         text: t("settings.demoCacheClearSuccess", {
           files: data.removed_files ?? 0,
-          demos: data.demos_invalidated ?? 0
-        })
+          demos: data.demos_invalidated ?? 0,
+          kept: data.protected_demos ?? 0,
+        }),
       });
     } catch (e) {
       setDemoCacheMsg({
         tone: "error",
-        text: e.response?.data?.detail || e.message || t("settings.demoCacheClearFailed")
+        text: e.response?.data?.detail?.message || e.response?.data?.detail || e.message || t("settings.demoCacheClearFailed"),
       });
     } finally {
       setDemoCacheBusy(false);
@@ -1062,6 +1063,7 @@ export default function SettingsPage() {
                 <SettingsGroup title={t("settings.groupStorage")} search={hidden(t("settings.groupStorage"), t("settings.sectionDemoCache"), t("settings.labelLiteCutStorage"), t("settings.labelReplayCache"), t("settings.labelDataDirectory"), t("settings.labelLogDirectory"), "", demoCacheDraft, liteCutStorageDraft, "")}>
                   <SettingsRow label={t("settings.sectionDemoCache")} description={t("settings.demoCacheStats", {
                 files: demoCacheInfo?.file_count ?? 0,
+                baselines: demoCacheInfo?.baseline_count ?? 0,
                 size: formatFileSize(Number(demoCacheInfo?.total_bytes) || 0),
                 cached: demoCacheInfo?.demo_cached ?? 0,
                 total: demoCacheInfo?.demo_total ?? 0

@@ -596,6 +596,45 @@ def test_batch_detail_preserves_full_result_and_avoids_player_n_plus_one(
     _run(scenario())
 
 
+def test_selection_indexes_legacy_results_once_and_replaces_them_on_reparse(tmp_path, monkeypatch):
+    async def scenario():
+        db = DemoDB(tmp_path / "selection.sqlite3")
+        await db.init_db()
+        path = str(tmp_path / "selected.dem")
+        demo_id, _ = await db.add_demo(path)
+        workspace = {"version": 1, "algorithm_version": "v1", "rounds": [{}],
+                     "cosmetics": [{"item_id": 2**63 + 5}]}
+        clip = {"category": "compilation", "compilation_kind": "freeze_to_death",
+                "freeze_to_death_round_filter": [2, 4]}
+        result = {"players": {"alpha": {"clips": [clip]}}, "analysis_workspace": workspace}
+        await db.save_result(path, result)
+        async with aiosqlite.connect(db.db_path) as conn:
+            await conn.execute("ALTER TABLE demo_result_summaries DROP COLUMN analysis_index_json")
+            await conn.commit()
+        await db.init_db()
+        legacy, = await db.get_demo_list_items([demo_id], summary_only=True)
+        assert legacy["analysis_index"] == {"players": ["alpha"], "algorithm_version": "v1",
+                                             "freeze_to_death_round_filter": [2, 4]}
+        assert "result" not in legacy
+        assert (await db.get_analysis_workspace(path))["cosmetics"][0]["item_id"] == str(2**63 + 5)
+        assert await db.get_analysis_workspace("unknown") is None
+        workspace["algorithm_version"] = "v2"
+        await db.save_result(path, result)
+        statements = []
+        execute = aiosqlite.Connection.execute
+
+        def log_sql(self, sql, parameters=None):
+            statements.append(sql)
+            return execute(self, sql, parameters)
+
+        monkeypatch.setattr(aiosqlite.Connection, "execute", log_sql)
+        updated, = await DemoDB(db.db_path).get_demo_list_items([demo_id], summary_only=True)
+        assert updated["analysis_index"]["algorithm_version"] == "v2"
+        assert not any("match_results" in statement for statement in statements)
+
+    _run(scenario())
+
+
 def test_batch_detail_isolates_corrupt_result_json(tmp_path: Path):
     async def scenario():
         db = DemoDB(tmp_path / "corrupt.sqlite3")

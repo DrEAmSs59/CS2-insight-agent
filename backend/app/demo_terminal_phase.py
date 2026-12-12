@@ -19,6 +19,7 @@ class TerminalPhaseResult:
     rewritten_fields: int
     first_tick: int | None
     last_tick: int | None
+    playback_sha256: str | None = None
 
 
 def resolve_terminal_phase_tool() -> Path:
@@ -35,7 +36,7 @@ def resolve_terminal_phase_tool() -> Path:
     raise DemoPlaybackCompatibilityError("缺少 Demo 终局兼容组件，请安装完整新版或重新构建 DEM 工具。")
 
 
-def _sha256(path: Path) -> str:
+def demo_sha256(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as reader:
         while chunk := reader.read(4 * 1024 * 1024):
@@ -79,7 +80,7 @@ def repair_terminal_phase_in_place(demo: Path) -> TerminalPhaseResult:
     live phase when the input has no earlier observed phase 3.
     """
     tool = resolve_terminal_phase_tool()
-    before = _sha256(demo)
+    before = demo_sha256(demo)
     try:
         with tempfile.TemporaryDirectory(prefix=".demo-phase-", dir=demo.parent) as directory:
             output = Path(directory) / "candidate.dem"
@@ -112,17 +113,18 @@ def repair_terminal_phase_in_place(demo: Path) -> TerminalPhaseResult:
                 raise ValueError("unexpected phase changes")
             if target["first_terminal_tick"] is not None or target["last_terminal_tick"] is not None:
                 raise ValueError("terminal phase remains")
-            if _sha256(demo) != before:
+            if demo_sha256(demo) != before:
                 raise ValueError("source demo changed during terminal-phase repair")
             if not report["changed"]:
                 if count or report["output_sha256"] is not None or output.exists() or source != target:
                     raise ValueError("invalid clean terminal-phase receipt")
-                return TerminalPhaseResult(0, None, None)
+                return TerminalPhaseResult(0, None, None, before)
             if (not count or not output.is_file() or report["output_sha256"] == before
-                    or report["output_sha256"] != _sha256(output)):
+                    or report["output_sha256"] != demo_sha256(output)):
                 raise ValueError("terminal-phase output hash mismatch")
             shutil.copymode(demo, output)
             os.replace(output, demo)
-            return TerminalPhaseResult(count, source["first_terminal_tick"], source["last_terminal_tick"])
+            return TerminalPhaseResult(count, source["first_terminal_tick"], source["last_terminal_tick"],
+                                       report["output_sha256"])
     except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as exc:
         raise DemoPlaybackCompatibilityError(f"Demo 终局兼容处理失败：{exc}") from exc

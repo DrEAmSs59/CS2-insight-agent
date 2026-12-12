@@ -1130,3 +1130,81 @@ def test_in_place_replace_failure_keeps_original_and_removes_candidate(
 
     assert source.read_bytes() == original
     assert not list(tmp_path.glob(".source.dem.compat-*.tmp"))
+
+
+def test_sparse_repair_audits_both_streams_and_copies_unchanged_ranges(tmp_path, monkeypatch):
+    changed = _packet_proto(_packet_data([(138, _remove_decals_payload(300)), (76, b"keep")]))
+    unchanged = _packet_proto(_packet_data([(8, b"not selected"), (300, b"untouched")]))
+    # A non-minimal outer tick encoding must survive both copies and rewrites.
+    prefix = _frame(7, 1, unchanged).replace(b"\x07\x01", b"\x07\x81\x00", 1)
+    edit = _frame(7, 2, changed, compressed=True)
+    middle = _frame(7, 3, unchanged)
+    panel = _frame(8, 4, _packet_proto(_packet_data([(207, _win_panel_event_payload(4))])))
+    suffix = _frame(0, 5, b"stop")
+    info = _frame(2, 6, b"info")
+    groups = _frame(15, 7, b"groups")
+    packets = prefix + edit + middle + panel + suffix
+    offset = 16 + len(packets)
+    data = (b"PBDEMS2\x00" + offset.to_bytes(4, "little") + (offset + len(info)).to_bytes(4, "little")
+            + packets + info + groups)
+    source = _write(tmp_path / "source.dem", data)
+    expected = tmp_path / "expected.dem"
+    with source.open("rb") as reader, expected.open("w+b") as writer:
+        compat._rewrite_stream(reader, writer, drop_win_panel_match=True)
+
+    scans = []
+    audit = compat._patch_outer_payload
+
+    def count(command, payload, tick, *args, **kwargs):
+        scans.append(tick)
+        return audit(command, payload, tick, *args, **kwargs)
+
+    monkeypatch.setattr(compat, "_patch_outer_payload", count)
+    report = compat.repair_demo_in_place(source, allow_truncated_packet_tail=True)
+    assert scans == [1, 2, 3, 4] * 2  # one source audit, one independent candidate audit
+    assert report.changed_frames == 2
+    assert (report.first_tick, report.last_tick) == (2, 4)
+    assert source.read_bytes() == expected.read_bytes()
+
+
+def test_dense_repair_streams_after_patch_budget_is_exhausted(tmp_path, monkeypatch):
+    packet = _packet_proto(_packet_data([(138, _remove_decals_payload(81)), (76, b"x" * 200)]))
+    data = _demo(packet, compressed=True)
+    sparse = _write(tmp_path / "sparse.dem", data)
+    dense = _write(tmp_path / "dense.dem", data)
+    expected = compat.repair_demo_in_place(sparse)
+    monkeypatch.setattr(compat, "_MAX_PATCH_BYTES", 1)
+    assert compat.repair_demo_in_place(dense) == expected
+    assert dense.read_bytes() == sparse.read_bytes()
+
+
+def test_invalid_later_packet_discards_collected_patches(tmp_path):
+    packet = _packet_proto(_packet_data([(138, _remove_decals_payload(81))]))
+    # A non-target message must still be fully checked, even after an edit.
+    truncated = _packet_data([(76, b"abcdefgh" * 10)])[:-1]
+    data = _demo(packet) + _frame(7, 46, _packet_proto(truncated))
+    source = _write(tmp_path / "invalid.dem", data)
+    with pytest.raises(compat.DemoPlaybackCompatibilityError, match="extends past packet"):
+        compat.repair_demo_in_place(source)
+    assert source.read_bytes() == data
+    assert not list(tmp_path.glob(".invalid.dem.compat-*.tmp"))
+
+
+def test_packet_word_reader_preserves_all_widths_and_unaligned_larger_payloads():
+    messages = [
+        (15, b"a"), (16, b"b" * 127), (256, b"c" * 128), (4096, b"d" * 16383),
+        (2**32 - 1, b"e" * 16384), (138, _remove_decals_payload(5)), (76, b"f" * 7),
+    ]
+    data = _packet_data(messages)
+    rewritten, count = compat._strip_legacy_type138(data)
+    assert count == 1
+    assert rewritten == _packet_data([item for item in messages if item[0] != 138])
+
+
+def test_oversized_game_event_ignored_but_longest_canonical_panel_removed():
+    name = b"cs_win_panel_match"
+    largest = b"\x0a" + bytes([len(name)]) + name + _win_panel_event_payload(2**64 - 1, event_id=2**64 - 1)
+    other = largest + b"\x1a\x00"
+    data = _packet_data([(207, other), (207, largest), (90, b"padding")])
+    result = compat._strip_playback_messages(data, drop_legacy_type138=False, drop_win_panel_match=True)
+    assert result == (_packet_data([(207, other), (90, b"padding")]), 0, 1)

@@ -1,5 +1,5 @@
 //! Offline suppression of the rules-state EndOfMatch trigger. No native offsets.
-use crate::header::validate_demo_layout;
+use crate::header::validate_frames;
 use crate::verify::sha256_file as sha256;
 use crate::workflow::{ensure_same_demo_metadata, resolve_new_output, TempArtifact};
 use anyhow::{bail, Result};
@@ -9,7 +9,7 @@ use source2_demo::writer::{DemoRewriter, DemoWriter, RewriteInterests};
 use std::{
     collections::BTreeMap,
     fs::File,
-    io::{self, Seek, SeekFrom, Write},
+    io::{self, BufRead, BufReader, BufWriter, Read, Seek, SeekFrom, Write},
     path::Path,
 };
 
@@ -170,33 +170,71 @@ impl Seek for CountingSink {
     }
 }
 
+// Compare the writer's bytes, not just the phase callback position: the
+// writer may also canonicalize frame headers and seek back to patch offsets.
+// A byte-identical Demo never needs a second full-size file.
+struct Candidate<'a> {
+    source: BufReader<File>,
+    matched: CountingSink,
+    output: &'a Path,
+    artifact: Option<(File, TempArtifact)>,
+}
+
+impl Write for Candidate<'_> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if let Some((file, _)) = &mut self.artifact {
+            return file.write(bytes);
+        }
+        let source = self.source.fill_buf()?;
+        let len = source.len().min(bytes.len());
+        if bytes.is_empty() || (len != 0 && source[..len] == bytes[..len]) {
+            self.source.consume(len);
+            return self.matched.write(&bytes[..len]);
+        }
+        let (temp, mut file) =
+            TempArtifact::create(self.output, "terminal-phase").map_err(io::Error::other)?;
+        self.source.rewind()?;
+        let copied = io::copy(
+            &mut self.source.by_ref().take(self.matched.length),
+            &mut file,
+        )?;
+        if copied != self.matched.length {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "source demo changed",
+            ));
+        }
+        if self.matched.position != copied {
+            file.seek(SeekFrom::Start(self.matched.position))?;
+        }
+        let written = file.write(bytes)?;
+        self.artifact = Some((file, temp));
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        if let Some((file, _)) = &mut self.artifact {
+            file.flush()?;
+        }
+        Ok(())
+    }
+}
+
+impl Seek for Candidate<'_> {
+    fn seek(&mut self, from: SeekFrom) -> io::Result<u64> {
+        if let Some((file, _)) = &mut self.artifact {
+            return file.seek(from);
+        }
+        self.source.seek(SeekFrom::Start(self.matched.seek(from)?))
+    }
+}
+
 fn audit(path: &Path) -> Result<PhaseAudit> {
     let mut writer = DemoWriter::from_reader(File::open(path)?, CountingSink::default())?;
     let state = writer.add_rewriter(PhaseRewriter::default());
     writer.run()?;
     let result = state.borrow().audit.clone();
     Ok(result)
-}
-
-// Keep every outer command and tick, including terminal metadata and seek anchors.
-fn timeline(path: &Path) -> Result<Vec<(u32, u32)>> {
-    let mut file = File::open(path)?;
-    let length = file.metadata()?.len();
-    file.seek(SeekFrom::Start(16))?;
-    let mut frames = Vec::new();
-    while file.stream_position()? < length {
-        let command = crate::header::read_varint(&mut file)? & !64;
-        let tick = crate::header::read_varint(&mut file)?;
-        let size = crate::header::read_varint(&mut file)?;
-        let end = file
-            .stream_position()?
-            .checked_add(u64::from(size))
-            .filter(|end| *end <= length)
-            .ok_or_else(|| anyhow::anyhow!("demo frame exceeds EOF"))?;
-        frames.push((command, tick));
-        file.seek(SeekFrom::Start(end))?;
-    }
-    Ok(frames)
 }
 
 pub fn repair_terminal_phase(input: &Path, output: &Path) -> Result<TerminalPhaseReport> {
@@ -206,9 +244,27 @@ pub fn repair_terminal_phase(input: &Path, output: &Path) -> Result<TerminalPhas
         bail!("source demo must not be overwritten");
     }
     let before = sha256(&input)?;
-    let layout = validate_demo_layout(&input)?;
-    let original_timeline = timeline(&input)?;
-    let scan = audit(&input)?;
+    let mut original_timeline = Vec::new();
+    let layout = validate_frames(&input, |cmd, tick| original_timeline.push((cmd, tick)))?;
+    let mut candidate = Candidate {
+        source: BufReader::with_capacity(1024 * 1024, File::open(&input)?),
+        matched: CountingSink::default(),
+        output: &output,
+        artifact: None,
+    };
+    let mut buffered = BufWriter::with_capacity(1024 * 1024, &mut candidate);
+    let mut writer = DemoWriter::from_reader(File::open(&input)?, &mut buffered)?;
+    let state = writer.add_rewriter(PhaseRewriter {
+        rewrite: true,
+        ..Default::default()
+    });
+    writer.run()?;
+    drop(writer);
+    buffered.flush()?;
+    drop(buffered);
+    // The callback records the original field before returning a replacement.
+    // Nothing is published until that audit and the independent output pass agree.
+    let scan = state.borrow().audit.clone();
     scan.validate()?;
     if scan.terminal_fields == 0 {
         return Ok(TerminalPhaseReport {
@@ -222,18 +278,14 @@ pub fn repair_terminal_phase(input: &Path, output: &Path) -> Result<TerminalPhas
             rewritten_fields: 0,
         });
     }
-    let (mut temp, file) = TempArtifact::create(&output, "terminal-phase")?;
-    let mut writer = DemoWriter::from_reader(File::open(&input)?, file)?;
-    let state = writer.add_rewriter(PhaseRewriter {
-        rewrite: true,
-        ..Default::default()
-    });
-    writer.run()?;
-    drop(writer);
     let count = state.borrow().rewritten;
     if count != scan.terminal_fields {
         bail!("terminal phase rewrite count differs from input audit");
     }
+    let (file, mut temp) = candidate
+        .artifact
+        .ok_or_else(|| anyhow::anyhow!("terminal phase rewrite produced no changes"))?;
+    drop(file);
     let after = audit(temp.path())?;
     if after.terminal_fields != 0
         || after.invalid_fields != 0
@@ -244,10 +296,14 @@ pub fn repair_terminal_phase(input: &Path, output: &Path) -> Result<TerminalPhas
     let mut expected = scan.values.clone();
     expected.remove(&ENDED_PHASE);
     *expected.entry(LIVE_PHASE).or_default() += count;
-    if after.values != expected || timeline(temp.path())? != original_timeline {
+    let mut original = original_timeline.into_iter();
+    let mut matches = true;
+    let next_layout = validate_frames(temp.path(), |cmd, tick| {
+        matches &= original.next() == Some((cmd, tick));
+    })?;
+    if after.values != expected || !matches || original.next().is_some() {
         bail!("rewrite changed other phase values or the outer demo timeline");
     }
-    let next_layout = validate_demo_layout(temp.path())?;
     ensure_same_demo_metadata(&layout, &next_layout)?;
     if sha256(&input)? != before {
         bail!("source demo changed during terminal phase rewrite");
@@ -269,6 +325,57 @@ pub fn repair_terminal_phase(input: &Path, output: &Path) -> Result<TerminalPhas
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn identical_stream_stays_virtual_and_backpatch_preserves_matched_tail() -> Result<()> {
+        let output = std::env::temp_dir().join("phase-sink-test.dem");
+        let (input, mut file) = TempArtifact::create(&output, "input")?;
+        file.write_all(b"header00data")?;
+        drop(file);
+        let mut candidate = Candidate {
+            source: BufReader::with_capacity(3, File::open(input.path())?),
+            matched: CountingSink::default(),
+            output: &output,
+            artifact: None,
+        };
+        candidate.write_all(b"header00data")?;
+        candidate.seek(SeekFrom::Start(6))?;
+        candidate.write_all(b"00")?;
+        assert_eq!(candidate.seek(SeekFrom::End(0))?, 12);
+        assert!(candidate.artifact.is_none());
+
+        candidate.seek(SeekFrom::Start(6))?;
+        candidate.write_all(b"01")?;
+        assert_eq!(candidate.seek(SeekFrom::End(0))?, 12);
+        candidate.write_all(b"!")?;
+        let (file, temp) = candidate.artifact.unwrap();
+        drop(file);
+        assert_eq!(std::fs::read(temp.path())?, b"header01data!");
+        assert_eq!(std::fs::read(input.path())?, b"header00data");
+        assert!(!output.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn truncated_prefix_cannot_be_published() -> Result<()> {
+        let output = std::env::temp_dir().join("phase-truncated-test.dem");
+        let (input, mut file) = TempArtifact::create(&output, "input")?;
+        file.write_all(b"prefix")?;
+        let mut candidate = Candidate {
+            source: BufReader::new(File::open(input.path())?),
+            matched: CountingSink::default(),
+            output: &output,
+            artifact: None,
+        };
+        candidate.write_all(b"prefix")?;
+        file.set_len(2)?;
+        let error = candidate.write_all(b"new").unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+        assert!(candidate.artifact.is_none());
+        assert!(!output.exists());
+        Ok(())
+    }
+
     #[test]
     fn post_match_only_or_out_of_order_state_is_rejected() {
         for live in [None, Some(100), Some(101)] {

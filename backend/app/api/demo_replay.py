@@ -6,21 +6,42 @@ import asyncio
 import logging
 from typing import Any, Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
 from ..databases import demo_db
+from ..replay_storage_guard import replay_maintenance, replay_request
 from ..demo_paths import resolve_working_demo_path
 
-router = APIRouter(tags=["demo-replay"])
+router = APIRouter(tags=["demo-replay"], dependencies=[Depends(replay_request)])
 logger = logging.getLogger(__name__)
 
-# Identical cold-cache requests share one parser/materialization job.
-_replay_jobs: dict[str, asyncio.Future] = {}
-_replay_jobs_lock = asyncio.Lock()
-_replay_binary_jobs: dict[str, asyncio.Future] = {}
-_replay_binary_jobs_lock = asyncio.Lock()
+# Only identical windows share the response. The writer lock independently
+# deduplicates whole-match work across all windows and viewers.
+_replay_jobs: dict[tuple, asyncio.Task] = {}
+
+
+async def _share_window(key, build):
+    task = _replay_jobs.get(key)
+    shared = task is not None
+    if not shared:
+        async def run():
+            from ..replay_storage_guard import replay_access
+            with replay_access():
+                return await build()
+
+        task = asyncio.create_task(run())
+        _replay_jobs[key] = task
+
+        def completed(done):
+            if _replay_jobs.get(key) is done:
+                _replay_jobs.pop(key, None)
+            if not done.cancelled():
+                done.exception()
+
+        task.add_done_callback(completed)
+    return await asyncio.shield(task), shared
 
 
 class DemoReplayRequest(BaseModel):
@@ -32,6 +53,23 @@ class DemoReplayRequest(BaseModel):
     fps: float = Field(32.0, ge=1, le=64)
     pov_player_name: Optional[str] = None
     pov_steamid64: Optional[str] = None
+
+
+async def _prepare_match(req: DemoReplayRequest, dem_path, *, exact_round_only: bool = False) -> bool:
+    from ..demo_parse_isolation import materialize_match_replay_parquet_isolated
+    from ..features.demo_analysis.replay_match_cache import _clean_rounds, replay_workspace
+
+    workspace = await replay_workspace(demo_db, req.path, dem_path)
+    if not isinstance(workspace, dict) or not workspace.get("rounds"):
+        return False
+    # Arbitrary JSON windows are supported by the original timeline extractor.
+    if exact_round_only and not any(
+        r["start_tick"] == req.start_tick and r["end_tick"] == req.end_tick
+        for r in _clean_rounds(workspace)
+    ):
+        return False
+    await asyncio.to_thread(materialize_match_replay_parquet_isolated, str(dem_path), workspace, fps=req.fps)
+    return True
 
 
 class PlayerAnalysisReviewRequest(BaseModel):
@@ -59,7 +97,8 @@ async def delete_demo_replay_cache():
     """Release all generated 2D replay assets without touching source Demos."""
     from ..features.demo_analysis.replay_cache_storage import clear_replay_cache, replay_cache_summary
 
-    removed = await asyncio.to_thread(clear_replay_cache)
+    with replay_maintenance():
+        removed = await asyncio.to_thread(clear_replay_cache)
     return {**removed, "cache": await asyncio.to_thread(replay_cache_summary)}
 
 
@@ -146,6 +185,7 @@ async def get_demo_replay(req: DemoReplayRequest):
         end_tick=int(req.end_tick),
         fps=float(req.fps),
         transform_version=tv,
+        tick_rate=req.tick_rate,
     )
 
     def _payload_from_cache(cached: dict[str, Any], *, frames_source: str, shared_job: bool = False) -> dict[str, Any]:
@@ -185,10 +225,10 @@ async def get_demo_replay(req: DemoReplayRequest):
             "parse_stage": "ready",
         }
 
-    try:
-        from ..features.demo_analysis.replay_match_cache import load_match_replay_round
+    from ..features.demo_analysis.replay_match_cache import load_match_replay_round
 
-        match_cached = await asyncio.to_thread(
+    async def _load_round():
+        return await asyncio.to_thread(
             load_match_replay_round,
             str(dem_path),
             start_tick=int(req.start_tick),
@@ -196,6 +236,9 @@ async def get_demo_replay(req: DemoReplayRequest):
             fps=float(req.fps),
             tick_rate=float(req.tick_rate),
         )
+
+    try:
+        match_cached = await _load_round()
     except Exception as exc:  # noqa: BLE001 - legacy per-round cache remains available
         logger.warning("whole-match replay parquet load failed: %s", exc)
         match_cached = None
@@ -208,6 +251,13 @@ async def get_demo_replay(req: DemoReplayRequest):
             return _payload_from_cache(cached, frames_source="disk_hit")
 
     async def _build() -> dict[str, Any]:
+        try:
+            if await _prepare_match(req, dem_path, exact_round_only=True):
+                repaired = await _load_round()
+                if repaired is not None:
+                    return _payload_from_cache(repaired, frames_source="parquet_hit")
+        except Exception as exc:  # Legacy JSON replay can also extract individual windows.
+            logger.warning("whole-match JSON replay cold repair failed: %s", exc)
         frames = await asyncio.to_thread(
             extract_radar_timeline,
             demo_path=str(dem_path),
@@ -281,40 +331,14 @@ async def get_demo_replay(req: DemoReplayRequest):
             "parse_stage": "ready",
         }
 
-    job_key = cache_key or f"nocache|{dem_path}|{req.start_tick}|{req.end_tick}|{req.fps}"
-    async with _replay_jobs_lock:
-        existing = _replay_jobs.get(job_key)
-        if existing is not None:
-            shared = True
-            future = existing
-        else:
-            shared = False
-            future = asyncio.get_running_loop().create_future()
-            _replay_jobs[job_key] = future
-
-    if shared:
-        result = await future
-        out = dict(result)
-        cache_meta = dict(out.get("cache") or {})
-        cache_meta["shared_job"] = True
-        if cache_meta.get("frames") == "parsed":
-            cache_meta["frames"] = "shared_job"
-        out["cache"] = cache_meta
-        return out
-
-    try:
-        result = await _build()
-        if not future.done():
-            future.set_result(result)
+    result, shared = await _share_window(("json", cache_key, str(dem_path), req.start_tick, req.end_tick,
+                                          req.fps, req.tick_rate), _build)
+    if not shared:
         return result
-    except Exception as exc:
-        if not future.done():
-            future.set_exception(exc)
-        raise
-    finally:
-        async with _replay_jobs_lock:
-            if _replay_jobs.get(job_key) is future:
-                _replay_jobs.pop(job_key, None)
+    cache_meta = {**result["cache"], "shared_job": True}
+    if cache_meta["frames"] == "parsed":
+        cache_meta["frames"] = "shared_job"
+    return {**result, "cache": cache_meta}
 
 
 @router.post("/api/demo/replay/binary")
@@ -353,77 +377,17 @@ async def get_demo_replay_binary(req: DemoReplayRequest):
         raise HTTPException(503, f"Binary replay unavailable: {type(exc).__name__}") from exc
 
     if packet is None:
-        job_key = f"{dem_path}|{float(req.fps):.6f}|{float(req.tick_rate):.6f}"
-        async with _replay_binary_jobs_lock:
-            existing = _replay_binary_jobs.get(job_key)
-            if existing is not None:
-                shared = True
-                future = existing
-            else:
-                shared = False
-                future = asyncio.get_running_loop().create_future()
-                future.add_done_callback(
-                    lambda completed: (
-                        completed.exception() if not completed.cancelled() else None
-                    )
-                )
-                _replay_binary_jobs[job_key] = future
+        async def repair():
+            if not await _prepare_match(req, dem_path):
+                return None
+            return await _load_packet()
 
-        if shared:
-            try:
-                packet = await future
-            except Exception as exc:  # noqa: BLE001 - mirror the leader's repair failure
-                raise HTTPException(
-                    503,
-                    f"Binary replay cache repair failed: {type(exc).__name__}",
-                ) from exc
-        else:
-            try:
-                # match_results is keyed by the library's original path, while
-                # replay I/O normally runs against its cached working copy.
-                # Keep those identities separate so a cold desktop cache can
-                # rebuild from the persisted analysis workspace.
-                persisted = await demo_db.get_result(str(req.path))
-                if persisted is None and str(req.path) != str(dem_path):
-                    persisted = await demo_db.get_result(str(dem_path))
-                workspace = (
-                    persisted.get("analysis_workspace")
-                    if isinstance(persisted, dict)
-                    else None
-                )
-                if not isinstance(workspace, dict) or not workspace.get("rounds"):
-                    packet = None
-                else:
-                    from ..demo_parse_isolation import (
-                        materialize_match_replay_parquet_isolated,
-                    )
-
-                    materialized = await asyncio.to_thread(
-                        materialize_match_replay_parquet_isolated,
-                        str(dem_path),
-                        workspace,
-                        fps=float(req.fps),
-                    )
-                    logger.info(
-                        "Cold replay Parquet cache repair: path=%s status=%s",
-                        dem_path,
-                        materialized.get("status"),
-                    )
-                    packet = await _load_packet()
-                if not future.done():
-                    future.set_result(packet)
-            except Exception as exc:  # noqa: BLE001 - native worker failure is explicit
-                if not future.done():
-                    future.set_exception(exc)
-                logger.warning("whole-match binary replay cold repair failed: %s", exc)
-                raise HTTPException(
-                    503,
-                    f"Binary replay cache repair failed: {type(exc).__name__}",
-                ) from exc
-            finally:
-                async with _replay_binary_jobs_lock:
-                    if _replay_binary_jobs.get(job_key) is future:
-                        _replay_binary_jobs.pop(job_key, None)
+        try:
+            job_key = ("binary", str(dem_path), req.fps, req.tick_rate, req.start_tick, req.end_tick)
+            packet, _ = await _share_window(job_key, repair)
+        except Exception as exc:
+            logger.warning("whole-match binary replay cold repair failed: %s", exc)
+            raise HTTPException(503, f"Binary replay cache repair failed: {type(exc).__name__}") from exc
 
     if packet is None:
         raise HTTPException(

@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from typing import Any, Iterable, Optional
 
+import logging
 import math
 
 from ... import native_table as pd
@@ -10,6 +11,8 @@ from ... import native_table as pd
 from .parse_utils import _bool, _int, _round_end_winner_team_num, _to_pandas_df
 from .weapons import _normalize_item
 
+
+logger = logging.getLogger(__name__)
 
 _UTILITY_WEAPONS = {"hegrenade", "inferno", "molotov", "incgrenade", "incendiary"}
 _TRADE_WINDOW_TICKS = 5 * 64
@@ -531,84 +534,121 @@ def _grenade_throws_by_round(
     return out
 
 
+def _trajectory_point(tick, x, y, z) -> dict[str, Any]:
+    # Keep Python's decimal tie rounding identical across parser builds.
+    point = {"tick": int(tick), "x": round(float(x), 2), "y": round(float(y), 2)}
+    if z is not None and not pd.isna(z):
+        point["z"] = round(float(z), 2)
+    return point
+
+
 def _extract_grenade_trajectories(parser: Any, tick_rate: float) -> list[dict[str, Any]]:
     """Compact demoparser projectile rows into real per-throw flight paths."""
     if parser is None:
         return []
+    gap = max(32, int(round(float(tick_rate) * 1.25)))
+    native = getattr(parser, "parse_grenade_trajectories", None)
     try:
-        frame = _to_pandas_df(parser.parse_grenades())
-    except BaseException:
+        # On v11, grenades=False selects only projectile entities. The default
+        # exports unrelated entities for every tick to Python as well.
+        rows = native(list(_GRENADE_PROJECTILES), gap) if native is not None else parser.parse_grenades(grenades=False)
+    except Exception:
+        logger.exception("Failed to parse optional grenade trajectories")
         return []
+
+    if native is not None:
+        return [
+            {
+                "kind": _GRENADE_PROJECTILES[projectile],
+                "actor": _clean_name(name),
+                "steamid64": _clean_name(steamid),
+                "throw_tick": samples[0][0],
+                "end_tick": samples[-1][0],
+                "points": [_trajectory_point(*row) for row in samples],
+            }
+            for projectile, name, steamid, samples in rows
+        ]
+
+    frame = _to_pandas_df(rows)
     required = {"grenade_type", "grenade_entity_id", "tick", "x", "y"}
     if frame is None or frame.empty or not required.issubset(frame.columns):
         return []
     try:
-        work = frame.loc[frame["grenade_type"].isin(_GRENADE_PROJECTILES)].copy()
+        projectile_types = set(_GRENADE_PROJECTILES)
+        selected_positions = [
+            position for position, kind in enumerate(frame["grenade_type"])
+            if kind in projectile_types
+        ]
+        work = frame.iloc[selected_positions]
+        del selected_positions
+        normalized = work.to_dict(orient="list")
         for column in ("tick", "x", "y", "z"):
-            if column not in work.columns:
-                continue
-            work[column] = pd.to_numeric(work[column], errors="coerce")
-        work = work.dropna(subset=["tick", "x", "y"])
+            if column in normalized:
+                normalized[column] = [
+                    value if type(value) is int or type(value) is float else pd.to_numeric(value, errors="coerce")
+                    for value in normalized[column]
+                ]
+        valid_positions = [
+            position
+            for position, (tick, x, y) in enumerate(zip(normalized["tick"], normalized["x"], normalized["y"]))
+            if not any((pd.isna(tick), pd.isna(x), pd.isna(y)))
+        ]
+        work = pd.DataFrame(normalized, index=work.index)
+        if len(valid_positions) != len(work):
+            work = work.iloc[valid_positions]
+        del normalized, valid_positions
         if work.empty:
             return []
         work = work.sort_values(["grenade_entity_id", "tick"], kind="mergesort")
-        gap = max(32, int(round(float(tick_rate) * 1.25)))
-        segment = (
-            work["grenade_entity_id"].ne(work["grenade_entity_id"].shift())
-            | work["tick"].sub(work["tick"].shift()).gt(gap)
-        ).cumsum()
-        work["_segment"] = segment
     except (KeyError, TypeError, ValueError):
         return []
 
+    # Preserve the table's stable entity/tick ordering, then use column offsets
+    # instead of copying each segment and building diff/pow/sum tables. Smoke
+    # entities can contribute thousands of stationary rows after landing.
+    columns = work.to_dict(orient="list")
+    ticks = columns["tick"]
+    entities = columns["grenade_entity_id"]
+    xs, ys = columns["x"], columns["y"]
+    zs = columns.get("z")
+    names, steamids = columns.get("name"), columns.get("steamid")
+    boundaries = [0]
+    for position in range(1, len(work)):
+        if entities[position] != entities[position - 1] or ticks[position] - ticks[position - 1] > gap:
+            boundaries.append(position)
+    boundaries.append(len(work))
+
     trajectories: list[dict[str, Any]] = []
-    for _, rows in work.groupby("_segment", sort=False):
-        if rows.empty:
-            continue
-        first = rows.iloc[0]
-        kind = _GRENADE_PROJECTILES.get(str(first.get("grenade_type") or ""))
+    for start, end in zip(boundaries, boundaries[1:]):
+        kind = _GRENADE_PROJECTILES.get(str(columns["grenade_type"][start] or ""))
         if not kind:
             continue
-        # demoparser2 keeps smoke projectile entities alive at their landing
-        # position while the cloud is active.  Keeping that stationary tail
-        # makes a single throw appear to last for 18+ seconds and can cause it
-        # to be matched to a later smoke detonation.  Retain one landing row,
-        # but discard the repeated stationary samples before matching/events.
-        if kind == "烟雾弹" and len(rows) > 2:
-            movement = (
-                rows[["x", "y"]]
-                .diff()
-                .pow(2)
-                .sum(axis=1)
-                .pow(0.5)
-                .tolist()
-            )
-            moving_positions = [index for index, distance in enumerate(movement) if float(distance or 0) > 0.05]
-            if moving_positions:
-                landing_end = min(len(rows), moving_positions[-1] + 2)
-                rows = rows.iloc[:landing_end]
-        count = len(rows)
-        stride = max(1, math.ceil(count / 56))
-        sampled = rows.iloc[::stride]
-        if sampled.index[-1] != rows.index[-1]:
-            sampled = pd.concat([sampled, rows.iloc[[-1]]])
-        points = []
-        for _, row in sampled.iterrows():
-            point = {
-                "tick": int(row["tick"]),
-                "x": round(float(row["x"]), 2),
-                "y": round(float(row["y"]), 2),
-            }
-            z = row.get("z")
-            if z is not None and not pd.isna(z):
-                point["z"] = round(float(z), 2)
-            points.append(point)
+        # Retain one landing row after the last movement, exactly as before.
+        if kind == "烟雾弹" and end - start > 2:
+            landing_end = end
+            for position in range(start + 1, end):
+                dx2 = (xs[position] - xs[position - 1]) ** 2
+                dy2 = (ys[position] - ys[position - 1]) ** 2
+                distance = (
+                    (0 if pd.isna(dx2) else dx2) + (0 if pd.isna(dy2) else dy2)
+                ) ** 0.5
+                if distance > 0.05:
+                    landing_end = min(end, position + 2)
+            end = landing_end
+        stride = max(1, math.ceil((end - start) / 56))
+        sampled = list(range(start, end, stride))
+        if work.index[sampled[-1]] != work.index[end - 1]:
+            sampled.append(end - 1)
+        points = [
+            _trajectory_point(ticks[i], xs[i], ys[i], zs[i] if zs is not None else None)
+            for i in sampled
+        ]
         trajectories.append({
             "kind": kind,
-            "actor": _clean_name(first.get("name")),
-            "steamid64": _clean_name(first.get("steamid")),
-            "throw_tick": int(rows.iloc[0]["tick"]),
-            "end_tick": int(rows.iloc[-1]["tick"]),
+            "actor": _clean_name(names[start] if names is not None else None),
+            "steamid64": _clean_name(steamids[start] if steamids is not None else None),
+            "throw_tick": int(ticks[start]),
+            "end_tick": int(ticks[end - 1]),
             "points": points,
         })
     return trajectories

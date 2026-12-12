@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from ...demoparser_runtime import REQUIRED_DEMOPARSER_VERSION
 from .replay_cache_storage import (
     replay_cache_namespace_root,
     replay_cache_namespace_roots,
@@ -56,13 +57,14 @@ def frames_cache_key(
     end_tick: int,
     fps: float,
     transform_version: int = 1,
+    tick_rate: float = 64.0,
 ) -> str | None:
     fp = demo_fingerprint(demo_path)
     if not fp:
         return None
     raw = (
         f"{REPLAY_FRAMES_CACHE_VERSION}|{fp['path']}|{fp['size']}|{fp['mtime_ns']}|"
-        f"{round_number}|{start_tick}|{end_tick}|{fps}|{transform_version}"
+        f"{round_number}|{start_tick}|{end_tick}|{fps}|{transform_version}|{tick_rate:.6f}|{REQUIRED_DEMOPARSER_VERSION}"
     )
     return hashlib.sha256(raw.encode("utf-8", errors="replace")).hexdigest()[:40]
 

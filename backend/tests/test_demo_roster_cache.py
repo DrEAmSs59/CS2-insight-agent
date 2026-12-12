@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -303,12 +304,12 @@ def test_batch_demo_summary_reports_missing_original_as_item_failure(monkeypatch
 def test_batch_resolve_players_reports_roster_failure_without_raw_error(monkeypatch):
     monkeypatch.setattr(
         main.demo_db,
-        "get_demo_by_id",
-        AsyncMock(return_value={
+        "get_demos_by_ids",
+        AsyncMock(return_value=[{
             "id": 21,
             "path": "broken.dem",
             "filename": "broken.dem",
-        }),
+        }]),
     )
     monkeypatch.setattr(
         demo_library_api,
@@ -832,6 +833,11 @@ def test_batch_ingest_bounds_inspection_concurrency_and_reuses_rosters(
     monkeypatch.setattr(demo_library_api, "inspect_demo_meta", fake_inspect)
 
     async def fake_working(row):
+        nonlocal active, max_active
+        active += 1
+        max_active = max(max_active, active)
+        await asyncio.sleep(0)
+        active -= 1
         return Path(str(row["path"]))
 
     monkeypatch.setattr(demo_library_api, "library_working_demo_path", fake_working)
@@ -844,7 +850,7 @@ def test_batch_ingest_bounds_inspection_concurrency_and_reuses_rosters(
     monkeypatch.setattr(demo_library_api, "ensure_demo_compatible", fake_ensure)
     monkeypatch.setattr(
         main.demo_db,
-        "get_demo_list_items",
+        "get_demos_by_ids",
         AsyncMock(return_value=rows),
     )
     persist_ingest = AsyncMock(return_value={"indexed": True, "error": None})
@@ -868,3 +874,103 @@ def test_batch_ingest_bounds_inspection_concurrency_and_reuses_rosters(
         for call in persist_ingest.await_args_list
     ] == ["match-1", "match-2", "match-3"]
     notify.assert_awaited_once_with("enqueue")
+
+
+def test_batch_resolve_preserves_missing_duplicates_and_failure_order(monkeypatch):
+    rows = [
+        {"id": 1, "path": "good.dem", "filename": "good.dem"},
+        {"id": 2, "path": "broken.dem", "filename": "broken.dem", "display_name": "Broken match"},
+    ]
+    get_rows = AsyncMock(return_value=rows)
+    monkeypatch.setattr(main.demo_db, "get_demos_by_ids", get_rows)
+    monkeypatch.setattr(main.demo_db, "get_demo_by_id", AsyncMock(side_effect=AssertionError("no per-item reads")))
+
+    async def lookup(demo_id, _path):
+        if demo_id == 2:
+            return {"players": [], "cache_hit": True, "indexed": False, "error": "private parser error"}
+        return {"players": [{"name": "alpha", "player_key": "steamid:76561198000000001"}],
+                "cache_hit": True, "indexed": True, "error": None}
+
+    roster_lookup = AsyncMock(side_effect=lookup)
+    monkeypatch.setattr(demo_library_api, "get_or_index_demo_roster", roster_lookup)
+    ids = [2, 999, 1, 2, 998, 1]
+    response = asyncio.run(demo_library_api.batch_resolve_players(
+        demo_library_api.BatchResolvePlayersBody(demo_ids=ids, mode="manual", manual_lines=["alpha"])
+    ))
+
+    get_rows.assert_awaited_once_with(ids)
+    assert response == {
+        "resolved": {"2": [], "999": [], "1": ["steamid:76561198000000001"], "998": []},
+        "failed": [
+            {"id": 2, "filename": "Broken match", "code": "DEMO_INSPECTION_FAILED"},
+            {"id": 999, "filename": "999", "code": "DEMO_FILE_NOT_FOUND"},
+            {"id": 2, "filename": "Broken match", "code": "DEMO_INSPECTION_FAILED"},
+            {"id": 998, "filename": "998", "code": "DEMO_FILE_NOT_FOUND"},
+        ],
+    }
+    assert [call.args[0] for call in roster_lookup.await_args_list] == [2, 1, 2, 1]
+
+
+def test_batch_ingest_bulk_metadata_preserves_reload_and_partial_failures(monkeypatch, tmp_path):
+    async def scenario():
+        db = DemoDB(tmp_path / "ingest.sqlite3")
+        await db.init_db()
+        good = tmp_path / "good.dem"
+        done = tmp_path / "done.dem"
+        broken = tmp_path / "broken.dem"
+        missing = tmp_path / "missing.dem"
+        for path in (good, done, broken):
+            path.write_bytes(path.name.encode())
+        digest = hashlib.md5(good.read_bytes()).hexdigest()
+        good_id, _ = await db.add_demo(str(good), content_md5=digest)
+        done_id, _ = await db.add_demo(str(done), status="loaded")
+        broken_id, _ = await db.add_demo(str(broken))
+        missing_id, _ = await db.add_demo(str(missing))
+        monkeypatch.setattr(demo_library_api, "demo_db", db)
+        monkeypatch.setattr(roster, "demo_db", db)
+        monkeypatch.setattr(db, "get_demo_list_items", AsyncMock(side_effect=AssertionError("ingest must not load analysis results")))
+        monkeypatch.setattr(demo_library_api, "library_working_demo_path", AsyncMock(side_effect=lambda row: Path(row["path"])))
+        monkeypatch.setattr(demo_library_api, "ensure_demo_compatible", lambda *_args, **_kwargs: None)
+        notify = AsyncMock()
+        monkeypatch.setattr(demo_library_api, "demo_library_hub", SimpleNamespace(notify=notify))
+
+        async def inspect(path):
+            if path == broken:
+                raise ValueError("synthetic parse failure")
+            return ([{"name": "alpha", "team": 2, "kills": 10}], {"map_name": "de_test"})
+
+        inspect_mock = AsyncMock(side_effect=inspect)
+        monkeypatch.setattr(demo_library_api, "inspect_demo_meta", inspect_mock)
+        response = await demo_library_api.batch_ingest_demos(demo_library_api.BatchIngestBody(
+            demo_ids=[good_id, done_id, good_id, missing_id, broken_id, 999999],
+        ))
+        assert response == {
+            "ingested": 2,
+            "failed": [
+                {"demo_id": done_id, "error": "当前状态为 loaded，非 pending"},
+                {"demo_id": missing_id, "filename": "missing.dem", "error": "文件不存在"},
+                {"demo_id": 999999, "error": "Demo 不存在"},
+                {"demo_id": broken_id, "filename": "broken.dem", "error": "synthetic parse failure"},
+            ],
+        }
+        assert inspect_mock.await_count == 3
+        notify.assert_awaited_once_with("enqueue")
+
+        # A fresh database object must see the completed ingest and a valid roster.
+        reloaded = DemoDB(db.db_path)
+        monkeypatch.setattr(roster, "demo_db", reloaded)
+        monkeypatch.setattr(roster, "index_demo_player_stats", AsyncMock(side_effect=AssertionError("reload must reuse persisted roster")))
+        row = await reloaded.get_demo_by_id(good_id)
+        assert row["status"] == "loaded"
+        assert row["map_name"] == "de_test"
+        assert row["content_md5"] == digest
+        cache = await reloaded.get_demo_roster_cache(good_id)
+        assert cache["source_content_md5"] == cache["current_content_md5"] == digest
+        result = await roster.get_or_index_demo_roster(good_id, str(good))
+        assert result["cache_hit"] is True
+        assert result["players"][0]["name"] == "alpha"
+        assert result["players"][0]["kills"] == 10
+        assert (await reloaded.get_demo_by_id(broken_id))["status"] == "pending"
+        assert await reloaded.get_demo_roster_cache(broken_id) is None
+
+    asyncio.run(scenario())

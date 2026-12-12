@@ -104,6 +104,31 @@ def _summarize_result(
     )
 
 
+def _analysis_index(result: dict[str, Any]) -> str:
+    """Only the facts needed to select players and decide if opening requires a parse."""
+    workspace = result.get("analysis_workspace")
+    players = result.get("players")
+    index = {}
+    if isinstance(players, dict):
+        index["players"] = [name for name, data in players.items() if isinstance(data, dict)]
+    if (isinstance(workspace, dict) and workspace.get("version")
+            and isinstance(workspace.get("rounds"), list) and workspace["rounds"]):
+        index["algorithm_version"] = workspace.get("algorithm_version")
+    primary = str(result.get("auto_target_player") or "").strip()
+    clips = result.get("clips")
+    if isinstance(players, dict) and players:
+        reference = players.get(primary, next(iter(players.values())))
+        if isinstance(reference, dict):
+            clips = reference.get("clips")
+    if isinstance(clips, list):
+        for clip in clips:
+            if (isinstance(clip, dict) and clip.get("category") == "compilation"
+                    and clip.get("compilation_kind") == "freeze_to_death"):
+                index["freeze_to_death_round_filter"] = clip.get("freeze_to_death_round_filter")
+                break
+    return json.dumps(index, ensure_ascii=False)
+
+
 def _result_match_meta(result: dict[str, Any], primary_target: str | None) -> dict[str, Any]:
     meta = result.get("match_meta")
     if isinstance(meta, dict):
@@ -184,6 +209,7 @@ class DemoDB:
                     clip_count INTEGER NOT NULL DEFAULT 0,
                     primary_target TEXT,
                     analyzed_targets_json TEXT NOT NULL DEFAULT '[]',
+                    analysis_index_json TEXT,
                     four_k_count INTEGER NOT NULL DEFAULT 0,
                     five_k_count INTEGER NOT NULL DEFAULT 0,
                     result_created_at TEXT NOT NULL,
@@ -295,6 +321,8 @@ class DemoDB:
                 alter_stmts.append("ALTER TABLE demo_files ADD COLUMN origin_zip TEXT")
             if "cached_path" not in cols:
                 alter_stmts.append("ALTER TABLE demo_files ADD COLUMN cached_path TEXT")
+            if "cached_source_md5" not in cols:
+                alter_stmts.append("ALTER TABLE demo_files ADD COLUMN cached_source_md5 TEXT")
             if "has_player_keyboard_input" not in cols:
                 alter_stmts.append(
                     "ALTER TABLE demo_files ADD COLUMN has_player_keyboard_input INTEGER"
@@ -303,6 +331,9 @@ class DemoDB:
                 await conn.execute(stmt)
             cur_summary = await conn.execute("PRAGMA table_info(demo_result_summaries)")
             summary_cols = {str(r[1]) for r in await cur_summary.fetchall()}
+            if "analysis_index_json" not in summary_cols:
+                # Populate v2 rows on first selection, not by decoding the entire library at startup.
+                await conn.execute("ALTER TABLE demo_result_summaries ADD COLUMN analysis_index_json TEXT")
             if "analyzed_targets_json" not in summary_cols:
                 await conn.execute(
                     "ALTER TABLE demo_result_summaries ADD COLUMN analyzed_targets_json TEXT NOT NULL DEFAULT '[]'"
@@ -525,9 +556,10 @@ class DemoDB:
                 INSERT INTO demo_result_summaries(
                     demo_path, clip_count, primary_target,
                     analyzed_targets_json, four_k_count, five_k_count,
-                    result_created_at, summary_version
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    result_created_at, summary_version, analysis_index_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(demo_path) DO UPDATE SET
+                    analysis_index_json = excluded.analysis_index_json,
                     clip_count = excluded.clip_count,
                     primary_target = excluded.primary_target,
                     analyzed_targets_json = excluded.analyzed_targets_json,
@@ -545,6 +577,7 @@ class DemoDB:
                     five_k_count,
                     str(result_created_at),
                     _RESULT_SUMMARY_VERSION,
+                    _analysis_index(parsed) if parsed is not None else None,
                 ),
             )
             if parsed is not None:
@@ -901,7 +934,7 @@ class DemoDB:
         timeline_results: dict[str, Any] | None = None,
     ) -> None:
         now = utc_now_iso()
-        payload = json.dumps(result, ensure_ascii=False)
+        payload = await asyncio.to_thread(json.dumps, result, ensure_ascii=False, separators=(",", ":"))
         (
             clip_count,
             primary_target,
@@ -930,9 +963,10 @@ class DemoDB:
                 INSERT INTO demo_result_summaries(
                     demo_path, clip_count, primary_target,
                     analyzed_targets_json, four_k_count, five_k_count,
-                    result_created_at, summary_version
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    result_created_at, summary_version, analysis_index_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(demo_path) DO UPDATE SET
+                    analysis_index_json = excluded.analysis_index_json,
                     clip_count = excluded.clip_count,
                     primary_target = excluded.primary_target,
                     analyzed_targets_json = excluded.analyzed_targets_json,
@@ -950,6 +984,7 @@ class DemoDB:
                     five_k_count,
                     now,
                     _RESULT_SUMMARY_VERSION,
+                    _analysis_index(result),
                 ),
             )
             await self._fill_missing_demo_meta_from_result(
@@ -1767,11 +1802,12 @@ class DemoDB:
             rows = await cur.fetchall()
         return [int(row[0]) for row in rows]
 
-    async def get_demo_list_items(self, demo_ids: list[int]) -> list[dict[str, Any]]:
-        """Batch-fetch full list items while preserving first-seen ID order.
+    async def get_demo_list_items(
+        self, demo_ids: list[int], *, summary_only: bool = False,
+    ) -> list[dict[str, Any]]:
+        """Batch-fetch list items while preserving first-seen ID order.
 
-        Full ``result_json`` payloads are intentionally returned here for
-        detail/analysis flows.  Queries are chunked to stay below conservative
+        Only detail requests need full results. Queries are chunked to stay below conservative
         SQLite bind-variable limits, and roster data is loaded in matching
         batches rather than N+1 queries.
         """
@@ -1780,6 +1816,12 @@ class DemoDB:
             return []
 
         by_id: dict[int, dict[str, Any]] = {}
+        selection = (
+            f"{self._COMPACT_LIST_SELECT}, rs.analysis_index_json FROM demo_files d "
+            "LEFT JOIN demo_result_summaries rs ON rs.demo_path = d.path"
+            if summary_only else
+            f"{self._LIST_SELECT} FROM demo_files d LEFT JOIN match_results r ON r.demo_path = d.path"
+        )
         async with aiosqlite.connect(self.db_path) as conn:
             conn.row_factory = aiosqlite.Row
             for start in range(0, len(ordered_ids), 500):
@@ -1787,18 +1829,25 @@ class DemoDB:
                 placeholders = ",".join("?" for _ in chunk)
                 cur = await conn.execute(
                     f"""
-                    {self._LIST_SELECT}
-                    FROM demo_files d
-                    LEFT JOIN match_results r ON r.demo_path = d.path
+                    {selection}
                     WHERE d.id IN ({placeholders})
                     """,
                     chunk,
                 )
                 for row in await cur.fetchall():
                     item = dict(row)
-                    raw = item.pop("result_json", None)
                     try:
-                        item["result"] = json.loads(raw, object_hook=json_safe_item_id) if raw else None
+                        if summary_only:
+                            item["analyzed_targets"] = json.loads(item.pop("analyzed_targets_json"))
+                            raw_index = item.pop("analysis_index_json")
+                            if item["has_result"] and raw_index is None:
+                                raw_index = await self._index_legacy_result(conn, item)
+                            item["analysis_index"] = json.loads(raw_index) if raw_index else None
+                        else:
+                            raw = item.pop("result_json", None)
+                            item["result"] = await asyncio.to_thread(
+                                json.loads, raw, object_hook=json_safe_item_id,
+                            ) if raw else None
                         item["result_error"] = None
                     except (TypeError, ValueError) as exc:
                         item["result"] = None
@@ -1809,6 +1858,31 @@ class DemoDB:
         for demo_id, item in by_id.items():
             item["players"] = players_by_id.get(demo_id, [])
         return [by_id[demo_id] for demo_id in ordered_ids if demo_id in by_id]
+
+    @staticmethod
+    async def _index_legacy_result(conn, item: dict[str, Any]) -> str | None:
+        path, created = item["path"], item["result_created_at"]
+        row = await (await conn.execute(
+            "SELECT result_json FROM match_results WHERE demo_path = ? AND created_at = ? ORDER BY id DESC LIMIT 1",
+            (path, created),
+        )).fetchone()
+        if not row:
+            return None
+
+        def extract(raw):
+            result = json.loads(raw)
+            if not isinstance(result, dict):
+                raise ValueError("result_json is not an object")
+            return _analysis_index(result)
+
+        encoded = await asyncio.to_thread(extract, row[0])
+        await conn.execute(
+            "UPDATE demo_result_summaries SET analysis_index_json = ? "
+            "WHERE demo_path = ? AND result_created_at = ? AND analysis_index_json IS NULL",
+            (encoded, path, created),
+        )
+        await conn.commit()
+        return encoded
 
     async def get_demo_list_item(self, demo_id: int) -> Optional[dict[str, Any]]:
         """与 ``list_demos`` 单条结构一致（含 ``result``），供跨页载入选中等。"""
@@ -1834,6 +1908,18 @@ class DemoDB:
             return 0
         return int(row[0])
 
+    async def get_analysis_workspace(self, demo_path: str) -> dict[str, Any] | None:
+        """Project the workspace in SQLite without materializing all players and clips in Python."""
+        async with aiosqlite.connect(self.db_path) as conn:
+            row = await (await conn.execute(
+                "SELECT json_extract(result_json, '$.analysis_workspace') "
+                "FROM match_results WHERE demo_path = ? ORDER BY id DESC LIMIT 1",
+                (demo_path,),
+            )).fetchone()
+        if not row or not row[0]:
+            return None
+        return await asyncio.to_thread(json.loads, row[0], object_hook=json_safe_item_id)
+
     async def get_result(self, demo_path: str) -> Optional[dict[str, Any]]:
         async with aiosqlite.connect(self.db_path) as conn:
             cur = await conn.execute(
@@ -1843,7 +1929,7 @@ class DemoDB:
             row = await cur.fetchone()
             if not row:
                 return None
-            return json.loads(str(row[0]), object_hook=json_safe_item_id)
+            return await asyncio.to_thread(json.loads, row[0], object_hook=json_safe_item_id)
 
     async def get_demo_by_id(self, demo_id: int) -> Optional[dict[str, Any]]:
         async with aiosqlite.connect(self.db_path) as conn:
@@ -1853,6 +1939,25 @@ class DemoDB:
             if not row:
                 return None
             return dict(row)
+
+    async def get_demos_by_ids(self, demo_ids: list[int]) -> list[dict[str, Any]]:
+        """Read library metadata in input order without loading analysis or roster rows."""
+        ordered_ids = list(dict.fromkeys(int(value) for value in demo_ids))
+        if not ordered_ids:
+            return []
+        by_id: dict[int, dict[str, Any]] = {}
+        async with aiosqlite.connect(self.db_path) as conn:
+            conn.row_factory = aiosqlite.Row
+            for start in range(0, len(ordered_ids), 500):
+                chunk = ordered_ids[start : start + 500]
+                placeholders = ",".join("?" for _ in chunk)
+                cur = await conn.execute(
+                    f"SELECT * FROM demo_files WHERE id IN ({placeholders})",
+                    chunk,
+                )
+                for row in await cur.fetchall():
+                    by_id[int(row["id"])] = dict(row)
+        return [by_id[demo_id] for demo_id in ordered_ids if demo_id in by_id]
 
     async def get_demo_by_path(self, demo_path: str) -> Optional[dict[str, Any]]:
         async with aiosqlite.connect(self.db_path) as conn:
@@ -1878,24 +1983,40 @@ class DemoDB:
                 return None
             return dict(row)
 
+    async def working_copy_is_shared(self, original: str, cached: str) -> bool:
+        """Legacy content-addressed copies may be writable through a second row."""
+        async with aiosqlite.connect(self.db_path) as conn:
+            return await (await conn.execute(
+                "SELECT 1 FROM demo_files WHERE path = ? OR (cached_path = ? AND path != ?) LIMIT 1",
+                (cached, cached, original),
+            )).fetchone() is not None
+
     async def update_cached_path(
         self,
         demo_path: str,
         cached_path: str,
         *,
         content_md5: str | None = None,
+        restored_original: bool = False,
     ) -> bool:
         """Persist working-copy path for a library demo (keyed by original ``path``)."""
         async with aiosqlite.connect(self.db_path) as conn:
-            if content_md5:
+            if restored_original:
+                await self._invalidate_demo_cache(conn, demo_path)
+                cur = await conn.execute(
+                    "UPDATE demo_files SET cached_path = ?, content_md5 = ?, cached_source_md5 = ? WHERE path = ?",
+                    (cached_path, content_md5, content_md5, demo_path),
+                )
+            elif content_md5:
                 cur = await conn.execute(
                     """
                     UPDATE demo_files
                     SET cached_path = ?,
+                        cached_source_md5 = ?,
                         content_md5 = COALESCE(NULLIF(trim(content_md5), ''), ?)
                     WHERE path = ?
                     """,
-                    (cached_path, content_md5, demo_path),
+                    (cached_path, content_md5, content_md5, demo_path),
                 )
             else:
                 cur = await conn.execute(
@@ -1905,7 +2026,18 @@ class DemoDB:
             await conn.commit()
             return cur.rowcount > 0
 
-    async def remap_cached_paths(self, old_root: str, new_root: str) -> int:
+    async def list_demo_cache_paths(self) -> list[dict[str, Any]]:
+        async with aiosqlite.connect(self.db_path) as conn:
+            conn.row_factory = aiosqlite.Row
+            rows = await (await conn.execute("""
+                SELECT path, cached_path, cached_source_md5,
+                       EXISTS(SELECT 1 FROM demo_custom_skin_plans p
+                              WHERE p.demo_path = d.path AND p.output_sha256 IS NOT NULL) AS has_applied_plan
+                FROM demo_files d
+            """)).fetchall()
+        return [dict(row) for row in rows]
+
+    async def remap_cached_paths(self, old_root: str, new_root: str, *, persist_config=None, cached_paths=None) -> int:
         """Rewrite cached_path values that live under ``old_root`` to ``new_root``."""
         from .demo_cache import rewrite_path_under_root
 
@@ -1919,6 +2051,8 @@ class DemoDB:
             )
             rows = await cur.fetchall()
             for row in rows:
+                if cached_paths is not None and Path(row["cached_path"]).resolve() not in cached_paths:
+                    continue
                 rewritten = rewrite_path_under_root(str(row["cached_path"]), old, new)
                 if not rewritten:
                     continue
@@ -1927,49 +2061,31 @@ class DemoDB:
                     (rewritten, int(row["id"])),
                 )
                 updated += 1
+            if persist_config is not None:
+                persist_config()
             await conn.commit()
         return updated
 
-    async def invalidate_all_demo_caches(self) -> int:
+    @staticmethod
+    async def _invalidate_demo_cache(conn, demo_path: str) -> None:
+        await conn.execute(
+            "UPDATE demo_files SET cached_path = NULL, cached_source_md5 = NULL, content_md5 = NULL, status = 'loaded', "
+            "error_msg = NULL, parsed_at = NULL WHERE path = ?", (demo_path,),
+        )
+        for table in ("match_results", "demo_result_summaries", "demo_timeline_events"):
+            await conn.execute(f"DELETE FROM {table} WHERE demo_path = ?", (demo_path,))
+        await conn.execute("UPDATE demo_custom_skin_plans SET output_sha256 = NULL WHERE demo_path = ?", (demo_path,))
+
+    async def invalidate_all_demo_caches(self, demo_paths: list[str] | None = None) -> int:
         """Clear cached_path and force analyzed demos back to ``loaded`` for re-parse."""
         async with aiosqlite.connect(self.db_path) as conn:
-            cur = await conn.execute("SELECT path, status FROM demo_files")
-            rows = await cur.fetchall()
-            for demo_path, status in rows:
-                await conn.execute(
-                    "UPDATE demo_files SET cached_path = NULL WHERE path = ?",
-                    (demo_path,),
-                )
-                status_l = str(status or "").lower()
-                if status_l in {"done", "parsing", "error"}:
-                    await conn.execute(
-                        """
-                        UPDATE demo_files
-                        SET status = 'loaded', error_msg = NULL, parsed_at = NULL
-                        WHERE path = ?
-                        """,
-                        (demo_path,),
-                    )
-                    await conn.execute("DELETE FROM match_results WHERE demo_path = ?", (demo_path,))
-                    await conn.execute("DELETE FROM demo_result_summaries WHERE demo_path = ?", (demo_path,))
-                    await conn.execute("DELETE FROM demo_timeline_events WHERE demo_path = ?", (demo_path,))
-            # Rebuilding caches from originals invalidates any skinned overlays.
-            await conn.execute("DELETE FROM demo_custom_skin_plans")
+            if demo_paths is None:
+                rows = await (await conn.execute("SELECT path FROM demo_files")).fetchall()
+                demo_paths = [row[0] for row in rows]
+            for demo_path in demo_paths:
+                await self._invalidate_demo_cache(conn, demo_path)
             await conn.commit()
-        return len(rows)
-
-    async def demo_cache_coverage(self) -> dict[str, int]:
-        async with aiosqlite.connect(self.db_path) as conn:
-            total_cur = await conn.execute("SELECT COUNT(*) FROM demo_files")
-            total = int((await total_cur.fetchone())[0] or 0)
-            cached_cur = await conn.execute(
-                """
-                SELECT COUNT(*) FROM demo_files
-                WHERE cached_path IS NOT NULL AND trim(cached_path) != ''
-                """
-            )
-            cached = int((await cached_cur.fetchone())[0] or 0)
-        return {"demo_total": total, "demo_cached": cached, "demo_uncached": max(0, total - cached)}
+        return len(demo_paths)
 
     async def upsert_custom_skin_plan(
         self,
@@ -2060,14 +2176,56 @@ class DemoDB:
             await conn.commit()
             return int(cur.rowcount or 0)
 
+    @staticmethod
+    def _independent_cache_path(raw: str | None) -> Path | None:
+        from .demo_cache import is_under_directory, resolve_demo_cache_root
+
+        if not raw:
+            return None
+        cached = Path(raw)
+        if not cached.is_file() or cached.is_symlink() or not is_under_directory(cached, resolve_demo_cache_root()):
+            return None
+        return cached.resolve() if cached.stat().st_nlink == 1 else None
+
+    @staticmethod
+    async def _cache_referenced(conn, cached: Path, excluding_id: int) -> bool:
+        await conn.create_function("points_to_cache", 1, lambda value: Path(value).resolve() == cached)
+        query = """SELECT 1 FROM demo_files
+                   WHERE points_to_cache(path)
+                      OR (id != ? AND cached_path IS NOT NULL AND points_to_cache(cached_path))
+                   LIMIT 1"""
+        return await (await conn.execute(query, (excluding_id,))).fetchone() is not None
+
+    async def exclusive_demo_cache(self, demo: dict[str, Any]) -> Path | None:
+        """Only an independent working copy inside the cache belongs to this row."""
+        cached = self._independent_cache_path(demo.get("cached_path"))
+        if cached:
+            async with aiosqlite.connect(self.db_path) as conn:
+                if not await self._cache_referenced(conn, cached, demo["id"]):
+                    return cached
+        return None
+
     async def delete_demo(self, demo_id: int) -> bool:
         """删除库内记录。磁盘文件保留时，下次扫描可重新进入待入库。"""
-        demo = await self.get_demo_by_id(demo_id)
-        if not demo:
-            return False
-        disk_path = str(demo["path"])
-        cached_path = str(demo.get("cached_path") or "").strip()
         async with aiosqlite.connect(self.db_path) as conn:
+            await conn.execute("BEGIN IMMEDIATE")
+            cursor = await conn.execute("SELECT path, cached_path FROM demo_files WHERE id = ?", (demo_id,))
+            demo = await cursor.fetchone()
+            if not demo:
+                return False
+            disk_path, raw_cache = demo
+            original = Path(disk_path).resolve()
+            cached_path = self._independent_cache_path(raw_cache)
+            if not original.is_file():
+                # Removing the library entry must not delete the last playable copy.
+                cached_path = None
+            if cached_path and await self._cache_referenced(conn, cached_path, demo_id):
+                cached_path = None
+            # Historical rows may spell the same original through a directory alias.
+            await conn.create_function("points_to_original", 1, lambda value: Path(value).resolve() == original)
+            await conn.execute(
+                "UPDATE demo_files SET cached_path = NULL WHERE cached_path IS NOT NULL AND points_to_original(cached_path)"
+            )
             await conn.execute("DELETE FROM match_results WHERE demo_path = ?", (disk_path,))
             await conn.execute("DELETE FROM demo_result_summaries WHERE demo_path = ?", (disk_path,))
             await conn.execute("DELETE FROM demo_timeline_events WHERE demo_path = ?", (disk_path,))
@@ -2076,11 +2234,17 @@ class DemoDB:
             await conn.execute("DELETE FROM demo_custom_skin_plans WHERE demo_path = ?", (disk_path,))
             await conn.execute("DELETE FROM demo_files WHERE id = ?", (demo_id,))
             await conn.commit()
-        if cached_path:
-            try:
-                Path(cached_path).unlink(missing_ok=True)
-            except OSError:
-                logger.warning("Failed to delete cached demo file: %s", cached_path)
+            if cached_path:
+                # The row deletion is durable. Protect newly registered files while reclaiming its working copy.
+                await conn.execute("BEGIN IMMEDIATE")
+                try:
+                    from .demo_cache import _unlink_managed_demo
+
+                    if self._independent_cache_path(raw_cache) == cached_path:
+                        if not await self._cache_referenced(conn, cached_path, demo_id):
+                            _unlink_managed_demo(cached_path)
+                except OSError:
+                    logger.warning("Failed to delete cached demo file: %s", cached_path)
         return True
 
 
@@ -2228,20 +2392,25 @@ class DemoDB:
             await conn.execute(
                 """
                 INSERT INTO _tmp_missing_demo_ids(id, path)
-                SELECT id, path FROM demo_files
+                SELECT id, path FROM demo_files d
                 WHERE watch_root = ? AND path NOT IN (SELECT path FROM _tmp_existing_paths)
+                  AND NOT EXISTS(SELECT 1 FROM demo_custom_skin_plans p WHERE p.demo_path = d.path)
                 """,
                 (watch_root,),
             )
             # Absence from a depth-limited scan is not evidence of deletion.
-            candidates = await (await conn.execute("SELECT id, path FROM _tmp_missing_demo_ids")).fetchall()
+            candidates = await (await conn.execute("""
+                SELECT id, path, cached_path FROM demo_files
+                WHERE id IN (SELECT id FROM _tmp_missing_demo_ids)
+            """)).fetchall()
             def retained_ids():
                 retained = []
-                for demo_id, path in candidates:
+                for demo_id, path, cached in candidates:
                     try:
                         Path(path).stat()
                     except FileNotFoundError:
-                        continue
+                        if not cached or not Path(cached).is_file():
+                            continue
                     retained.append((demo_id,))
                 return retained
             await conn.executemany(
@@ -2286,7 +2455,9 @@ class DemoDB:
         async with aiosqlite.connect(self.db_path) as conn:
             conn.row_factory = aiosqlite.Row
             cur = await conn.execute(
-                "SELECT id, path FROM demo_files WHERE status = 'pending'"
+                """SELECT id, path FROM demo_files d WHERE status = 'pending'
+                     AND cached_path IS NULL
+                     AND NOT EXISTS(SELECT 1 FROM demo_custom_skin_plans p WHERE p.demo_path = d.path)"""
             )
             rows = await cur.fetchall()
 

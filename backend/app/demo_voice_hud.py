@@ -12,6 +12,7 @@ from __future__ import annotations
 from bisect import bisect_right
 from collections import defaultdict
 from dataclasses import dataclass
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -3973,6 +3974,30 @@ def add_input_presentation_to_payload(
         raise DemoVoiceHudError("voice HUD payload is not valid compact JSON") from exc
     packed = _pad_payload_slots(packed)
 
+    packed[INPUT_PRESENTATION_PAYLOAD_INDEX] = _input_presentation(
+        enabled=enabled,
+        display_mode=display_mode,
+        scale_percent=scale_percent,
+        audio_enabled=audio_enabled,
+        audio_volume_percent=audio_volume_percent,
+        combat_stats_enabled=combat_stats_enabled,
+        position=position,
+        input_unavailable=input_unavailable,
+    )
+    return json.dumps(packed, ensure_ascii=True, separators=(",", ":")).encode("ascii")
+
+
+def _input_presentation(
+    *,
+    enabled: bool,
+    display_mode: str,
+    scale_percent: int,
+    audio_enabled: bool,
+    audio_volume_percent: int,
+    combat_stats_enabled: bool = True,
+    position: str = DEFAULT_INPUT_HUD_POSITION,
+    input_unavailable: bool = False,
+) -> list[Any]:
     mode = str(display_mode or "").strip().lower()
     if mode not in {"hybrid", "always", "active"}:
         raise DemoVoiceHudError(f"unsupported input HUD display mode: {display_mode}")
@@ -3986,7 +4011,7 @@ def add_input_presentation_to_payload(
     if hud_position not in INPUT_HUD_POSITIONS:
         raise DemoVoiceHudError(f"unsupported input HUD position: {position}")
 
-    packed[INPUT_PRESENTATION_PAYLOAD_INDEX] = [
+    presentation = [
         int(bool(enabled) and not input_unavailable),
         mode,
         scale,
@@ -3996,8 +4021,8 @@ def add_input_presentation_to_payload(
         hud_position,
     ]
     if input_unavailable:
-        packed[INPUT_PRESENTATION_PAYLOAD_INDEX].append("perfect_world")
-    return json.dumps(packed, ensure_ascii=True, separators=(",", ":")).encode("ascii")
+        presentation.append("perfect_world")
+    return presentation
 
 
 def _combat_stat_sample_ticks(parser: Any) -> tuple[list[int], set[int]]:
@@ -4798,37 +4823,13 @@ def build_recording_controller_vpk(
     )
 
 
-def build_demo_voice_hud_vpk(
+def _collect_hud_tracks(
     demo_path: str | Path,
-    template_vpk_path: str | Path,
-    *,
-    parser_factory: Callable[[str], Any] | None = None,
-    input_track_report: Mapping[str, Any] | None = None,
-    voice_enabled: bool = True,
-    voice_mode: str = DEFAULT_POV_VOICE_MODE,
-    advanced_playback_enabled: bool = False,
-    pov_visuals_enabled: bool = True,
-    input_hud_enabled: bool = True,
-    input_hud_display_mode: str = "hybrid",
-    input_hud_scale_percent: int = 100,
-    input_hud_position: str = DEFAULT_INPUT_HUD_POSITION,
-    input_audio_enabled: bool = False,
-    input_audio_volume_percent: int = 100,
-    combat_stats_enabled: bool = True,
-    session_console_commands: Iterable[object] | None = None,
-    recording_control: Mapping[str, Any] | None = None,
-) -> DemoVoiceHudBuild:
-    from .demo_input_policy import demo_disables_player_input
-
-    # All tracks in this VPK come from one playback file. Keep the parser
-    # local to this build so the next recording always sees its own data.
-    if parser_factory is None:
-        shared = SharedDemoParser(str(demo_path))
-
-        def parser_factory(_path: str) -> SharedDemoParser:
-            return shared
-
-    input_unavailable = demo_disables_player_input(demo_path, parser_factory=parser_factory)
+    parser_factory: Callable[[str], Any],
+    input_track_report: Mapping[str, Any] | None,
+    input_unavailable: bool,
+    advanced_playback_enabled: bool,
+) -> tuple[list[Any], dict[str, Any]]:
     payload, stats = build_voice_payload(demo_path, parser_factory=parser_factory)
     input_stats = {
         "input_tracks": 0,
@@ -4859,19 +4860,6 @@ def build_demo_voice_hud_vpk(
             parser_factory=parser_factory,
         )
         stats["payload_bytes"] = len(payload)
-
-    payload = add_input_presentation_to_payload(
-        payload,
-        enabled=input_hud_enabled,
-        display_mode=input_hud_display_mode,
-        scale_percent=input_hud_scale_percent,
-        audio_enabled=input_audio_enabled,
-        audio_volume_percent=input_audio_volume_percent,
-        combat_stats_enabled=combat_stats_enabled,
-        position=normalize_input_hud_position(input_hud_position),
-        input_unavailable=input_unavailable,
-    )
-    stats["payload_bytes"] = len(payload)
 
     radar_stats: dict[str, Any] = {
         "radar_players": 0,
@@ -5012,55 +5000,113 @@ def build_demo_voice_hud_vpk(
             }
             raise
 
-    resolved_voice_mode = normalize_pov_voice_mode(
-        voice_mode,
-        legacy_voice_disabled=not voice_enabled,
-    )
-    packed = _pad_payload_slots(json.loads(payload.decode("ascii")))
-    packed[VOICE_MODE_PAYLOAD_INDEX] = resolved_voice_mode
-    packed[SESSION_CONSOLE_COMMANDS_PAYLOAD_INDEX] = (
-        _normalize_session_console_commands(session_console_commands)
-    )
-    packed[POV_VISUALS_PAYLOAD_INDEX] = 1 if pov_visuals_enabled else 0
-    packed[RECORDING_CONTROL_PAYLOAD_INDEX] = _normalize_recording_control(recording_control)
-    payload = json.dumps(
-        packed,
-        ensure_ascii=True,
-        separators=(",", ":"),
-    ).encode("ascii")
-    stats["payload_bytes"] = len(payload)
+    return _pad_payload_slots(json.loads(payload.decode("ascii"))), {
+        **stats, **input_stats, **radar_stats, **kill_feedback_stats,
+        **flash_blind_stats, **radio_stats, **advanced_playback_stats, **combat_stats,
+    }
 
-    if resolved_voice_mode == "mute":
-        # Keep roster, input, radar, kill-feedback, flash, and radio tracks intact.
-        # Only remove the precomputed speaking schedule that drives the custom
-        # lower-left notice; native voice volume is muted by the warmup policy.
-        packed = _pad_payload_slots(json.loads(payload.decode("ascii")))
-        packed[0] = [""]
-        packed[1] = []
-        payload = json.dumps(
-            packed,
-            ensure_ascii=True,
-            separators=(",", ":"),
-        ).encode("ascii")
-        stats.update(
-            voice_packets=0,
-            speakers=0,
-            intervals=0,
-            location_changes=0,
-            payload_bytes=len(payload),
-            location_parse_failed=0,
-        )
 
+@dataclass(frozen=True)
+class _RecordingTracks:
+    key: tuple[str, bytes, bool]
+    slots: tuple[bytes, ...]
+    stats: dict[str, Any]
+
+
+# Only the last successful recording analysis. Session settings, cut lists,
+# mutable parser tables and the final VPK must not enter this cache.
+_recent_recording: _RecordingTracks | None = None
+_MAX_RECORDING_TRACK_BYTES = 16 * 1024 * 1024
+
+
+def _encode_voice_payload(value: Any) -> bytes:
+    return json.dumps(value, ensure_ascii=True, separators=(",", ":")).encode("ascii")
+
+
+def build_demo_voice_hud_vpk(
+    demo_path: str | Path,
+    template_vpk_path: str | Path,
+    *,
+    parser_factory: Callable[[str], Any] | None = None,
+    input_track_report: Mapping[str, Any] | None = None,
+    voice_enabled: bool = True,
+    voice_mode: str = DEFAULT_POV_VOICE_MODE,
+    advanced_playback_enabled: bool = False,
+    pov_visuals_enabled: bool = True,
+    input_hud_enabled: bool = True,
+    input_hud_display_mode: str = "hybrid",
+    input_hud_scale_percent: int = 100,
+    input_hud_position: str = DEFAULT_INPUT_HUD_POSITION,
+    input_audio_enabled: bool = False,
+    input_audio_volume_percent: int = 100,
+    combat_stats_enabled: bool = True,
+    session_console_commands: Iterable[object] | None = None,
+    recording_control: Mapping[str, Any] | None = None,
+) -> DemoVoiceHudBuild:
+    from .demo_input_policy import demo_disables_player_input
+
+    from .demo_terminal_phase import demo_sha256
+
+    global _recent_recording
+    reuse_allowed = not advanced_playback_enabled and parser_factory is None
+    if parser_factory is None:
+        shared = SharedDemoParser(str(demo_path))
+
+        def parser_factory(_path: str) -> SharedDemoParser:
+            return shared
+
+    input_unavailable = demo_disables_player_input(demo_path, parser_factory=parser_factory)
+    presentation = _input_presentation(
+        enabled=input_hud_enabled,
+        display_mode=input_hud_display_mode,
+        scale_percent=input_hud_scale_percent,
+        audio_enabled=input_audio_enabled,
+        audio_volume_percent=input_audio_volume_percent,
+        combat_stats_enabled=combat_stats_enabled,
+        position=normalize_input_hud_position(input_hud_position),
+        input_unavailable=input_unavailable,
+    )
+    resolved_voice_mode = normalize_pov_voice_mode(voice_mode, legacy_voice_disabled=not voice_enabled)
+    commands = _normalize_session_console_commands(session_console_commands)
+    control = _normalize_recording_control(recording_control)
     template = Path(template_vpk_path).read_bytes()
+
+    key = None
+    if reuse_allowed and Path(demo_path).is_file():
+        # OBS can reuse a path for different, equally sized, rewritten files.
+        # Only the extractor's diagnostic path and timing vary across identical copies.
+        inputs = None
+        if not input_unavailable and input_track_report is not None:
+            inputs = {k: v for k, v in input_track_report.items() if k not in {"source_demo", "elapsed_seconds"}}
+        input_digest = hashlib.sha256(_encode_voice_payload(inputs)).digest()
+        key = (demo_sha256(Path(demo_path)), input_digest, input_unavailable)
+
+    recent = _recent_recording
+    if recent is not None and recent.key == key:
+        slots = list(recent.slots)
+        stats = recent.stats.copy()
+    else:
+        packed, stats = _collect_hud_tracks(
+            demo_path, parser_factory, input_track_report, input_unavailable, advanced_playback_enabled,
+        )
+        slots = [_encode_voice_payload(slot) for slot in packed]
+        if (key is not None and sum(map(len, slots)) <= _MAX_RECORDING_TRACK_BYTES
+                and not any(v for k, v in stats.items() if k.endswith("_parse_failed"))):
+            _recent_recording = _RecordingTracks(key, tuple(slots), stats.copy())
+
+    # The Free spectator and POV templates use the same track schema.
+    # Reapply presentation and recording controls even on a cache hit.
+    slots[VOICE_MODE_PAYLOAD_INDEX] = _encode_voice_payload(resolved_voice_mode)
+    slots[SESSION_CONSOLE_COMMANDS_PAYLOAD_INDEX] = _encode_voice_payload(commands)
+    slots[RECORDING_CONTROL_PAYLOAD_INDEX] = _encode_voice_payload(control)
+    slots[POV_VISUALS_PAYLOAD_INDEX] = b"1" if pov_visuals_enabled else b"0"
+    slots[INPUT_PRESENTATION_PAYLOAD_INDEX] = _encode_voice_payload(presentation)
+    if resolved_voice_mode == "mute":
+        slots[0] = b'[""]'
+        slots[1] = b"[]"
+        stats.update(voice_packets=0, speakers=0, intervals=0, location_changes=0, location_parse_failed=0)
+
+    payload = b"[" + b",".join(slots) + b"]"
+    stats["payload_bytes"] = len(payload)
     vpk_bytes = inject_voice_payload(template, payload, obs_control=recording_control)
-    return DemoVoiceHudBuild(
-        vpk_bytes=vpk_bytes,
-        **stats,
-        **input_stats,
-        **radar_stats,
-        **kill_feedback_stats,
-        **flash_blind_stats,
-        **radio_stats,
-        **advanced_playback_stats,
-        **combat_stats,
-    )
+    return DemoVoiceHudBuild(vpk_bytes=vpk_bytes, **stats)

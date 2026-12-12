@@ -1,8 +1,4 @@
-"""Disk cache for full-demo sparse smoke/inferno effect tracks.
-
-v1 cached raw grenade rows (often multi-GB with voxel bytes) and made
-round switches slower than a fresh parse. v2 stores only built tracks.
-"""
+"""Shared compressed effect tracks. Only inflate tracks overlapping a replay window."""
 
 from __future__ import annotations
 
@@ -10,11 +6,13 @@ import hashlib
 import json
 import logging
 import os
-import pickle
-import time
+import uuid
+import zipfile
+import zlib
 from pathlib import Path
 from typing import Any
 
+from ...demoparser_runtime import REQUIRED_DEMOPARSER_VERSION
 from .replay_cache_storage import (
     replay_cache_namespace_root,
     replay_cache_namespace_roots,
@@ -24,7 +22,7 @@ from .replay_cache_owners import invalidate_owner_index, register_replay_cache_e
 logger = logging.getLogger(__name__)
 
 # Bump when smoke/inferno track geometry decoding changes (axes, packing, etc.).
-CACHE_VERSION = 7
+CACHE_VERSION = 9
 
 
 def _cache_root() -> Path:
@@ -40,72 +38,61 @@ def _cache_roots() -> tuple[Path, ...]:
     return tuple(roots)
 
 
-def demo_cache_key(demo_path: str) -> str | None:
+def demo_cache_key(demo_path: str, tick_rate: float = 64.0) -> str | None:
     try:
         path = Path(demo_path).resolve()
         stat = path.stat()
     except OSError:
         return None
-    digest = hashlib.sha256(
-        f"{CACHE_VERSION}|{path}|{stat.st_mtime_ns}|{stat.st_size}".encode("utf-8", errors="replace")
-    ).hexdigest()[:40]
-    return digest
+    raw = f"{CACHE_VERSION}|{REQUIRED_DEMOPARSER_VERSION}|{path}|{stat.st_mtime_ns}|{stat.st_size}|{tick_rate:.6f}"
+    return hashlib.sha256(raw.encode("utf-8", errors="replace")).hexdigest()[:40]
 
 
-def _cleanup_stale_cache_files(keep_name: str | None = None) -> None:
-    """Drop oversized legacy v1 pickles and other stale entries."""
-    for root in _cache_roots():
-        for path in root.glob("*.pkl"):
-            if keep_name and path.name == keep_name:
-                continue
-            try:
-                # Legacy raw-row caches were multi-GB; tracks caches are tiny.
-                if path.stat().st_size > 64 * 1024 * 1024:
-                    path.unlink(missing_ok=True)
-                    path.with_suffix(".meta.json").unlink(missing_ok=True)
-                    logger.info("removed oversized replay-effects cache %s", path.name)
-            except OSError:
-                pass
-
-
-def load_tracks(demo_path: str) -> dict[str, Any] | None:
-    key = demo_cache_key(demo_path)
-    if not key:
+def track_archive(key: str) -> Path | None:
+    if not isinstance(key, str) or len(key) != 40 or any(char not in "0123456789abcdef" for char in key):
         return None
-    path = next(
-        (root / f"{key}.pkl" for root in _cache_roots() if (root / f"{key}.pkl").is_file()),
-        None,
-    )
+    return next((p for root in _cache_roots() if (p := root / f"{key}.zip").is_file()), None)
+
+
+def load_tracks(
+    demo_path: str, *, tick_rate: float = 64.0, start_tick: int | None = None, end_tick: int | None = None,
+) -> dict[str, Any] | None:
+    key = demo_cache_key(demo_path, tick_rate)
+    path = track_archive(key) if key else None
     if path is None:
-        _cleanup_stale_cache_files()
         return None
     try:
-        with path.open("rb") as handle:
-            payload = pickle.load(handle)
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("replay effects track cache load failed: %s", exc)
+        stat = path.stat()
+        with zipfile.ZipFile(path) as archive:
+            payload = json.loads(archive.read("index.json"))
+            if payload["version"] != CACHE_VERSION or payload["cache_key"] != key:
+                raise ValueError("mismatched replay effects index")
+            tracks = []
+            for i, (start, end) in enumerate(payload.pop("bounds")):
+                if (start_tick is not None and end < start_tick) or (end_tick is not None and start > end_tick):
+                    continue
+                tracks.append(json.loads(archive.read(str(i))))
+            return {**payload, "tracks": tracks}
+    except OSError as exc:
+        logger.warning("Unable to open replay effect archive %s: %s", path, exc)
+        return None
+    except (KeyError, TypeError, ValueError, zipfile.BadZipFile, zlib.error) as exc:
+        logger.warning("Invalid replay effect archive %s: %s", path, exc)
+        # Reject its Parquet index until rebuilt. Avoid unlinking a concurrent replacement.
         try:
-            path.unlink(missing_ok=True)
-            path.with_suffix(".meta.json").unlink(missing_ok=True)
-        except OSError:
-            pass
+            current = path.stat()
+            if (current.st_ino, current.st_mtime_ns, current.st_size) == (stat.st_ino, stat.st_mtime_ns, stat.st_size):
+                path.unlink(missing_ok=True)
+        except OSError as error:
+            logger.warning("Unable to remove invalid replay archive %s: %s", path, error)
         return None
-    if not isinstance(payload, dict) or payload.get("version") != CACHE_VERSION:
-        try:
-            path.unlink(missing_ok=True)
-            path.with_suffix(".meta.json").unlink(missing_ok=True)
-        except OSError:
-            pass
-        return None
-    if not isinstance(payload.get("tracks"), list):
-        return None
-    return payload
 
 
 def remove_tracks_for_demos(
     demo_paths: list[str],
     *,
     register_survivors: bool = False,
+    stale_only: bool = False,
 ) -> dict[str, int]:
     """Remove sparse-effects entries for several Demo paths in one traversal."""
     normalized_to_key = {
@@ -119,7 +106,7 @@ def remove_tracks_for_demos(
     for root in _cache_roots():
         if not root.is_dir():
             continue
-        matched_keys = {key for key in normalized_to_key.values() if key}
+        matched_keys = set() if stale_only else {key for key in normalized_to_key.values() if key}
         for meta_path in root.glob("*.meta.json"):
             try:
                 payload = json.loads(meta_path.read_text(encoding="utf-8"))
@@ -131,18 +118,22 @@ def remove_tracks_for_demos(
                 )
                 cache_key = meta_path.name.removesuffix(".meta.json")
                 if normalized_cached_path in wanted:
+                    if stale_only and payload.get("version") == CACHE_VERSION:
+                        # Preserve valid alternate tick rates for the current Demo and parser.
+                        if cache_key == demo_cache_key(cached_path, float(payload["tick_rate"])):
+                            continue
                     matched_keys.add(cache_key)
                 elif register_survivors:
                     register_replay_cache_entry(
                         "effects",
                         str(cached_path),
                         cache_key,
-                        (root / f"{cache_key}.pkl", meta_path),
+                        (p for p in (root / f"{cache_key}.zip", root / f"{cache_key}.json", root / f"{cache_key}.pkl", meta_path) if p.is_file()),
                     )
             except Exception as exc:  # noqa: BLE001 - cleanup skips unknown files
                 logger.warning("replay effects cache metadata read failed for %s: %s", meta_path, exc)
         for matched_key in matched_keys:
-            for path in (root / f"{matched_key}.pkl", root / f"{matched_key}.meta.json"):
+            for path in (root / f"{matched_key}.zip", root / f"{matched_key}.json", root / f"{matched_key}.pkl", root / f"{matched_key}.meta.json"):
                 path_key = str(path.absolute()).casefold()
                 if path_key in seen or not path.is_file():
                     continue
@@ -165,44 +156,52 @@ def remove_tracks_for_demo(demo_path: str) -> dict[str, int]:
 def save_tracks(
     demo_path: str,
     *,
+    tick_rate: float = 64.0,
     tracks: list[dict[str, Any]],
     capabilities: dict[str, Any],
     warnings: list[str] | None = None,
-) -> None:
-    key = demo_cache_key(demo_path)
+) -> str:
+    key = demo_cache_key(demo_path, tick_rate)
     if not key:
-        return
+        raise FileNotFoundError(demo_path)
     root = _cache_root()
-    path = root / f"{key}.pkl"
-    tmp = path.with_suffix(".pkl.partial")
+    path = root / f"{key}.zip"
+    nonce = uuid.uuid4().hex
+    tmp = root / f"{key}.{nonce}.partial"
     meta_path = root / f"{key}.meta.json"
-    meta_tmp = root / f"{key}.meta.json.partial"
+    meta_tmp = root / f"{key}.{nonce}.meta.partial"
     resolved_demo_path = str(Path(demo_path).resolve())
     payload = {
         "version": CACHE_VERSION,
-        "saved_at": time.time(),
+        "cache_key": key,
         "demo_path": resolved_demo_path,
-        "tracks": tracks,
+        "bounds": [(int(t.get("start_tick", 0)), int(t.get("end_tick", 0))) for t in tracks],
         "capabilities": capabilities or {},
         "warnings": list(warnings or []),
     }
     try:
-        with tmp.open("wb") as handle:
-            pickle.dump(payload, handle, protocol=pickle.HIGHEST_PROTOCOL)
+        with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1) as archive:
+            archive.writestr("index.json", json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
+            for i, track in enumerate(tracks):
+                archive.writestr(str(i), json.dumps(track, ensure_ascii=False, separators=(",", ":")))
         meta_tmp.write_text(
             json.dumps(
                 {
                     "version": CACHE_VERSION,
                     "demo_path": resolved_demo_path,
                     "cache_key": key,
+                    "tick_rate": tick_rate,
                 },
                 ensure_ascii=False,
                 separators=(",", ":"),
             ),
             encoding="utf-8",
         )
+        if demo_cache_key(demo_path, tick_rate) != key:
+            raise ValueError("Demo changed while saving replay effects")
         tmp.replace(path)
         meta_tmp.replace(meta_path)
+        remove_tracks_for_demos([resolved_demo_path], stale_only=True)
         try:
             register_replay_cache_entry(
                 "effects",
@@ -213,20 +212,16 @@ def save_tracks(
         except OSError as exc:
             invalidate_owner_index()
             logger.warning("replay effects owner index update failed: %s", exc)
-        _cleanup_stale_cache_files(keep_name=path.name)
         logger.info(
             "replay effects track cache saved key=%s tracks=%s bytes=%s",
             key,
             len(tracks),
             path.stat().st_size,
         )
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("replay effects track cache save failed: %s", exc)
-        try:
-            tmp.unlink(missing_ok=True)
-            meta_tmp.unlink(missing_ok=True)
-        except OSError:
-            pass
+        return key
+    finally:
+        tmp.unlink(missing_ok=True)
+        meta_tmp.unlink(missing_ok=True)
 
 
 def filter_tracks_for_window(

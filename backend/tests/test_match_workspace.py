@@ -2,6 +2,9 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass
+from decimal import Decimal
+
+import pytest
 
 from app import native_table as pd
 
@@ -46,7 +49,8 @@ class _SharedFacts:
 
 
 class _Parser:
-    def parse_grenades(self):
+    def parse_grenades(self, *, grenades):
+        assert grenades is False
         return pd.DataFrame([
             {"grenade_type": "CSmokeGrenadeProjectile", "grenade_entity_id": 7, "tick": 160, "x": 100.0, "y": 200.0, "z": 20.0, "steamid": "1", "name": "Alpha"},
             {"grenade_type": "CSmokeGrenadeProjectile", "grenade_entity_id": 7, "tick": 170, "x": 150.0, "y": 250.0, "z": 30.0, "steamid": "1", "name": "Alpha"},
@@ -55,7 +59,7 @@ class _Parser:
 
 
 class _SmokeWithStationaryTailParser:
-    def parse_grenades(self):
+    def parse_grenades(self, *, grenades):
         return pd.DataFrame([
             {"grenade_type": "CSmokeGrenadeProjectile", "grenade_entity_id": 9, "tick": 100, "x": 0.0, "y": 0.0, "steamid": "1", "name": "Alpha"},
             {"grenade_type": "CSmokeGrenadeProjectile", "grenade_entity_id": 9, "tick": 110, "x": 100.0, "y": 50.0, "steamid": "1", "name": "Alpha"},
@@ -65,6 +69,35 @@ class _SmokeWithStationaryTailParser:
         ])
 
 
+def test_native_trajectories_use_filtered_samples_and_legacy_rounding():
+    class NativeParser:
+        def parse_grenade_trajectories(self, classes, gap):
+            assert gap == 80
+            assert "CSmokeGrenadeProjectile" in classes
+            return [("CSmokeGrenadeProjectile", " Alpha ", 1, [
+                (160, 1.125, 2.375, None), (179, -0.875, 11.0, 1.125),
+            ])]
+
+    assert _extract_grenade_trajectories(NativeParser(), 64) == [{
+        "kind": "烟雾弹", "actor": "Alpha", "steamid64": "1",
+        "throw_tick": 160, "end_tick": 179,
+        "points": [{"tick": 160, "x": 1.12, "y": 2.38},
+                   {"tick": 179, "x": -0.88, "y": 11.0, "z": 1.12}],
+    }]
+
+
+def test_native_trajectory_parse_failure_is_reported_without_reparsing(caplog):
+    class BrokenParser:
+        def parse_grenade_trajectories(self, classes, gap):
+            raise ValueError("Damaged demo")
+
+        def parse_grenades(self, *, grenades):
+            pytest.fail("A second parse would repeat the failure")
+
+    assert _extract_grenade_trajectories(BrokenParser(), 64) == []
+    assert "Damaged demo" in caplog.text
+
+
 def test_smoke_trajectory_discards_stationary_effect_tail():
     trajectories = _extract_grenade_trajectories(_SmokeWithStationaryTailParser(), 64)
 
@@ -72,6 +105,195 @@ def test_smoke_trajectory_discards_stationary_effect_tail():
     assert trajectories[0]["throw_tick"] == 100
     assert trajectories[0]["end_tick"] == 130
     assert [point["tick"] for point in trajectories[0]["points"]] == [100, 110, 120, 130]
+
+
+def test_grenade_trajectories_keep_stable_ticks_reuse_gaps_and_numeric_coercion():
+    base = {
+        "grenade_type": "CHEGrenadeProjectile",
+        "grenade_entity_id": 2,
+        "name": "Alpha",
+        "steamid": "1",
+        "y": 2,
+    }
+    frame = pd.DataFrame([
+        {**base, "tick": 90, "x": 9},
+        {**base, "tick": "10", "x": "1.125", "z": "bad"},
+        {**base, "tick": 10, "x": 2, "name": "Later same tick"},
+        {**base, "tick": 171, "x": 17, "name": "Reused"},
+        {**base, "tick": "bad", "x": 99},
+        {**base, "tick": 11, "x": "bad"},
+        {**base, "tick": 12, "x": 1, "y": None},
+        {**base, "tick": 5, "x": 1, "grenade_type": "CInferno"},
+        {
+            "grenade_type": "CMolotovProjectile", "grenade_entity_id": "3",
+            "tick": "40", "x": "4", "y": "5", "z": "6.125",
+            "name": "Molotov", "steamid": 42,
+        },
+        {"grenade_type": "CFlashbangProjectile", "grenade_entity_id": None, "tick": 30, "x": 3, "y": 3},
+        {"grenade_type": "CFlashbangProjectile", "grenade_entity_id": None, "tick": 20, "x": 2, "y": 3},
+    ])
+
+    class Parser:
+        def parse_grenades(self, *, grenades):
+            return frame
+
+    trajectories = _extract_grenade_trajectories(Parser(), 64)
+
+    assert [
+        (row["kind"], row["actor"], row["steamid64"], row["throw_tick"], row["end_tick"])
+        for row in trajectories
+    ] == [
+        ("HE 手雷", "Alpha", "1", 10, 90),
+        ("HE 手雷", "Reused", "1", 171, 171),
+        ("燃烧弹", "Molotov", "42", 40, 40),
+        ("闪光弹", "", "", 20, 30),
+    ]
+    assert [row["points"] for row in trajectories] == [
+        [{"tick": 10, "x": 1.12, "y": 2.0}, {"tick": 10, "x": 2.0, "y": 2.0}, {"tick": 90, "x": 9.0, "y": 2.0}],
+        [{"tick": 171, "x": 17.0, "y": 2.0}],
+        [{"tick": 40, "x": 4.0, "y": 5.0, "z": 6.12}],
+        [{"tick": 20, "x": 2.0, "y": 3.0}, {"tick": 30, "x": 3.0, "y": 3.0}],
+    ]
+
+
+def test_grenade_normalization_preserves_infinities_and_coerces_missing_values():
+    base = {"grenade_type": "CFlashbangProjectile", "grenade_entity_id": 1}
+    frame = pd.DataFrame([
+        {**base, "tick": "1", "x": "inf", "y": "-inf", "z": "inf"},
+        {**base, "tick": 2, "x": True, "y": False, "z": "bad"},
+        {**base, "tick": 3, "x": None, "y": 0, "z": 1},
+        {**base, "tick": 4, "x": 1, "y": pd.NA, "z": 1},
+        {**base, "tick": 5, "x": 1, "y": float("nan"), "z": 1},
+        {**base, "tick": "bad", "x": 2, "y": 3, "z": 4},
+        {**base, "tick": 6, "x": " -0.0 ", "y": " 2.5 ", "z": ""},
+    ], index=[7, 7, 4, 4, 2, 2, 7])
+    original_columns, original_index = frame.to_dict("list"), list(frame.index)
+
+    class Parser:
+        def parse_grenades(self, *, grenades):
+            return frame
+
+    trajectories = _extract_grenade_trajectories(Parser(), 64)
+
+    assert len(trajectories) == 1
+    assert trajectories[0]["points"] == [
+        {"tick": 1, "x": float("inf"), "y": -float("inf"), "z": float("inf")},
+        {"tick": 2, "x": 1.0, "y": 0.0},
+        {"tick": 6, "x": 0.0, "y": 2.5},
+    ]
+    assert frame.to_dict("list") == original_columns
+    assert frame.index == original_index
+
+
+def test_grenade_normalization_keeps_boolean_and_scalar_subclass_conversion():
+    class MissingNumber(int):
+        def __ne__(self, _other):
+            return True
+
+    base = {"grenade_type": "CFlashbangProjectile", "grenade_entity_id": 1, "y": False}
+    frame = pd.DataFrame([
+        {**base, "tick": True, "x": Decimal("1.125"), "name": "Bool", "z": float("nan")},
+        {**base, "tick": 0, "x": 2.0, "name": "Zero"},
+        {**base, "tick": 1, "x": 3.0, "name": "One"},
+        {**base, "tick": 1.0, "x": 4.0, "name": "Float"},
+        {**base, "tick": MissingNumber(2), "x": 5.0, "name": "Missing"},
+    ], index=[7, 7, 4, 4, 2])
+    original_columns, original_index = frame.to_dict("list"), list(frame.index)
+
+    class Parser:
+        def parse_grenades(self, *, grenades):
+            return frame
+
+    trajectories = _extract_grenade_trajectories(Parser(), 64)
+
+    assert len(trajectories) == 1
+    assert trajectories[0]["actor"] == "Float"
+    # Native table sorts float ticks before integer ticks; bool must become int.
+    assert trajectories[0]["points"] == [
+        {"tick": 1, "x": 4.0, "y": 0.0},
+        {"tick": 0, "x": 2.0, "y": 0.0},
+        {"tick": 1, "x": 1.12, "y": 0.0},
+        {"tick": 1, "x": 3.0, "y": 0.0},
+    ]
+    assert frame.to_dict("list") == original_columns
+    assert frame.index == original_index
+
+
+@pytest.mark.parametrize("ticks, xs", [
+    ([0, 1, 2, 3, 4], [0.0, 1e200, 0.0, 1.0, 1.0]),
+    ([float("inf")], [0.0]),
+])
+def test_grenade_trajectory_preserves_overflow_errors(ticks, xs):
+    class Parser:
+        def parse_grenades(self, *, grenades):
+            return pd.DataFrame({
+                "grenade_type": ["CSmokeGrenadeProjectile"] * len(ticks),
+                "grenade_entity_id": [1] * len(ticks),
+                "tick": ticks,
+                "x": xs,
+                "y": [0.0] * len(ticks),
+            })
+
+    with pytest.raises(OverflowError):
+        _extract_grenade_trajectories(Parser(), 64)
+
+
+def test_smoke_trajectory_preserves_exact_movement_threshold_and_missing_height():
+    frame = pd.DataFrame([
+        {
+            "grenade_type": "CSmokeGrenadeProjectile",
+            "grenade_entity_id": entity,
+            "tick": 100 + index * 10,
+            "x": 0.0 if index == 0 else displacement,
+            "y": 0.0,
+        }
+        for entity, displacement in ((2, 0.05), (3, 0.05000000000000001))
+        for index in range(7)
+    ])
+
+    class Parser:
+        def parse_grenades(self, *, grenades):
+            return frame
+
+    trajectories = _extract_grenade_trajectories(Parser(), 64)
+
+    # No movement above the threshold retains the whole observed lifecycle.
+    assert [point["tick"] for point in trajectories[0]["points"]] == list(range(100, 170, 10))
+    assert trajectories[0]["end_tick"] == 160
+    # Movement just above it retains exactly one stationary landing sample.
+    assert [point["tick"] for point in trajectories[1]["points"]] == [100, 110, 120]
+    assert trajectories[1]["end_tick"] == 120
+    assert all("z" not in point for row in trajectories for point in row["points"])
+
+
+def test_grenade_sampling_preserves_endpoint_and_duplicate_index_behavior():
+    rows = [
+        {
+            "grenade_type": "CFlashbangProjectile", "grenade_entity_id": 1,
+            "tick": index, "x": float(index), "y": 0.0,
+        }
+        for index in range(120)
+    ]
+    for duplicate_last_label in (False, True):
+        labels = list(range(120))
+        if duplicate_last_label:
+            labels[-1] = 117
+        frame = pd.DataFrame(rows, index=labels)
+
+        class Parser:
+            def parse_grenades(self, *, grenades):
+                return frame
+
+        trajectories = _extract_grenade_trajectories(Parser(), 64)
+        expected_ticks = list(range(0, 120, 3))
+        if not duplicate_last_label:
+            expected_ticks.append(119)
+        assert len(trajectories) == 1
+        assert trajectories[0]["throw_tick"] == 0
+        assert trajectories[0]["end_tick"] == 119
+        assert [point["tick"] for point in trajectories[0]["points"]] == expected_ticks
+        assert frame.to_dict(orient="records") == rows
+        assert frame.index == labels
 
 
 def test_grenade_trajectory_never_matches_a_different_known_actor():

@@ -422,7 +422,7 @@ export function useDemoLibraryController({
     }
     try {
       ids.sort((a, b) => Number(a) - Number(b));
-      const { data } = await API.post("/demos/batch-summary", { ids });
+      const { data } = await API.post("/demos/batch-summary", { ids, summary_only: true });
       const failedItems = Array.isArray(data.failed) ? data.failed : [];
       if (!data.items?.length) {
         setBatchLoadError({
