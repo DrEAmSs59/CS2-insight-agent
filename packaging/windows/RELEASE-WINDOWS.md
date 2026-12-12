@@ -36,6 +36,21 @@ pnpm.cmd run desktop:build:ver -- 2.4.0
 
 Windows 端更新流程：下载校验签名 → 应用自动退出 → NSIS 以 passive 模式安装（安装 hook 会等待后端进程退出）→ 自动重启。Authenticode 证书签名（`WINDOWS_PFX_*`）与更新签名互相独立，两者都建议配置。
 
+## 可视化录制预览素材
+
+完整检出本仓库即可取得素材，无需另下压缩包。Free 当前清单有 64 个文件（19,239,448 字节），含 4 个镜头资源、43 个场景参考资源、14 个原生 HUD 资源和 3 张参考图。 以本次提交的 [资源清单](../../frontend/scripts/recording-preview-assets.json) 为准。
+
+在仓库根目录运行以下检查。第一条检查源码中的素材，第二条在桌面前端构建完成后检查实际产物。
+
+```powershell
+node frontend/scripts/recording-preview-assets.mjs
+node frontend/scripts/recording-preview-assets.mjs frontend/dist/recording-preview
+```
+
+桌面资源准备和 Vite 生产构建都会按清单核对文件大小和 SHA-256。出现 `missing` 或 `checksum mismatch` 时，检查检出是否完整，并从同一提交恢复报错文件。干净检出可没有本地 `data/` 目录，桌面资源准备脚本会创建空的目标目录，无需复制个人配置。
+
+更新素材时，将 [预览目录](../../frontend/public/recording-preview/) 内用到的文件与清单一并提交。保留 `.gitattributes` 的 `-text` 规则，避免 Git 转换换行符。只提交成品所需文件，原始提取缓存和临时截图留在本机。
+
 ## 指定版本本地打包（含 skin-core）
 
 若本机把私有仓库 `CS2-demo-anyskin` 放在与 Insight **同级**目录，可用一键脚本做两轮打包：先产出 Agent PE 供 allowlist，再编译/注入 `skin-core.exe`，最后打出带 sidecar 的 NSIS 安装包（**不**把 anyskin 源码打进本仓库）。
@@ -150,6 +165,12 @@ CI 预算：嵌入 resources 不超过 `120 MiB`，NSIS 安装包不超过 `45 M
 `skin-core.exe` **不在本仓库构建**；由闭源 `CS2-demo-anyskin` 产出后在打包时显式注入。只有设置 `CS2_SKIN_CORE_EXE` 时，`desktop:stage-resources` 才会复制它到 `frontend/src-tauri/bundle-resources/tools/skin-core.exe`；普通构建不会再从同级私有仓库静默拾取旧产物，缺失时 OSS CI 仍可正常构建。正式发布前请把本版主程序（及建议包含的 bundled `python.exe`）PE SHA-256 写入 skin-core 的父进程 allowlist，并用 anyskin `release-skin-core.ps1 -ParentPe ... -Pack` 产出 **release-ship + UPX** 的 `dist/skin-core.exe` 再注入（免费加固/加壳；非商业壳替代品）。
 
 Tauri 正式发布复用 `package_portable.ps1` 的 Python staging 能力。
+
+## Free 2.8.6 本地打包记录 · 2026-12-12
+
+- r1 安装包 `CS2 Insight Agent_2.8.6_x64-setup.exe`，129,004,254 字节，SHA-256 `7d1b4914a5a09e471587a5750aac830c235b552d0e558984ee8f757adba9c843`。源码 `6e1272aa`，AnySkin main `c5823910`。
+- 64 个预览文件均取自该提交，源码和前端产物的大小、SHA-256 均与清单一致。当时为干净检出手动创建了空 `data/`，后续脚本已兼容该目录缺失的情况。
+- Tauri 更新签名、3,638 个解包资源、解析器和 Skin Core 通信核验通过。Windows Authenticode 未签名。未覆盖安装或用成品实录。本次未发布。记录归档在 `Free/history/2.8.6-r1`。
 
 ## Free 2.8.3 打包记录 · 2026-11-14
 

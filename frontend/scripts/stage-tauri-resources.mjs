@@ -168,7 +168,11 @@ const bundledDataFiles = new Set([
   "basic.ini",
   "cs2-insight.config.example.json",
 ]);
-copyFiltered("data", (rel) => bundledDataFiles.has(rel.toLowerCase()));
+// data/ is ignored and can be absent in a clean release checkout.
+mkdirSync(join(destination, "data"), { recursive: true });
+if (existsSync(join(repoRoot, "data"))) {
+  copyFiltered("data", (rel) => bundledDataFiles.has(rel.toLowerCase()));
+}
 
 /** Open-source DEM truth-source and names-only rewrite sidecars. */
 function buildAndStageDemoTools() {
