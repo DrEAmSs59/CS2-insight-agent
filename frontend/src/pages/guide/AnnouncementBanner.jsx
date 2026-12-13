@@ -22,6 +22,7 @@ export default function AnnouncementBanner({ items = [] }) {
   const item = items[currentIndex];
   const warning = item.level === "warning";
   const body = effectiveLocale === "en" && item.body_en ? item.body_en : item.body_zh;
+  const detailUrl = effectiveLocale === "en" && item.link_url_en ? item.link_url_en : item.link_url;
   const Icon = warning ? AlertTriangle : Megaphone;
 
   return (
@@ -83,10 +84,10 @@ export default function AnnouncementBanner({ items = [] }) {
           }`}
         >
           <p className="whitespace-pre-line break-words">{body}</p>
-          {item.link_url && (
+          {detailUrl && (
             <button
               type="button"
-              onClick={() => openLink(item.link_url)}
+              onClick={() => openLink(detailUrl)}
               className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-cs2-orange hover:underline"
             >
               {t("guide.announcementDetails")}
