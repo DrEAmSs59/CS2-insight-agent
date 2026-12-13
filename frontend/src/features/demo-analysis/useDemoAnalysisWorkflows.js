@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import API from "../../api/api";
 import { useLocaleStore } from "../../i18n/localeStore";
@@ -10,7 +10,7 @@ import {
 } from "../../utils/demoBatchFailures";
 import { freezeToDeathDraftFromClipFilter } from "../../utils/freezeToDeathRoundFilter";
 import { playerIdentityKey } from "../../utils/playerIdentity";
-import { buildPendingDemoAnalysisSpecs, demoAnalysisRoster } from "./state/analysisCache";
+import { buildPendingDemoAnalysisSpecs, demoAnalysisRoster, hasCompleteCachedDemoAnalysis } from "./state/analysisCache";
 
 const LIBRARY_PARSE_CONCURRENCY = 2;
 
@@ -186,7 +186,7 @@ export function useDemoAnalysisWorkflows({
     if (viewingHere && !quietProgress) {
       setProgressText("");
       setAnalysisInlineProgress({ active: true, text: t("app.parsingDemo", { fn: filename }) });
-      setSelectedClientClipUids(new Set());
+      if (!context?.readCached) setSelectedClientClipUids(new Set());
     }
 
     try {
@@ -195,24 +195,36 @@ export function useDemoAnalysisWorkflows({
         target_players: names,
         locale: useLocaleStore.getState().locale,
       };
-      const roundConfig = freezeToDeathRoundsByMatch[index] ?? { picked: [] };
-      const pickedRounds = [...(roundConfig.picked || [])].sort((a, b) => a - b);
+      // Automatic parsing can start before React has rendered the new session.
+      const rounds = context?.demos
+        ? demos[index].analysis_index?.freeze_to_death_round_filter
+        : freezeToDeathRoundsByMatch[index]?.picked;
+      const pickedRounds = Array.isArray(rounds) ? [...rounds].sort((a, b) => a - b) : [];
       body.freeze_to_death_rounds = pickedRounds.length ? pickedRounds : null;
-      const { data } = activeLibraryDemoId
-        ? await API.post(`/demos/${activeLibraryDemoId}/analyze`, body, {
-            timeout: DEMO_ANALYSIS_REQUEST_TIMEOUT_MS,
-          })
-        : await API.post(
-            `/demo/parse-multi?filename=${encodeURIComponent(filename)}&path=${encodeURIComponent(demos[index]?.path || filename)}`,
-            body,
-            { timeout: DEMO_ANALYSIS_REQUEST_TIMEOUT_MS },
-          );
+      let data;
+      if (context?.readCached) {
+        const { data: item } = await API.get(`/demos/${activeLibraryDemoId}`);
+        if (!isCurrent()) return { stale: true };
+        if (item.result_error) throw new Error(item.result_error);
+        // The cache may have been cleared or replaced since the summary was read.
+        if (hasCompleteCachedDemoAnalysis({ players: demos[index].players, cached_result: item.result })) {
+          data = item.result;
+        }
+      }
+      const cacheHit = Boolean(data);
+      if (!cacheHit) {
+        const url = activeLibraryDemoId
+          ? `/demos/${activeLibraryDemoId}/analyze`
+          : `/demo/parse-multi?filename=${encodeURIComponent(filename)}&path=${encodeURIComponent(demos[index]?.path || filename)}`;
+        ({ data } = await API.post(url, body, { timeout: DEMO_ANALYSIS_REQUEST_TIMEOUT_MS }));
+      }
 
       if (!isCurrent()) return { stale: true };
       const processedPlayers = {};
       for (const [playerName, playerData] of Object.entries(data.players ?? {})) {
         processedPlayers[playerName] = {
           ...playerData,
+          match_meta: playerData.match_meta ?? data.match_meta ?? demos[index].match_meta ?? null,
           clips: ensureClientClipUidsOnClips(playerData.clips ?? []),
         };
       }
@@ -226,13 +238,17 @@ export function useDemoAnalysisWorkflows({
         matches[index] = {
           players: { ...(current?.players || {}), ...processedPlayers },
           analysis_workspace: data.analysis_workspace ?? current?.analysis_workspace ?? null,
-          has_player_keyboard_input: data.has_player_keyboard_input ?? null,
+          has_player_keyboard_input: data.has_player_keyboard_input ?? demos[index].has_player_keyboard_input ?? null,
           demo_path: demos[index].path,
           demo_filename: filename,
         };
         return matches;
       });
 
+      if (cacheHit) {
+        if (currentMatchIndexRef.current === index) setAnalysisInlineProgress(null);
+        return { ok: true };
+      }
       const firstMeta = Object.values(processedPlayers)[0]?.match_meta;
       const maxRounds = Math.max(
         1,
@@ -252,7 +268,7 @@ export function useDemoAnalysisWorkflows({
           : { picked: [] },
       }) : previous);
 
-      const rounds = firstMeta?.total_rounds ?? "?";
+      const totalRounds = firstMeta?.total_rounds ?? "?";
       const totalRegular = Object.values(processedPlayers).reduce(
         (sum, player) => sum + (player.clips ?? []).filter((clip) => clip.category !== "meme_death").length,
         0,
@@ -267,12 +283,12 @@ export function useDemoAnalysisWorkflows({
       const doneMessage = totalMeme > 0
         ? t("app.parseDoneWithMeme", {
             fn: filename,
-            rounds,
+            rounds: totalRounds,
             playerLabel,
             totalRegular,
             totalMeme,
           })
-        : t("app.parseDone", { fn: filename, rounds, playerLabel, totalRegular });
+        : t("app.parseDone", { fn: filename, rounds: totalRounds, playerLabel, totalRegular });
       if (!quietProgress) {
         if (currentMatchIndexRef.current === index) setAnalysisInlineProgress({ active: false, text: doneMessage });
         else setProgressText((previous) => (previous ? `${previous}\n${doneMessage}` : doneMessage));
@@ -288,6 +304,7 @@ export function useDemoAnalysisWorkflows({
       }
       return { ok: false, reason };
     } finally {
+      request.finished = true;
       if (isCurrent()) {
         setParsingByIndex((previous) => {
           if (!isCurrent()) return previous;
@@ -308,6 +325,20 @@ export function useDemoAnalysisWorkflows({
     t,
     uploadedDemos,
   ]);
+
+  // Keep unvisited cached matches as small library summaries. Use the same
+  // request ownership checks as a manual parse if the active session changes.
+  const loadActiveDetails = useEffectEvent(() => {
+    const demo = uploadedDemos?.[currentMatchIndex];
+    if (!demo?.analysis_index || parsedMatches?.[currentMatchIndex]
+        || !hasCompleteCachedDemoAnalysis(demo)) return;
+    const pending = parseRequestsRef.current.get(currentMatchIndex);
+    if (pending?.demos === uploadedDemos && pending.session === sessionRef.current && !pending.finished) return;
+    void handleParseForIndex(currentMatchIndex, demoAnalysisRoster(demo), { readCached: true });
+  });
+  useEffect(() => {
+    loadActiveDetails();
+  }, [currentMatchIndex, uploadedDemos]);
 
   const handleParse = useCallback(async () => {
     await handleParseForIndex(currentMatchIndex, null, null);

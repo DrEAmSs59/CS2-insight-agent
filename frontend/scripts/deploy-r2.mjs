@@ -145,6 +145,7 @@ async function main() {
   }
 
   const releaseNotes = process.env.RELEASE_NOTES || "";
+  const releaseNotesEn = process.env.RELEASE_NOTES_EN?.trim();
   const updateModeRaw = String(process.env.UPDATE_MODE || "normal").trim().toLowerCase();
   const updateMode = updateModeRaw === "force" ? "force" : "normal";
   const pubDate = new Date().toISOString();
@@ -154,6 +155,7 @@ async function main() {
   const latestJson = {
     version,
     notes: releaseNotes,
+    ...(releaseNotesEn && { notes_en: releaseNotesEn }),
     pub_date: pubDate,
     update_mode: updateMode,
     platforms: {

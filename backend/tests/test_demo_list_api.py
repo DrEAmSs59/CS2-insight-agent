@@ -60,7 +60,7 @@ def test_compact_list_route_uses_compact_query_and_forwards_all_filters(monkeypa
     monkeypatch.setattr(main.demo_db, "list_demos_compact", fake_list_demos_compact)
     monkeypatch.setattr(main.demo_db, "list_demos", forbidden_legacy_list)
 
-    response = _run(demo_library_api.list_demos_compact_api(**_route_kwargs()))
+    response = _run(demo_library_api.list_demos_compact_api(**_route_kwargs(sort_key="size", sort_dir="asc")))
 
     assert response["items"] == [{"id": 7, "has_result": True, "clip_count": 2}]
     assert response["total"] == 1
@@ -71,6 +71,8 @@ def test_compact_list_route_uses_compact_query_and_forwards_all_filters(monkeypa
     }
     assert calls["list"]["limit"] == 25
     assert calls["list"]["offset"] == 5
+    assert calls["list"]["sort_key"] == "size"
+    assert calls["list"]["sort_dir"] == "asc"
     assert calls["list"]["name_query"] == "match"
     assert calls["list"]["filters"] == {
         "map_names": ["de_mirage"],

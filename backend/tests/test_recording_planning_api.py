@@ -3,7 +3,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.recording.api import router
+from app.recording.api import build_v3_recorded_clip_meta, router
+from app.obs_director import _v3_clip_dict_for_rename
 from app.recording.models import RecordingRequestDTO
 from app.recording.plan_builder import build_plan
 
@@ -50,6 +51,26 @@ def test_removed_preview_endpoint_is_not_registered_or_advertised(client):
     schema = client.get("/openapi.json").json()
     assert "/api/recording/ai-director/preview" not in schema["paths"]
     assert "use_ai_director" not in schema["components"]["schemas"]["RecordingOptions"]["properties"]
+
+
+@pytest.mark.parametrize("grouped", [False, True])
+def test_standalone_defuse_uses_saved_window_and_defuser_pov(client, tmp_path, grouped):
+    payload = _request(tmp_path, "highlight", not grouped)
+    payload.update(source_type="defuse", events=[], source_ref={
+        "defuse_window": {"round": 6, "start_tick": 32039, "end_tick": 32551},
+    })
+    payload["options"]["group_victim_replays"] = grouped
+    response = client.post("/api/recording/plan", json=payload)
+    assert response.status_code == 200
+    segment, = response.json()["active_segments"]
+    assert (segment["start_tick"], segment["end_tick"], segment["round"]) == (32039, 32551, 6)
+    assert (segment["source_type"], segment["perspective"], segment["anchor_ticks"]) == ("defuse", "main", [])
+    assert segment["target_steamid64"] == payload["target_player"]["steamid64"]
+    assert response.json()["estimated_duration_sec"] == 8
+    dto = RecordingRequestDTO.model_validate(payload)
+    meta = build_v3_recorded_clip_meta(dto, build_plan(dto), {})
+    assert (meta["round"], meta["kill_count"], meta["kill_ticks"]) == (6, 0, [])
+    assert _v3_clip_dict_for_rename(dto)["round"] == 6
 
 
 @pytest.mark.parametrize("request_type", ["highlight", "kill_compilation"])

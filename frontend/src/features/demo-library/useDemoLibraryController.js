@@ -65,6 +65,8 @@ export function useDemoLibraryController({
   const [libraryAdvFilters, setLibraryAdvFilters] = useState(DEFAULT_ADVANCED_FILTERS);
   const [libraryJumpDraft, setLibraryJumpDraft] = useState("");
   const [libraryPageSize, setLibraryPageSize] = useState(12);
+  const [librarySort, updateLibrarySort] = useState({ key: "library", dir: "desc" });
+  const refreshSequence = useRef(0);
   const libraryPageSizeEffectSkipRef = useRef(false);
   const [batchLoadError, setBatchLoadError] = useState({
     open: false,
@@ -87,6 +89,11 @@ export function useDemoLibraryController({
     setLibraryPage(1);
   }, [libraryAdvFiltersKey]);
 
+  const setLibrarySort = useCallback((key, dir) => {
+    updateLibrarySort({ key, dir });
+    setLibraryPage(1);
+  }, []);
+
   const appendFilterParams = useCallback(
     (params) => appendLibraryFilterParams(params, libraryAdvFilters),
     [libraryAdvFilters],
@@ -95,16 +102,18 @@ export function useDemoLibraryController({
   const refreshDemoLibrary = useCallback(
     async (page = libraryPage, opts = {}) => {
       const { manageLoading = true, searchQ: searchQOverride } = opts;
+      const sequence = ++refreshSequence.current;
       if (manageLoading) setLibraryLoading(true);
       try {
         const limit = libraryPageSize;
         const offset = (page - 1) * limit;
-        const params = { limit, offset };
+        const params = { limit, offset, sort_key: librarySort.key, sort_dir: librarySort.dir };
         const effectiveSearch =
           searchQOverride !== undefined ? searchQOverride : librarySearchQ;
         if (effectiveSearch) params.q = effectiveSearch;
         appendFilterParams(params);
         const { data } = await API.get("/demos/compact", { params });
+        if (sequence !== refreshSequence.current) return;
         const items = data.items || [];
         setDemoLibraryItems(items);
         const total = typeof data.total === "number" ? data.total : null;
@@ -118,10 +127,10 @@ export function useDemoLibraryController({
       } catch {
         // A transient refresh failure must not discard the currently visible page.
       } finally {
-        if (manageLoading) setLibraryLoading(false);
+        if (sequence === refreshSequence.current) setLibraryLoading(false);
       }
     },
-    [appendFilterParams, libraryPage, libraryPageSize, librarySearchQ],
+    [appendFilterParams, libraryPage, libraryPageSize, librarySearchQ, librarySort],
   );
 
   const refreshDemoLibraryRef = useRef(refreshDemoLibrary);
@@ -413,7 +422,7 @@ export function useDemoLibraryController({
     }
     try {
       ids.sort((a, b) => Number(a) - Number(b));
-      const { data } = await API.post("/demos/batch-summary", { ids });
+      const { data } = await API.post("/demos/batch-summary", { ids, summary_only: true });
       const failedItems = Array.isArray(data.failed) ? data.failed : [];
       if (!data.items?.length) {
         setBatchLoadError({
@@ -522,6 +531,8 @@ export function useDemoLibraryController({
     setLibraryJumpDraft,
     libraryPageSize,
     setLibraryPageSize,
+    librarySort,
+    setLibrarySort,
     libraryTotalPages,
     batchLoadError,
     setBatchLoadError,

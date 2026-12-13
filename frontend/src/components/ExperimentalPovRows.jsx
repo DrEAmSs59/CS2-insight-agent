@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { AlertTriangle, CheckCircle2, XCircle } from "lucide-react";
 import {
   Segmented, SelectInput, SettingsButton, SettingsNote, SettingsRow, SettingsSubhead, Switch,
@@ -15,7 +15,7 @@ import {
 
 /** Pro's row presentation, restricted to existing Free controls. */
 export default function ExperimentalPovRows({
-  t,
+  t, sceneOnly = false, includeSceneEffects = true, compactRows = false, showSkyboxPreview = true,
   experimentalPovEnabled,
   onExperimentalPovChange,
   checkboxDisabled,
@@ -49,6 +49,7 @@ export default function ExperimentalPovRows({
   restorePov,
 }) {
   const [disclaimerOpen, setDisclaimerOpen] = useState(false);
+  const FeatureContainer = compactRows ? 'div' : Fragment;
   const povOn = !!experimentalPovEnabled;
   const mapAppearanceFooter = waxedSelected ? (
     <p className="text-xs text-cs2-text-muted" title={t("record.mapMaterialOutcome")}>
@@ -62,6 +63,7 @@ export default function ExperimentalPovRows({
 
   return (
     <>
+      {!sceneOnly && <>
       <SettingsRow
         testId="experimental-pov-card"
         label={t("pov.checkboxTitle")}
@@ -115,6 +117,7 @@ export default function ExperimentalPovRows({
         <SettingsNote tone="emerald" icon={CheckCircle2}>{t(povRestoreResult.messageKey)}</SettingsNote>
       ) : null}
 
+      <FeatureContainer {...(compactRows ? { className: 'pov-feature-grid' } : {})}>
       {povOn && onPovTeamcounterNumericChange ? (
         <SettingsRow indent label={t("settings.presetTeamcounterLabel")} tooltip="cl_teamcounter_playercount_instead_of_avatars">
           <Segmented
@@ -177,7 +180,10 @@ export default function ExperimentalPovRows({
         </SettingsRow>
       ) : null}
 
-      {canChangeMapAppearance || onRecordingSkyboxChange ? (
+      </FeatureContainer>
+      </>}
+      {includeSceneEffects && <>
+      {!sceneOnly && (canChangeMapAppearance || onRecordingSkyboxChange) ? (
         <SettingsSubhead>{t("settings.presetSceneEffects")}</SettingsSubhead>
       ) : null}
 
@@ -208,7 +214,7 @@ export default function ExperimentalPovRows({
       ) : null}
 
       {onRecordingSkyboxChange ? (
-        <RecordingSkyboxControl
+        <RecordingSkyboxControl showPreview={showSkyboxPreview}
           recordingSkybox={recordingSkybox}
           resources={skyboxResources}
           resourcesError={skyboxResourcesError}
@@ -217,6 +223,7 @@ export default function ExperimentalPovRows({
           rainSelected={rainSelected}
         />
       ) : null}
+      </>}
     </>
   );
 }

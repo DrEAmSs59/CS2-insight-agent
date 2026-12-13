@@ -80,6 +80,7 @@ export default {
   "match.demoExpiryRemaining": "{days}d {hours}h left",
   "match.remarkPlaceholder": "Add a note...",
   "match.remarkClickAdd": "Click to add a note...",
+  "match.remarkLoadFailed": "Could not load the note. Open it again to retry.",
   "match.remarkCancel": "Cancel",
   "match.remarkSave": "Save",
   "match.btnPlayCs2": "Advanced demo playback",

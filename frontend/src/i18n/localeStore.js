@@ -48,7 +48,32 @@ function normalizeEffective(next) {
   return resolved === "zh" || resolved === "en" ? resolved : "zh";
 }
 
-const initialLocale = normalizeConfig(readCachedLocale());
+// Interactive installs get a fresh stamp, while automatic updates leave it alone.
+const INSTALL_KEY = "cs2-insight.applied-install";
+function readInstallChoice() {
+  const choice = globalThis.__CS2_INSTALL_LOCALE__;
+  if (!choice?.id || !["zh", "en"].includes(choice.locale)) return null;
+  try {
+    return localStorage.getItem(INSTALL_KEY) === choice.id ? null : choice;
+  } catch {
+    return choice;
+  }
+}
+
+let pendingInstall = readInstallChoice();
+let savingInstall = null;
+
+function acknowledgeInstall() {
+  if (!pendingInstall) return;
+  try {
+    localStorage.setItem(INSTALL_KEY, pendingInstall.id);
+  } catch {
+    // Storage may be disabled in the WebView.
+  }
+  pendingInstall = null;
+}
+
+const initialLocale = pendingInstall?.locale ?? normalizeConfig(readCachedLocale());
 const initialEffectiveLocale = normalizeEffective(initialLocale);
 syncDocumentLanguage(initialEffectiveLocale);
 
@@ -58,13 +83,23 @@ export const useLocaleStore = create((set, get) => ({
   hydrated: false,
   persistenceError: null,
 
-  // 从后端配置注入（GET /api/config 拉取后调用）：只更新内存，不回写后端
+  // Only an explicit installer choice needs a one-time write after startup.
   hydrate: (next) => {
-    const locale = normalizeConfig(next);
+    const locale = pendingInstall?.locale ?? normalizeConfig(next);
     const effectiveLocale = normalizeEffective(locale);
     cacheLocale(locale);
     syncDocumentLanguage(effectiveLocale);
     set({ locale, effectiveLocale, hydrated: true, persistenceError: null });
+    if (!pendingInstall || savingInstall) return savingInstall;
+    if (next === locale) {
+      acknowledgeInstall();
+      return;
+    }
+    savingInstall = API.put("config", { locale })
+      .then(acknowledgeInstall)
+      .catch((error) => set({ persistenceError: error }))
+      .finally(() => { savingInstall = null; });
+    return savingInstall;
   },
 
   // 用户主动切换：立即更新 UI，并持久化到 cs2-insight.config.json（PUT /api/config）
@@ -79,7 +114,9 @@ export const useLocaleStore = create((set, get) => ({
     syncDocumentLanguage(effectiveLocale);
     set({ locale, effectiveLocale, persistenceError: null });
     try {
+      if (savingInstall) await savingInstall;
       await API.put("config", { locale });
+      acknowledgeInstall();
       return locale;
     } catch (error) {
       cacheLocale(previous.locale);

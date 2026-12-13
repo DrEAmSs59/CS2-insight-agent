@@ -2,14 +2,33 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import subprocess
 import sys
 import tempfile
+import threading
+import weakref
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, Optional
 
 from .parse_worker_ipc import dump_message, load_message
+from .replay_storage_guard import replay_access
+
+
+# Analysis replay and queue previews can request the same files concurrently.
+_replay_writer_locks = weakref.WeakValueDictionary()
+_replay_writer_guard = threading.Lock()
+
+# Batch analysis and replay requests can arrive from different windows. A
+# single full-match parser can occupy GiBs. Share the existing two-match
+# analysis budget across those requests without queuing recording probes.
+_FULL_MATCH_ACTIONS = {"analyze", "analyze_batch", "radar_timeline", "replay_effects", "materialize_replay"}
+_full_match_slots = threading.BoundedSemaphore(2)
+
+
+logger = logging.getLogger(__name__)
 
 
 class IsolatedParseError(RuntimeError):
@@ -30,7 +49,13 @@ def _timeout_seconds(action: str) -> float:
         return float(default)
 
 
+@replay_access()
 def run_parse_worker(action: str, **payload: Any) -> Any:
+    with _full_match_slots if action in _FULL_MATCH_ACTIONS else nullcontext():
+        return _execute_parse_worker(action, payload)
+
+
+def _execute_parse_worker(action: str, payload: dict[str, Any]) -> Any:
     req = {"action": action, **payload}
     timeout = _timeout_seconds(action)
     tmp_dir = Path(tempfile.gettempdir()) / "cs2_insight_parse_workers"
@@ -161,6 +186,7 @@ def extract_replay_effects_isolated(**kwargs: Any) -> Any:
     return run_parse_worker("replay_effects", **kwargs)
 
 
+@replay_access()
 def materialize_match_replay_parquet_isolated(
     demo_path: str,
     workspace: dict[str, Any],
@@ -168,12 +194,23 @@ def materialize_match_replay_parquet_isolated(
     fps: float = 32.0,
 ) -> dict[str, Any]:
     """Build the whole-match Rust Parquet cache without risking the API process."""
-    result = run_parse_worker(
-        "materialize_replay",
-        dem_path=demo_path,
-        workspace=workspace,
-        fps=float(fps),
-    )
+    from .features.demo_analysis.replay_match_cache import replay_cache_hit, replay_inputs
+
+    key = os.path.normcase(os.path.abspath(demo_path))
+    with _replay_writer_guard:
+        lock = _replay_writer_locks.setdefault(key, threading.Lock())
+    with lock:
+        # Recheck *inside* the per-demo lock. A queue preview, 2D viewer or
+        # camera project may have just published the same replay.
+        hit = replay_cache_hit(demo_path, workspace, fps=fps)
+        if hit is not None:
+            return hit
+        result = run_parse_worker(
+            "materialize_replay",
+            dem_path=demo_path,
+            workspace=replay_inputs(workspace),
+            fps=float(fps),
+        )
     if not isinstance(result, dict):
         raise IsolatedParseError("回放 Parquet worker 返回了无效结果")
     return result

@@ -19,6 +19,7 @@ def bypass_demo_library_lookup(monkeypatch):
     async def not_in_library(_path):
         return None
 
+    monkeypatch.setattr(demo_analysis_api, "compatible_demo_for_read", lambda path: (path, None))
     monkeypatch.setattr(demo_analysis_api.demo_db, "get_demo_by_path", not_in_library)
     monkeypatch.setattr(demo_analysis_api.demo_db, "get_demo_by_cached_path", not_in_library)
 
@@ -118,6 +119,38 @@ def test_parse_demo_multi_extracts_shared_analysis_workspace(monkeypatch, tmp_pa
     assert response["has_player_keyboard_input"] is False
     assert "__analysis_workspace__" not in response["players"]
     assert "__has_player_keyboard_input__" not in response["players"]
+
+
+def test_direct_parse_persists_only_replay_inputs_for_later_open(monkeypatch, tmp_path):
+    from app.features.demo_analysis import replay_match_cache as replay, replay_cache_storage as storage
+
+    monkeypatch.setenv("CS2_INSIGHT_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("CS2_INSIGHT_CONFIG", str(tmp_path / "config.json"))
+    monkeypatch.setattr(inspection, "UPLOAD_DIR", tmp_path)
+    demo_path = tmp_path / "match.dem"
+    demo_path.write_bytes(b"demo")
+    playable = tmp_path / "verified.dem"
+    playable.write_bytes(b"verified")
+    monkeypatch.setattr(demo_analysis_api, "compatible_demo_for_read", lambda path: (playable, None))
+    events = [{"type": "plant", "tick": 102}, {"type": "grenade", "tick": 110, "trajectory": [1, 2, 3]}]
+    workspace = {"map_name": "de_mirage", "rounds": [{
+        "round_number": 1, "start_tick": 100, "end_tick": 164, "events": events,
+    }]}
+
+    def analyze(path, *_):
+        assert path == str(playable)
+        return {"__analysis_workspace__": workspace, "alpha": {"clips": []}}
+
+    monkeypatch.setattr(demo_parse_isolation, "analyze_multi_isolated", analyze)
+    response = _run_parse_multi(players=["alpha"])
+    assert response["analysis_workspace"]["rounds"][0]["events"][1]["trajectory"] == [1, 2, 3]
+    assert not list(tmp_path.rglob("*.parquet"))
+    assert not list(tmp_path.rglob("*.zip"))
+    saved = replay.load_direct_replay_inputs(str(demo_path))
+    assert saved["requires_compatible_input"]
+    assert saved["rounds"][0]["events"] == [events[0], {"type": "grenade", "tick": 110}]
+    assert storage.remove_demo_replay_cache(str(demo_path))["removed_files"] == 1
+    assert replay.load_direct_replay_inputs(str(demo_path)) is None
 
 
 def test_parse_demo_multi_returns_stable_timeout_code(monkeypatch, tmp_path):

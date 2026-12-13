@@ -2,7 +2,8 @@ import { useId, useState } from "react";
 import { usesGroupedReplays } from "../../utils/groupedCompilationReplays";
 import { useT } from "../../i18n/useT.js";
 import { getRecordingPlanPreview } from "../../utils/recordingPlanPreview";
-import { mergedPacingForItem } from "../../utils/recordingQueueDerive";
+import { isStandaloneDefuse } from "../../recording/defuseHighlight";
+import { estimateItemRecordSeconds, mergedPacingForItem } from "../../utils/recordingQueueDerive";
 import { isRoundTimelineRoundClip } from "../../utils/montageUtils";
 import { isFreezeToDeathCompilation } from "../../utils/freezeToDeathRoundFilter";
 
@@ -24,6 +25,9 @@ function seconds(value) {
 /** Turn a recording plan into ordered blocks for the visual strip. */
 export function buildPlanBlocks(item, globalPacing, roundPlan, t) {
   const clip = item?.clipData || {};
+  if (isStandaloneDefuse(clip)) {
+    return [{ tone: "kill", label: t("queue.stripDefuse"), sec: seconds(estimateItemRecordSeconds(item, globalPacing)), flex: 1 }];
+  }
   if (usesGroupedReplays(item)) {
     if (roundPlan?.status !== "ready") return [];
     const { active_segments, tick_rate } = roundPlan.plan;
@@ -130,6 +134,7 @@ export function buildPlanBlocks(item, globalPacing, roundPlan, t) {
 
 export function planSummaryKey(item, globalPacing) {
   const clip = item?.clipData || {};
+  if (isStandaloneDefuse(clip)) return "queue.stripDefuse";
   if (usesGroupedReplays(item)) return clip.compilation_kind === "all_deaths" ? "queue.povTimingDeathGroup" : "queue.povTimingGroup";
   if (isFreezeToDeathCompilation(clip)) return "queue.planSummary_rounds";
   if (isRoundTimelineRoundClip(clip)) return "queue.planSummary_whole_round";

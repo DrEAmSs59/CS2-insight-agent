@@ -5,17 +5,18 @@ from __future__ import annotations
 import uuid
 import asyncio
 import logging
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Annotated, Any, Optional
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
 from ...api.demo_replay import PlayerAnalysisReviewRequest, PlayerClipReviewRequest
 from ...api_errors import error_detail
 from ...databases import demo_db
-from ...demo_compat_service import ensure_demo_compatible
+from ...demo_cache import library_copy_lock, materialize_locked_row, new_library_copy
+from ...demo_compat_service import compatible_demo_for_read, ensure_demo_compatible
+from ...replay_storage_guard import replay_access, replay_request
 from ...demo_library_hub import demo_library_hub
 from ...demo_paths import UPLOAD_DIR
 from ...env_utils import (
@@ -24,6 +25,7 @@ from ...env_utils import (
     load_config,
 )
 from ..demo_library.ingestion import infer_demo_source, remember_missing_player_keyboard_input
+from ..demo_library.roster import index_demo_player_stats
 from .inspection import (
     analyze_demo_sync,
     demo_failure_code,
@@ -101,11 +103,11 @@ async def upload_demo(
     )
     compat = await asyncio.to_thread(
         ensure_demo_compatible,
-        persistent_path,
+        dest,
         allow_truncated_packet_tail=True,
     )
 
-    players, match_meta, inspection_error = await safe_upload_demo_meta(persistent_path)
+    players, match_meta, inspection_error = await safe_upload_demo_meta(dest)
     demo_id = await _ensure_analysis_demo_row(persistent_path)
     keyboard_input = await _player_keyboard_input_for_open(persistent_path, match_meta)
     return {
@@ -148,7 +150,7 @@ async def upload_demos(
             )
             compat = await asyncio.to_thread(
                 ensure_demo_compatible,
-                persistent_path,
+                dest,
                 allow_truncated_packet_tail=True,
             )
             saved.append((filename, dest, persistent_path, compat))
@@ -163,7 +165,7 @@ async def upload_demos(
             return await safe_upload_demo_meta(dest)
 
     inspected = await asyncio.gather(
-        *(_inspect_one(persistent_path) for _, _, persistent_path, _ in saved)
+        *(_inspect_one(dest) for _, dest, _, _ in saved)
     )
     out: list[dict] = []
     for (filename, dest, persistent_path, compat), (players, match_meta, inspection_error) in zip(saved, inspected):
@@ -193,54 +195,62 @@ class OpenLocalDemosBody(BaseModel):
 
 @router.post("/api/demo/open-local")
 async def open_local_demos(body: OpenLocalDemosBody):
-    """Open Electron-selected demos by absolute path and repair each source once."""
+    """Open local demos under their original identity and inspect a compatible copy."""
 
-    opened: list[tuple[Path, Any]] = []
-    failed: list[dict] = []
-    for raw_path in body.paths:
+    inspect_sem = asyncio.Semaphore(demo_inspect_concurrency())
+
+    async def _open(raw_path: str) -> dict[str, Any]:
+        unpublished: Path | None = None
         try:
             path = Path(raw_path).resolve(strict=True)
             if not path.is_file() or path.suffix.lower() != ".dem":
                 raise ValueError("not a .dem file")
-            compat = await asyncio.to_thread(ensure_demo_compatible, path)
-            opened.append((path, compat))
+            async with inspect_sem, library_copy_lock(path):
+                row = await demo_db.get_demo_by_path(str(path))
+                if row:
+                    working = await materialize_locked_row(demo_db, row)
+                else:
+                    # Inspect exactly the bytes the analysis and recording paths will use.
+                    # A failed inspection must leave neither a new library row nor a loose copy.
+                    working, md5 = await asyncio.to_thread(new_library_copy, path)
+                    unpublished = working
+                compat = await asyncio.to_thread(ensure_demo_compatible, working)
+                players, match_meta, error = await safe_upload_demo_meta(working)
+                if error:
+                    return {"filename": path.name, "code": error}
+                demo_id = row["id"] if row else await _ensure_analysis_demo_row(path)
+                if unpublished:
+                    if not await demo_db.update_cached_path(str(path), str(working), content_md5=md5):
+                        raise FileNotFoundError(f"Demo library row removed: {path}")
+                    unpublished = None
+                # Reuse the inspection without resetting analysis status or user metadata.
+                await index_demo_player_stats(demo_id, str(path), precomputed_players=players)
+                keyboard_input = await _player_keyboard_input_for_open(path, match_meta)
+                return {
+                    "id": demo_id,
+                    "filename": path.name,
+                    "path": str(path),
+                    "uploaded_path": None,
+                    "source_scope": "original",
+                    "compatibility": {**compat.report.to_dict(), "cached": compat.cached},
+                    "players": players,
+                    "match_meta": match_meta,
+                    "has_player_keyboard_input": keyboard_input,
+                }
         except Exception as exc:  # noqa: BLE001
             logger.exception("Could not prepare local Demo: %s", raw_path)
-            failed.append(
-                demo_failure_item(Path(str(raw_path)).name or str(raw_path), exc, "prepare")
-            )
+            return demo_failure_item(Path(raw_path).name or raw_path, exc, "prepare")
+        finally:
+            if unpublished:
+                unpublished.unlink(missing_ok=True)
 
-    inspect_sem = asyncio.Semaphore(demo_inspect_concurrency())
-
-    async def _inspect_local(path: Path) -> tuple[list[dict], dict]:
-        async with inspect_sem:
-            return await safe_upload_demo_meta(path)
-
-    inspected = await asyncio.gather(*(_inspect_local(path) for path, _ in opened))
-    uploads: list[dict] = []
-    for (path, compat), (players, match_meta, inspection_error) in zip(opened, inspected):
-        if inspection_error:
-            failed.append({"filename": path.name, "code": inspection_error})
-            continue
-        demo_id = await _ensure_analysis_demo_row(path)
-        keyboard_input = await _player_keyboard_input_for_open(path, match_meta)
-        uploads.append(
-            {
-                "id": demo_id,
-                "filename": path.name,
-                "path": str(path),
-                "uploaded_path": None,
-                "source_scope": "original",
-                "compatibility": {**compat.report.to_dict(), "cached": compat.cached},
-                "players": players,
-                "match_meta": match_meta,
-                "has_player_keyboard_input": keyboard_input,
-            }
-        )
-    return {"uploads": uploads, "failed": failed}
+    with replay_access():
+        results = await asyncio.gather(*(_open(path) for path in body.paths))
+    return {"uploads": [item for item in results if "id" in item],
+            "failed": [item for item in results if "id" not in item]}
 
 
-@router.post("/api/demo/parse")
+@router.post("/api/demo/parse", dependencies=[Depends(replay_request)])
 async def parse_demo(req: ParseRequest, filename: str):
     from ...demo_parse_isolation import IsolatedParseError
 
@@ -281,7 +291,7 @@ class ParseMultiRequest(BaseModel):
     locale: str = "zh"
 
 
-@router.post("/api/demo/parse-multi")
+@router.post("/api/demo/parse-multi", dependencies=[Depends(replay_request)])
 async def parse_demo_multi(
     req: ParseMultiRequest,
     filename: str,
@@ -292,9 +302,10 @@ async def parse_demo_multi(
 
     try:
         dem_path = await resolve_uploaded_demo_path_async(path or filename)
+        playable, _ = await asyncio.to_thread(compatible_demo_for_read, dem_path)
         results_by_player = await asyncio.to_thread(
             analyze_multi_isolated,
-            str(dem_path),
+            str(playable),
             req.target_players,
             req.freeze_to_death_rounds,
         )
@@ -321,6 +332,16 @@ async def parse_demo_multi(
         logger.error("Multi-player Demo parse returned no player results filename=%s", filename)
         raise HTTPException(500, error_detail("DEMO_ANALYSIS_EMPTY"))
 
+    if isinstance(analysis_workspace, dict) and analysis_workspace.get("rounds"):
+        from .replay_match_cache import save_direct_replay_inputs
+        try:
+            await asyncio.to_thread(
+                save_direct_replay_inputs, str(dem_path), analysis_workspace,
+                requires_compatible_input=playable != dem_path,
+            )
+        except OSError:
+            logger.exception("Unable to cache replay inputs for %s", dem_path)
+
     return {
         "players": players_out,
         "analysis_workspace": analysis_workspace if isinstance(analysis_workspace, dict) else None,
@@ -335,7 +356,7 @@ class BatchParseRequest(BaseModel):
     locale: str = "zh"
 
 
-@router.post("/api/demo/parse-batch")
+@router.post("/api/demo/parse-batch", dependencies=[Depends(replay_request)])
 async def parse_demo_batch(req: BatchParseRequest):
     """
     批量解析：``paths`` 为上传后返回的绝对路径或 ``UPLOAD_DIR`` 下的文件名。
@@ -351,19 +372,23 @@ async def parse_demo_batch(req: BatchParseRequest):
     if not target:
         raise HTTPException(400, "target_player 不能为空")
 
-    workers = min(8, max(1, len(resolved)))
-    loop = asyncio.get_running_loop()
+    prepare_slots = asyncio.Semaphore(demo_inspect_concurrency())
 
-    def run_one(path_str: str) -> dict:
-        return analyze_demo_sync(path_str, target, req.freeze_to_death_rounds)
+    async def run_one(path: Path) -> dict:
+        async with prepare_slots:
+            playable, _ = await asyncio.to_thread(compatible_demo_for_read, path)
+            return await asyncio.to_thread(analyze_demo_sync, str(playable), target, req.freeze_to_death_rounds)
 
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        tasks = [loop.run_in_executor(pool, run_one, str(p)) for p in resolved]
-        try:
-            raw_matches: list[dict] = await asyncio.gather(*tasks)
-        except IsolatedParseError as e:
-            logger.error("Batch Demo parse failed: %s", e)
-            raise HTTPException(500, error_detail(demo_failure_code(e, "analysis"))) from e
+    tasks = [asyncio.create_task(run_one(path)) for path in resolved]
+    try:
+        raw_matches = await asyncio.gather(*tasks)
+    except IsolatedParseError as e:
+        logger.error("Batch Demo parse failed: %s", e)
+        raise HTTPException(500, error_detail(demo_failure_code(e, "analysis"))) from e
+    finally:
+        for task in tasks:
+            if not task.done():
+                task.cancel()
 
     cfg = load_config()
     matches_out: list[dict] = []

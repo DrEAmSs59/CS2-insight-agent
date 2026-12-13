@@ -1,3 +1,4 @@
+import { normalizeAnyHudLayout } from "./anyHudLayout.js";
 import { normalizeRecordingSkyboxId } from "./recordingSkybox.js";
 import { normalizeRecordingMapMaterialId } from "./recordingMapMaterial.js";
 import { normalizeRecordingWeatherEffectId } from "./recordingWeatherEffect.js";
@@ -104,6 +105,7 @@ export function warmupUiOptsToPersisted(opts) {
   const hasFov = !!opts.apply_fov && fov != null && Number.isFinite(Number(fov));
   const hasFlash = !!opts.apply_spectator_flashbang_opacity;
   return {
+    anyhud: normalizeAnyHudLayout(opts.anyhud),
     cl_draw_only_deathnotices: !!opts.cl_draw_only_deathnotices,
     hud_showtargetid_hide: !!opts.hud_showtargetid_hide,
     hide_clan_tags: opts.hide_clan_tags !== false,
@@ -150,6 +152,7 @@ export function warmupApiPayloadToPersisted(warmup) {
   const hasFlash =
     fb != null && Number.isFinite(Number(fb)) && Number(fb) >= 0.2 && Number(fb) <= 1;
   return {
+    anyhud: normalizeAnyHudLayout(warmup.anyhud),
     cl_draw_only_deathnotices: !!warmup.cl_draw_only_deathnotices,
     hud_showtargetid_hide: !!warmup.hud_showtargetid_hide,
     hide_clan_tags: warmup.hide_clan_tags !== false,

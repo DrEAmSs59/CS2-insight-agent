@@ -5,15 +5,15 @@ from pathlib import Path
 from .models import (
     RecordingRequestDTO, RecordingPlan, RequestType
 )
-from .normalizer import normalize
+from .normalizer import DemoEndTicks, normalize
 from .planners.event_clip_planner import plan_event_clip
 from .planners.event_compilation_planner import order_grouped_replays, plan_event_compilation
 from .planners.round_pov_planner import plan_round_pov
 from .postprocess.segment_postprocessor import postprocess_segments
 
 
-def build_plan(dto: RecordingRequestDTO) -> RecordingPlan:
-    req = normalize(dto)
+def build_plan(dto: RecordingRequestDTO, *, end_ticks: DemoEndTicks | None = None) -> RecordingPlan:
+    req = normalize(dto, end_ticks=end_ticks)
 
     extra_warnings: list[str] = list(req.warnings)
     from ..posthumous_kills import read_posthumous_kills_isolated, kills_at_tick
@@ -38,7 +38,7 @@ def build_plan(dto: RecordingRequestDTO) -> RecordingPlan:
         raw_segments = [segment for events in buckets.values()
                         for segment in _plan_events(replace(req, events=events))]
     else:
-        raw_segments = _plan_events(req) if req.events or req.rounds else []
+        raw_segments = _plan_events(req)
     extra_warnings.extend(w for w in req.warnings if w not in extra_warnings)
     # Death clips may also request the killer's POV: never select an already-dead killer.
     raw_segments = [s for s in raw_segments if not (
@@ -74,7 +74,7 @@ def build_plan(dto: RecordingRequestDTO) -> RecordingPlan:
             for segment in plan_event_clip(victim_req):
                 segment.metadata["posthumous_kill"] = True
                 raw_segments.append(segment)
-    if req.options.group_victim_replays or req.options.group_killer_replays:
+    if (req.events or special) and (req.options.group_victim_replays or req.options.group_killer_replays):
         raw_segments = order_grouped_replays(raw_segments, req)
     elif special:
         raw_segments.sort(key=lambda s:(s.start_tick, s.segment_index))

@@ -52,7 +52,7 @@ def test_verified_candidate_replaces_input(tool):
     source, _ = tool
     result = phase.repair_terminal_phase_in_place(source)
     assert source.read_bytes() == b"REPAIRED"
-    assert result == phase.TerminalPhaseResult(2, 100, 200)
+    assert result == phase.TerminalPhaseResult(2, 100, 200, digest(b"REPAIRED"))
     assert list(source.parent.iterdir()) == [source]
 
 
@@ -61,7 +61,9 @@ def test_clean_demo_is_not_replaced(tool):
     settings.report = receipt(b"ORIGINAL", None, changed=False)
     settings.output = None
     before = source.stat()
-    assert phase.repair_terminal_phase_in_place(source).rewritten_fields == 0
+    result = phase.repair_terminal_phase_in_place(source)
+    assert result.rewritten_fields == 0
+    assert result.playback_sha256 == digest(b"ORIGINAL")
     assert source.read_bytes() == b"ORIGINAL"
     assert source.stat().st_mtime_ns == before.st_mtime_ns
     assert source.stat().st_ino == before.st_ino

@@ -27,7 +27,8 @@
     "@tauri-apps/plugin-dialog": "^2.8.3",
     "@tauri-apps/plugin-opener": "^2.7.2",
     "@tauri-apps/plugin-process": "^2.4.0",
-    "@tauri-apps/plugin-updater": "^2.14.0"
+    "@tauri-apps/plugin-updater": "^2.14.0",
+    "three": "0.183.2"
   },
   "devDependencies": {
     "@aws-sdk/client-s3": "3.1154.0",

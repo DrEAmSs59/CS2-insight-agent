@@ -45,6 +45,12 @@ _TYPE_REMOVE_ALL_DECALS = 138
 _TYPE_GAME_EVENT = 207
 _WIN_PANEL_MATCH_EVENT_ID = 216
 _WIN_PANEL_MATCH_EVENT_NAME = b"cs_win_panel_match"
+# Canonical name (one-byte key and length), event id and tick (two u64 varints).
+_MAX_WIN_PANEL_EVENT_BYTES = 2 + len(_WIN_PANEL_MATCH_EVENT_NAME) + 2 * (1 + 10)
+_MAX_PATCH_BYTES = 16 * 1024 * 1024
+# UBitVar stores the low nibble, a two-bit selector, then 0/4/8/28 high bits.
+_UBITVAR_LAYOUT = ((6, 0), (10, 0xF0), (14, 0xFF0), (34, 0xFFFFFFF0))
+_READ_PACKET_WORD = struct.Struct("<Q").unpack_from
 
 # Defensive limits.  Real packet frames are far below these ceilings.
 _MAX_OUTER_FRAME_SIZE = 256 * 1024 * 1024
@@ -94,6 +100,7 @@ class PlaybackDemoReport:
     terminal_phase_checked: bool = False
     rewritten_terminal_phase_fields: int = 0
     remaining_terminal_phase_fields: int = 0
+    playback_sha256: str | None = None
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -160,7 +167,14 @@ class _PatchStats:
         self.max_per_frame = max(self.max_per_frame, rewritten)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
+class _FramePatch:
+    start: int
+    end: int
+    replacement: bytes
+
+
+@dataclass(frozen=True, slots=True)
 class _MessageRecord:
     message_type: int
     payload_size: int
@@ -192,6 +206,13 @@ def _read_varint_bytes(
     max_bits: int,
     context: str,
 ) -> tuple[int, int, bytes]:
+    # Most protobuf keys and frame lengths fit in one or two bytes.
+    if max_bits >= 14 and pos < len(data):
+        first = data[pos]
+        if first < 0x80:
+            return first, pos + 1, data[pos : pos + 1]
+        if pos + 1 < len(data) and data[pos + 1] < 0x80:
+            return (first & 0x7F) | (data[pos + 1] << 7), pos + 2, data[pos : pos + 2]
     max_bytes = (max_bits + 6) // 7
     value = 0
     start = pos
@@ -219,21 +240,21 @@ def _read_stream_varint(
         if allow_clean_eof:
             return None
         raise _fail(f"truncated {context} varint")
-    raw = bytearray(first)
+    if first[0] < 0x80:
+        return first[0], first
+    raw = first
     value = first[0] & 0x7F
-    if not (first[0] & 0x80):
-        return value, bytes(raw)
     for index in range(1, 5):
         part = reader.read(1)
         if not part:
             raise _fail(f"truncated {context} varint")
-        raw.extend(part)
+        raw += part
         byte = part[0]
         value |= (byte & 0x7F) << (7 * index)
         if not (byte & 0x80):
             if value > _U32_MAX:
                 raise _fail(f"overflowing {context} varint")
-            return value, bytes(raw)
+            return value, raw
     raise _fail(f"overflowing {context} varint")
 
 
@@ -373,24 +394,47 @@ def _read_unaligned_bytes(data: bytes, bit_pos: int, size: int) -> bytes:
         return data[start : start + size]
     shift = bit_pos & 7
     base = bit_pos >> 3
-    out = bytearray(size)
-    for index in range(size):
-        lo = data[base + index] >> shift
-        next_index = base + index + 1
-        hi = data[next_index] << (8 - shift) if next_index < len(data) else 0
-        out[index] = (lo | hi) & 0xFF
+    # Shift in bounded chunks rather than visiting every payload byte in Python.
+    out = bytearray()
+    while size:
+        n = min(size, 65536)
+        word = int.from_bytes(data[base : base + n + 1], "little")
+        out.extend((word >> shift).to_bytes(n + 1, "little")[:n])
+        base += n
+        size -= n
     return bytes(out)
 
 
-def _parse_netmessages(packet_data: bytes) -> list[_MessageRecord]:
+def _parse_netmessages(
+    packet_data: bytes, *, playback_only: bool = False,
+) -> list[_MessageRecord]:
+    """Validate every message boundary. Materialize only potential targets on a scan."""
     records: list[_MessageRecord] = []
     bit_pos = 0
     total_bits = len(packet_data) * 8
+    last_word = len(packet_data) - 8
     while total_bits - bit_pos > 8:
         start = bit_pos
-        message_type, bit_pos = _read_ubitvar(packet_data, bit_pos)
-        type_end = bit_pos
-        payload_size, bit_pos = _read_unaligned_varint(packet_data, bit_pos)
+        byte_pos = start >> 3
+        if byte_pos <= last_word:
+            # Even with seven bits of misalignment, a word holds the longest
+            # UBitVar (34 bits) and the first two payload length bytes.
+            word = _READ_PACKET_WORD(packet_data, byte_pos)[0] >> (start & 7)
+            width, high_mask = _UBITVAR_LAYOUT[(word >> 4) & 3]
+            message_type = (word & 15) | ((word >> 2) & high_mask)
+            type_end = start + width
+            length = word >> width
+            if not length & 0x80:
+                payload_size = length & 0x7F
+                bit_pos = type_end + 8
+            elif not length & 0x8000:
+                payload_size = (length & 0x7F) | ((length >> 1) & 0x3F80)
+                bit_pos = type_end + 16
+            else:
+                payload_size, bit_pos = _read_unaligned_varint(packet_data, type_end)
+        else:
+            message_type, type_end = _read_ubitvar(packet_data, start)
+            payload_size, bit_pos = _read_unaligned_varint(packet_data, type_end)
         if payload_size > _MAX_NETMESSAGE_PAYLOAD_SIZE:
             raise _fail(
                 "netmessage payload exceeds size limit: "
@@ -403,6 +447,10 @@ def _parse_netmessages(packet_data: bytes) -> list[_MessageRecord]:
                 f"netmessage type {message_type} payload extends past packet data"
             )
         bit_pos += payload_bits
+        if playback_only and message_type != _TYPE_REMOVE_ALL_DECALS and (
+            message_type != _TYPE_GAME_EVENT or payload_size > _MAX_WIN_PANEL_EVENT_BYTES
+        ):
+            continue
         records.append(
             _MessageRecord(
                 message_type=message_type,
@@ -589,9 +637,18 @@ def _copy_bit_range(
 ) -> int:
     source_bit = source_start_bit
     while source_bit < source_end_bit:
-        count = min(8 - (destination_bit & 7), source_end_bit - source_bit)
-        value = _read_bits_lsb(source, source_bit, count)
-        destination[destination_bit >> 3] |= value << (destination_bit & 7)
+        remaining = source_end_bit - source_bit
+        if not (destination_bit & 7) and remaining >= 8:
+            # Both rewriters append to an initially zeroed packet. Once aligned,
+            # only the two boundary fragments need a read-modify-write.
+            size = min(remaining >> 3, 65536)
+            start = destination_bit >> 3
+            destination[start : start + size] = _read_unaligned_bytes(source, source_bit, size)
+            count = size * 8
+        else:
+            count = min(8 - (destination_bit & 7), remaining)
+            value = _read_bits_lsb(source, source_bit, count)
+            destination[destination_bit >> 3] |= value << (destination_bit & 7)
         source_bit += count
         destination_bit += count
     return destination_bit
@@ -608,16 +665,14 @@ def _bit_ranges_equal(
     if left_end - left_start != right_end - right_start:
         return False
     remaining = left_end - left_start
-    while remaining:
-        count = min(32, remaining)
-        if _read_bits_lsb(left, left_start, count) != _read_bits_lsb(
-            right, right_start, count
-        ):
+    while remaining >= 8:
+        size = min(remaining >> 3, 65536)
+        if _read_unaligned_bytes(left, left_start, size) != _read_unaligned_bytes(right, right_start, size):
             return False
-        left_start += count
-        right_start += count
-        remaining -= count
-    return True
+        left_start += size * 8
+        right_start += size * 8
+        remaining -= size * 8
+    return _read_bits_lsb(left, left_start, remaining) == _read_bits_lsb(right, right_start, remaining)
 
 
 def _strip_playback_messages(
@@ -627,7 +682,9 @@ def _strip_playback_messages(
     drop_win_panel_match: bool,
     allow_win_panel_tick_fallback: bool = False,
 ) -> Optional[tuple[bytes, int, int]]:
-    records = _parse_netmessages(packet_data)
+    records = _parse_netmessages(packet_data, playback_only=True)
+    if not records:
+        return None
     type138_targets = (
         [record for record in records if record.message_type == _TYPE_REMOVE_ALL_DECALS]
         if drop_legacy_type138
@@ -679,7 +736,8 @@ def _strip_playback_messages(
         )
 
     target_starts = {record.start_bit for record in targets}
-    kept = [record for record in records if record.start_bit not in target_starts]
+    # Only affected packets need full records for the bit-exact retention audit.
+    kept = [record for record in _parse_netmessages(packet_data) if record.start_bit not in target_starts]
     kept_bits = sum(record.end_bit - record.start_bit for record in kept)
     rewritten = bytearray((kept_bits + 7) // 8)
     destination_bit = 0
@@ -751,6 +809,13 @@ def _parse_proto_fields(
     target_field_number: int,
 ) -> Optional[tuple[int, int, int]]:
     """Return (key_end, value_start, value_end) for one bytes field."""
+
+    # Ordinary CDemoPacket frames contain exactly field 3. Only bypass the
+    # full protobuf walk if its declared length consumes the complete frame.
+    if target_field_number == 3 and data and data[0] == 0x1A:
+        size, start, _ = _read_varint_bytes(data, 1, max_bits=64, context="protobuf length")
+        if size <= _MAX_PROTOBUF_FIELD_SIZE and start + size == len(data):
+            return 1, start, len(data)
 
     pos = 0
     target: Optional[tuple[int, int, int]] = None
@@ -992,12 +1057,12 @@ def _validate_header_offsets(
 def _scan_stream(
     reader: BinaryIO,
     *,
-    stop_after_first_selected: bool = False,
     drop_legacy_type138: bool = True,
     drop_win_panel_match: bool = False,
     win_panel_match_tick: Optional[int] = None,
     logical_end_offset: Optional[int] = None,
     allow_truncated_packet_tail: bool = False,
+    frame_patches: Optional[list[_FramePatch]] = None,
 ) -> tuple[
     _PatchStats,
     tuple[int, int],
@@ -1015,14 +1080,13 @@ def _scan_stream(
     offset_commands: dict[int, int] = {}
     stats = _PatchStats()
     max_tick = 0
-    inspection_complete = False
+    patch_bytes = 0
 
     while True:
         if logical_end_offset is not None:
-            current_offset = reader.tell()
-            if current_offset == logical_end_offset:
+            if old_pos == logical_end_offset:
                 break
-            if current_offset > logical_end_offset:
+            if old_pos > logical_end_offset:
                 raise _fail("compatibility scan crossed its validated logical EOF")
         command_result = _read_stream_varint(
             reader, context="outer command", allow_clean_eof=True
@@ -1038,8 +1102,8 @@ def _scan_stream(
         if size > _MAX_OUTER_FRAME_SIZE:
             raise _fail(f"outer frame exceeds size limit: {size}")
         command = raw_command & ~_COMPRESSED_COMMAND_FLAG
+        payload_offset = old_pos + len(raw_command_bytes) + len(raw_tick_bytes) + len(raw_size_bytes)
         if allow_truncated_packet_tail:
-            payload_offset = reader.tell()
             available = file_size - payload_offset
             if size > available:
                 missing = size - available
@@ -1072,15 +1136,15 @@ def _scan_stream(
                     ),
                 )
         payload = _read_exact(reader, size, context="outer frame payload")
-        if logical_end_offset is not None and reader.tell() > logical_end_offset:
+        if logical_end_offset is not None and payload_offset + size > logical_end_offset:
             raise _fail("outer frame crosses the validated logical EOF")
 
         if old_pos in (old_offset_a, old_offset_b):
             offset_commands[old_pos] = command
         stats.outer_frames += 1
-        if int(tick) != _U32_MAX:
-            max_tick = max(max_tick, int(tick))
-        inspect_packet = not inspection_complete and (
+        if allow_truncated_packet_tail and max_tick < tick < _U32_MAX:
+            max_tick = tick
+        inspect_packet = (
             drop_legacy_type138
             or drop_win_panel_match
             or (win_panel_match_tick is not None and tick == win_panel_match_tick)
@@ -1091,7 +1155,7 @@ def _scan_stream(
                 if raw_command & _COMPRESSED_COMMAND_FLAG
                 else payload
             )
-            _patch_outer_payload(
+            patched = _patch_outer_payload(
                 command,
                 decoded,
                 tick,
@@ -1100,21 +1164,18 @@ def _scan_stream(
                 drop_win_panel_match=drop_win_panel_match,
                 win_panel_match_tick=win_panel_match_tick,
             )
-            if stop_after_first_selected and (
-                stats.removed_messages or stats.removed_win_panel_events
-            ):
-                if allow_truncated_packet_tail:
-                    # Keep validating outer framing through physical EOF, but
-                    # stop decompressing packets after the repair decision is known.
-                    inspection_complete = True
+            if patched is not None and frame_patches is not None:
+                stored = _snappy_compress(patched) if raw_command & _COMPRESSED_COMMAND_FLAG else patched
+                replacement = raw_command_bytes + raw_tick_bytes + _encode_varint(len(stored)) + stored
+                # Account for many tiny frames too. Dense edits fall back to
+                # the streaming rewriter rather than retaining the whole demo.
+                patch_bytes += len(replacement) + 128
+                if patch_bytes > _MAX_PATCH_BYTES:
+                    frame_patches.clear()
+                    frame_patches = None
                 else:
-                    return stats, (old_offset_a, old_offset_b), None
-        old_pos += (
-            len(raw_command_bytes)
-            + len(raw_tick_bytes)
-            + len(raw_size_bytes)
-            + len(payload)
-        )
+                    frame_patches.append(_FramePatch(old_pos, payload_offset + size, replacement))
+        old_pos = payload_offset + size
 
     _validate_header_offsets(old_offset_a, old_offset_b, offset_commands)
     return stats, (old_offset_a, old_offset_b), None
@@ -1124,7 +1185,7 @@ def scan_demo_legacy_type138(source_path: os.PathLike[str] | str) -> DemoCompati
     """Classify a demo by strict packet content; never use timestamps."""
 
     source = Path(source_path)
-    with source.open("rb") as reader:
+    with source.open("rb", buffering=1024 * 1024) as reader:
         stats, _offsets, _truncated_tail = _scan_stream(reader)
     return DemoCompatibilityScan(
         selected_messages=stats.removed_messages,
@@ -1147,7 +1208,7 @@ def scan_demo_playback_messages(
     """Scan exactly the selected compatibility message classes."""
 
     source = Path(source_path)
-    with source.open("rb") as reader:
+    with source.open("rb", buffering=1024 * 1024) as reader:
         stats, _offsets, _truncated_tail = _scan_stream(
             reader,
             drop_legacy_type138=scan_legacy_type138,
@@ -1870,6 +1931,33 @@ def _count_terminal_chroma_spawn_group_reference_redirects(
                 transform=inspect_packet,
             )
     return redirected, mismatched
+
+
+def _apply_frame_patches(
+    reader: BinaryIO,
+    writer: BinaryIO,
+    offsets: tuple[int, int],
+    patches: list[_FramePatch],
+) -> None:
+    """Copy untouched ranges from the audited source. Its offsets are frame boundaries."""
+    remapped = []
+    for offset in offsets:
+        delta = sum(len(p.replacement) - (p.end - p.start) for p in patches if p.end <= offset)
+        if not 0 <= offset + delta <= _U32_MAX:
+            raise _fail("rewritten short-header offset exceeds u32")
+        remapped.append(offset + delta)
+    writer.write(_MAGIC + struct.pack("<II", *remapped))
+    reader.seek(16)
+    position = 16
+    for patch in patches:
+        while position < patch.start:
+            size = min(patch.start - position, 4 * 1024 * 1024)
+            writer.write(_read_exact(reader, size, context="unchanged demo range"))
+            position += size
+        writer.write(patch.replacement)
+        reader.seek(patch.end)
+        position = patch.end
+    shutil.copyfileobj(reader, writer, length=4 * 1024 * 1024)
 
 
 def _rewrite_stream(
@@ -3018,15 +3106,15 @@ def repair_demo_in_place(
     source_before = _stat_fingerprint(source.stat())
     recovered_plan: Optional[_UnfinalizedDemoRecoveryPlan] = None
 
-    # Complete demos now share one pass for strict terminal-tail classification
-    # and compatibility-message detection. Without tail recovery, retain the
-    # early exit for legacy messages near the beginning of a Demo.
-    with source.open("rb") as reader:
+    # Audit every source packet once. Stage only the few changed frames so
+    # copying the other ranges does not repeat decompression and decoding.
+    frame_patches: list[_FramePatch] = []
+    with source.open("rb", buffering=1024 * 1024) as reader:
         if _stat_fingerprint(os.fstat(reader.fileno())) != source_before:
             raise _fail("source demo changed before compatibility scan started")
-        initial_stats, _, truncated_tail = _scan_stream(
+        initial_stats, offsets, truncated_tail = _scan_stream(
             reader,
-            stop_after_first_selected=True,
+            frame_patches=frame_patches,
             drop_legacy_type138=True,
             drop_win_panel_match=True,
             allow_truncated_packet_tail=allow_truncated_packet_tail,
@@ -3040,8 +3128,8 @@ def repair_demo_in_place(
         )
         if _stat_fingerprint(source.stat()) != source_before:
             raise _fail("source demo changed while terminal recovery was classified")
-        # Recovery always changes the suffix, so the rewrite pass can perform
-        # the compatibility scan and patch without a redundant packet decode.
+        # Recovery rebuilds the suffix and has its own complete prefix audit.
+        frame_patches.clear()
         initial_stats = _PatchStats(outer_frames=recovered_plan.complete_frames)
     if (
         recovered_plan is None
@@ -3076,7 +3164,10 @@ def repair_demo_in_place(
         with temp_file as writer, source.open("rb") as reader:
             if _stat_fingerprint(os.fstat(reader.fileno())) != source_before:
                 raise _fail("source demo changed before compatibility repair started")
-            if recovered_plan is None:
+            if frame_patches:
+                _apply_frame_patches(reader, writer, offsets, frame_patches)
+                stats = initial_stats
+            elif recovered_plan is None:
                 stats = _rewrite_stream(
                     reader,
                     writer,

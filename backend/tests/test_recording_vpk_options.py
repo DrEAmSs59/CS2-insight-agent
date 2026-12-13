@@ -81,6 +81,23 @@ def test_rain_keeps_explicit_skybox_and_rejects_waxed_overlap(queue_api):
     assert exc.value.status_code == 422
 
 
+def test_anyhud_reaches_free_obs_without_enabling_pov_or_other_overlays(queue_api):
+    layout = {"version": 2, "enabled": True, "coordinateSpace": "viewport",
+              "components": {"radar": {"placement": {"x": .2, "y": .3, "scale": 1.25}}}}
+    warmup = queue_api(warmup={"anyhud": layout},
+        pov_hud={"enabled": False, "voice_mode": "mute", "input_hud_enabled": False})
+    assert warmup.anyhud.components["radar"].placement.x == .2
+    assert not warmup.pov_hud_enabled
+    assert not warmup.recording_hud_enabled
+
+
+def test_invalid_anyhud_is_not_silently_discarded_by_free_queue(queue_api):
+    with pytest.raises(HTTPException) as exc:
+        queue_api(warmup={"anyhud": {"version": 2, "components": {"radar": {
+            "placement": {"x": 1.5, "y": 0, "scale": 1}}}}})
+    assert exc.value.status_code == 422
+
+
 def test_omitted_effect_fields_use_saved_preset(queue_api):
     warmup = queue_api()
     assert warmup.skybox_id == "cartoon3"

@@ -370,3 +370,25 @@ def test_invalid_prepared_window_is_rejected(monkeypatch):
     monkeypatch.setattr(input_track, "load_input_report", lambda _path: _report())
     with pytest.raises(ValueError, match="Invalid input-track tick window"):
         input_track.prepare_input_track_batch("missing.dem", [(20, 10)])
+
+
+def test_window_decodes_only_slots_owned_by_the_selected_player(monkeypatch):
+    report = _report()
+    report["tracks"].append({"slot": 13, "changes": 1, "encoded": "a.3"})
+    original = input_command._decode_changes
+    calls = []
+
+    def decode(track):
+        calls.append(track)
+        return original(track)
+
+    monkeypatch.setattr(input_command, "_decode_changes", decode)
+    input_command.extract_player_input_track(
+        report, steamid="76561198386265483", player_name=None, start_tick=100, end_tick=105,
+    )
+    assert calls == [report["tracks"][0]["encoded"]]
+
+
+def test_window_uses_last_state_on_duplicate_tick_and_excludes_next_bucket():
+    changes = [(10, 1), (10, 2), (11, 4), (12, 8)]
+    assert input_command._mask_union_between(changes, 10, 12) == 6

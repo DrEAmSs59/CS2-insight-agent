@@ -4,6 +4,7 @@ import { DEMO_TICK_RATE } from "./montageUtils";
 import { isFreezeToDeathCompilation } from "./freezeToDeathRoundFilter";
 import { limitRecordingPacing } from "./recordingPacing.js";
 import { posthumousOnly } from "./posthumousKills";
+import { isStandaloneDefuse } from "../recording/defuseHighlight";
 
 /** @param {Record<string, unknown>} gp */
 function gNum(gp, key) {
@@ -81,6 +82,9 @@ export function estimateItemRecordSeconds(item, globalPacing, roundPlan) {
   const po = item.pacing_override && typeof item.pacing_override === "object" ? item.pacing_override : {};
   const gp = globalPacing && typeof globalPacing === "object" ? globalPacing : {};
   const { pre_first_sec, post_last_sec, max_gap_sec } = mergedPacingForItem(item, globalPacing);
+  if (isStandaloneDefuse(clip)) {
+    return Math.round((clip.end_tick - clip.start_tick) / (clip.tick_rate || DEMO_TICK_RATE));
+  }
   let pre = Math.max(0.5, pre_first_sec);
   let post = Math.max(0.5, post_last_sec);
   const thresholdTicks = max_gap_sec * DEMO_TICK_RATE;
@@ -191,7 +195,7 @@ export function countPovSegments(queue) {
   if (!queue?.length) return 0;
   let n = 0;
   for (const it of queue) {
-    if (posthumousOnly(it.clipData)) continue;
+    if (posthumousOnly(it.clipData) || isStandaloneDefuse(it.clipData)) continue;
     const po = it.pacing_override || {};
     if (po.victim_pov) n += 1;
     if (po.killer_pov) n += 1;

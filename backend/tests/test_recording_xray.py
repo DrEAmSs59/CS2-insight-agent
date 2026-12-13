@@ -74,7 +74,7 @@ def test_queue_embeds_demo_policy_and_preserves_pov_override(monkeypatch, tmp_pa
     monkeypatch.setattr(pov_hud_manager, "restore_pov_after_cs2_exit", lambda *a, **k: {"verified": True})
     monkeypatch.setattr(obs_recording_controller, "OBSRecordingController", Controller)
     monkeypatch.setattr(obs_targets, "prepare_obs_plan_targets", lambda plans, _: plans)
-    monkeypatch.setattr(plan_builder, "build_plan", lambda dto: SimpleNamespace(
+    monkeypatch.setattr(plan_builder, "build_plan", lambda dto, **kwargs: SimpleNamespace(
         request_id=dto.request_id, demo_path=dto.demo.demo_path, segments=[SimpleNamespace(
             disabled=False, target_spec_slot=1, target_steamid64="76561198000000000",
             segment_index=0, start_tick=100, end_tick=200, metadata={"obs_controller_slot": 1},

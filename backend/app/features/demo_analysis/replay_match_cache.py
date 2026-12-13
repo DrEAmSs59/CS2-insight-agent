@@ -2,18 +2,20 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
 import math
 import os
 import time
-from functools import lru_cache
+import uuid
 from pathlib import Path
 from typing import Any
 
 from ... import native_table as pd
 from ...demoparser_runtime import REQUIRED_DEMOPARSER_VERSION
+from . import replay_effects_cache
 from .replay_cache_storage import (
     replay_cache_namespace_root,
     replay_cache_namespace_roots,
@@ -28,7 +30,7 @@ from .weapons import _normalize_item
 
 logger = logging.getLogger(__name__)
 
-REPLAY_MATCH_CACHE_VERSION = 7
+REPLAY_MATCH_CACHE_VERSION = 13
 REPLAY_MATCH_FPS = 32.0
 
 _RAW_PLAYER_FIELDS = (
@@ -113,7 +115,7 @@ def replay_match_cache_key(
     if not fingerprint:
         return None
     raw = (
-        f"{REPLAY_MATCH_CACHE_VERSION}|{REQUIRED_DEMOPARSER_VERSION}|"
+        f"{REPLAY_MATCH_CACHE_VERSION}|{replay_effects_cache.CACHE_VERSION}|{REQUIRED_DEMOPARSER_VERSION}|"
         f"{fingerprint['path']}|{fingerprint['size']}|"
         f"{fingerprint['mtime_ns']}|{float(fps):.6f}|{float(tick_rate):.6f}"
     )
@@ -544,6 +546,112 @@ def _frames_from_dataframe(frame: Any, spec: dict[str, Any], meta: dict[str, Any
     return frames
 
 
+def replay_inputs(workspace: dict[str, Any]) -> dict[str, Any]:
+    """Keep analysis-only fields (notably trajectories and cosmetics) out of replay IPC."""
+    replay = {k: workspace[k] for k in ("map_name", "tick_rate", "demo_end_tick", "players",
+                                       "replay_skin_loadouts", "requires_compatible_input")
+              if k in workspace}
+    replay["rounds"] = []
+    for row in workspace.get("rounds") or []:
+        if not isinstance(row, dict):
+            continue
+        slim = {k: row[k] for k in ("round_number", "freeze_end_tick", "start_tick", "record_end_tick",
+                                    "end_tick", "round_end_tick", "team_a_side", "team_b_side",
+                                    "winner_team_key", "shots") if k in row}
+        slim["events"] = [
+            {k: v for k, v in event.items() if k != "trajectory"}
+            for event in row.get("events") or [] if isinstance(event, dict)
+        ]
+        replay["rounds"].append(slim)
+    return replay
+
+
+def save_direct_replay_inputs(
+    demo_path: str, workspace: dict[str, Any], *, requires_compatible_input: bool = False,
+) -> None:
+    """Direct /parse-multi clients have no saved library result to rebuild from."""
+    from ...replay_storage_guard import replay_access
+
+    with replay_access():
+        key = replay_match_cache_key(demo_path)
+        if not key:
+            raise FileNotFoundError(demo_path)
+        key += "-inputs"
+        path = _cache_root() / f"{key}.meta.json"
+        tmp = path.with_suffix(f".{uuid.uuid4().hex}.partial")
+        inputs = replay_inputs(workspace)
+        if requires_compatible_input:
+            inputs["requires_compatible_input"] = True
+        try:
+            tmp.write_text(json.dumps({
+                "version": REPLAY_MATCH_CACHE_VERSION, "parser_runtime": REQUIRED_DEMOPARSER_VERSION,
+                "cache_key": key, "demo_fingerprint": _demo_fingerprint(demo_path),
+                "workspace": inputs,
+            }, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+            tmp.replace(path)
+            try:
+                register_replay_cache_entry("matches", demo_path, key, (path,))
+            except OSError:
+                invalidate_owner_index()
+                raise
+        finally:
+            tmp.unlink(missing_ok=True)
+
+
+def load_direct_replay_inputs(demo_path: str) -> dict[str, Any] | None:
+    key = replay_match_cache_key(demo_path)
+    if key:
+        path = _cache_root() / f"{key}-inputs.meta.json"
+        try:
+            payload = json.loads(path.read_bytes())
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError) as exc:
+            logger.warning("Unable to read replay inputs for %s: %s", demo_path, exc)
+            return None
+        if isinstance(payload, dict) and payload.get("cache_key") == key + "-inputs":
+            return payload.get("workspace")
+    return None
+
+
+async def replay_workspace(database, original: str, working: str | Path) -> dict[str, Any] | None:
+    """Resolve both library aliases before consulting a direct /parse-multi index."""
+    workspace = await database.get_analysis_workspace(original)
+    if workspace is None and str(working) != original:
+        workspace = await database.get_analysis_workspace(str(working))
+    if workspace is None:
+        # Queue requests may supply just the working copy's path.
+        row = await database.get_demo_by_cached_path(str(working))
+        owner = (row or {}).get("path")
+        if owner and owner not in {original, str(working)}:
+            workspace = await database.get_analysis_workspace(owner)
+    if workspace is None:
+        workspace = await asyncio.to_thread(load_direct_replay_inputs, str(working))
+    return workspace
+
+
+def replay_cache_hit(demo_path: str, workspace: dict[str, Any], *, fps: float) -> dict[str, Any] | None:
+    """Validate the compact index and workspace boundaries before spawning a parser."""
+    started = time.perf_counter()
+    rate = max(0.001, float(workspace.get("tick_rate") or 64.0))
+    key = replay_match_cache_key(demo_path, fps=fps, tick_rate=rate)
+    entry = _load_meta_entry(key) if key else None
+    if not entry:
+        return None
+    meta, parquet_path = entry
+    rounds = meta.get("rounds") or []
+    if not rounds or _round_boundaries(rounds) != _round_boundaries(_clean_rounds(workspace)):
+        return None
+    return {
+        "status": "parquet_hit",
+        "cache_key": key,
+        "rounds": len(rounds),
+        "frames": sum(_int(item.get("frame_count")) for item in rounds),
+        "bytes": parquet_path.stat().st_size,
+        "elapsed_ms": round((time.perf_counter() - started) * 1000, 2),
+    }
+
+
 def materialize_match_replay_parquet_impl(
     *,
     demo_path: str,
@@ -558,6 +666,9 @@ def materialize_match_replay_parquet_impl(
     from app.radar.radar_map_assets import lookup_map_data
 
     started = time.perf_counter()
+    hit = replay_cache_hit(demo_path, workspace, fps=fps)
+    if hit is not None:
+        return hit
     rounds = _clean_rounds(workspace)
     if not rounds:
         return {"status": "skipped", "reason": "workspace has no valid rounds"}
@@ -566,33 +677,6 @@ def materialize_match_replay_parquet_impl(
     if not cache_key:
         raise FileNotFoundError(demo_path)
     parquet_path, meta_path = _cache_paths(cache_key)
-
-    existing_entry = _load_meta_entry(cache_key)
-    existing = existing_entry[0] if existing_entry else None
-    existing_parquet_path = existing_entry[1] if existing_entry else None
-    expected_boundaries = _round_boundaries(rounds)
-    existing_boundaries = _round_boundaries(existing.get("rounds") or []) if existing else []
-    if (
-        existing is not None
-        and existing_parquet_path is not None
-        and existing_parquet_path.is_file()
-        and existing_boundaries == expected_boundaries
-    ):
-        return {
-            "status": "parquet_hit",
-            "cache_key": cache_key,
-            "rounds": len(existing.get("rounds") or []),
-            "frames": sum(_int(item.get("frame_count")) for item in existing.get("rounds") or []),
-            "bytes": existing_parquet_path.stat().st_size,
-            "elapsed_ms": round((time.perf_counter() - started) * 1000, 2),
-        }
-    if existing is not None and existing_parquet_path is not None and existing_parquet_path.is_file():
-        logger.info(
-            "Rebuilding stale replay Parquet round boundaries: key=%s cached=%s expected=%s",
-            cache_key,
-            existing_boundaries,
-            expected_boundaries,
-        )
 
     round_specs: list[dict[str, Any]] = []
     all_ticks: list[int] = []
@@ -608,7 +692,6 @@ def materialize_match_replay_parquet_impl(
             {
                 **round_row,
                 "frame_count": len(ticks),
-                "sample_ticks": ticks,
             }
         )
         all_ticks.extend(ticks)
@@ -623,7 +706,14 @@ def materialize_match_replay_parquet_impl(
     broad_end = max(item["end_tick"] for item in round_specs)
     parquet_tmp = parquet_path.with_suffix(f"{parquet_path.suffix}.partial")
     meta_tmp = meta_path.with_suffix(f"{meta_path.suffix}.partial")
-    parser = parser if parser is not None else DemoParser(str(demo_path))
+    if parser is None:
+        source = Path(demo_path)
+        if workspace.get("requires_compatible_input"):
+            # Direct uploads can require a repaired baseline. Keep cache ownership
+            # tied to the original Demo and resolve the verified input on demand.
+            from ...demo_compat_service import compatible_demo_for_read
+            source, _ = compatible_demo_for_read(source)
+        parser = DemoParser(str(source))
     try:
         player_skin_loadouts = build_player_skin_loadouts(parser)
         native_result = parser.write_replay_parquet(
@@ -653,9 +743,22 @@ def materialize_match_replay_parquet_impl(
             tick_rate=tick_rate,
             map_name=map_name,
             demo_path=str(demo_path),
+            whole_match=True,
         )
+        tracks = effect_payload.get("effects") or []
+        if replay_match_cache_key(demo_path, fps=fps, tick_rate=tick_rate) != cache_key:
+            raise ValueError("Demo changed while parsing replay")
+        effect_key = None
+        if tracks:
+            if effect_payload.get("cache_hit"):
+                effect_key = replay_effects_cache.demo_cache_key(demo_path, tick_rate)
+            else:
+                effect_key = replay_effects_cache.save_tracks(
+                    demo_path, tick_rate=tick_rate, tracks=tracks,
+                    capabilities=effect_payload.get("capabilities") or {}, warnings=effect_payload.get("warnings"),
+                )
         effects = _annotate_effect_sides(
-            [dict(item) for item in effect_payload.get("effects") or [] if isinstance(item, dict)],
+            replay_effects_cache.filter_tracks_for_window(tracks, start_tick=broad_start, end_tick=broad_end),
             rounds,
             workspace,
             tick_rate=tick_rate,
@@ -685,14 +788,17 @@ def materialize_match_replay_parquet_impl(
                     "row_group": spec["row_group"],
                     "frame_count": spec["frame_count"],
                     "player_rows": spec["player_rows"],
-                    "sample_ticks": spec["sample_ticks"],
                     "shots": spec.get("shots") or [],
                 }
                 for spec in round_specs
             ],
             "effect_tracks_version": int(effect_payload.get("version") or 1),
             "effect_capabilities": effect_payload.get("capabilities") or {},
-            "effect_tracks": effects,
+            "effect_key": effect_key,
+            "effect_owners": {
+                track["id"]: {k: track[k] for k in ("thrower_name", "team_key", "side") if k in track}
+                for track in effects
+            },
             "effect_warnings": list(effect_payload.get("warnings") or []),
             "effect_parse_ms": effect_payload.get("parse_ms"),
         }
@@ -700,6 +806,8 @@ def materialize_match_replay_parquet_impl(
             json.dumps(meta, ensure_ascii=False, separators=(",", ":")),
             encoding="utf-8",
         )
+        if replay_match_cache_key(demo_path, fps=fps, tick_rate=tick_rate) != cache_key:
+            raise ValueError("Demo changed while preparing replay")
         parquet_tmp.replace(parquet_path)
         meta_tmp.replace(meta_path)
         remove_match_cache_for_demo(demo_path, keep_cache_key=cache_key)
@@ -745,35 +853,19 @@ def materialize_match_replay_parquet_impl(
     }
 
 
-@lru_cache(maxsize=32)
-def _load_meta_file(
-    meta_path_text: str,
-    mtime_ns: int,
-    size: int,
-) -> dict[str, Any] | None:
-    del mtime_ns, size  # cache-key-only file identity
-    meta_path = Path(meta_path_text)
-    try:
-        payload = json.loads(meta_path.read_text(encoding="utf-8"))
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("whole-match replay metadata load failed: %s", exc)
-        return None
-    return payload if isinstance(payload, dict) else None
-
-
 def _load_meta_entry(cache_key: str) -> tuple[dict[str, Any], Path] | None:
     for parquet_path, meta_path in _cache_path_candidates(cache_key):
         if not parquet_path.is_file() or not meta_path.is_file():
             continue
         try:
-            stat = meta_path.stat()
-        except OSError:
+            payload = json.loads(meta_path.read_bytes())
+        except (OSError, ValueError):
             continue
-        payload = _load_meta_file(str(meta_path), int(stat.st_mtime_ns), int(stat.st_size))
         if (
             not isinstance(payload, dict)
             or payload.get("version") != REPLAY_MATCH_CACHE_VERSION
             or payload.get("cache_key") != cache_key
+            or (payload.get("effect_key") and replay_effects_cache.track_archive(payload["effect_key"]) is None)
         ):
             continue
         return payload, parquet_path
@@ -864,7 +956,7 @@ def _remove_match_caches(
             fingerprint = payload.get("demo_fingerprint") if isinstance(payload, dict) else None
             cached_path = fingerprint.get("path") if isinstance(fingerprint, dict) else None
             cache_key = str(payload.get("cache_key") or "") if isinstance(payload, dict) else ""
-            if not cached_path or not cache_key:
+            if not cached_path or not cache_key or meta_path.name != f"{cache_key}.meta.json":
                 continue
             normalized_cached_path = _normalized_path(str(cached_path))
             should_remove = normalized_cached_path in wanted
@@ -910,8 +1002,6 @@ def _remove_match_caches(
                     removed_bytes += size
                 except OSError as exc:
                     logger.warning("whole-match replay cache cleanup failed for %s: %s", path, exc)
-    if removed_files:
-        _load_meta_file.cache_clear()
     return {"removed_files": removed_files, "removed_bytes": removed_bytes}
 
 
@@ -952,18 +1042,8 @@ def _attach_shots(frames: list[dict[str, Any]], shots: list[dict[str, Any]]) -> 
         frames[frame_index].setdefault("shots", []).append(dict(shot))
 
 
-def load_match_replay_round(
-    demo_path: str,
-    *,
-    start_tick: int,
-    end_tick: int,
-    fps: float,
-    tick_rate: float,
-) -> dict[str, Any] | None:
-    """Read one exact round row group through the Rust extension."""
-    from demoparser2 import DemoParser
-
-    started = time.perf_counter()
+def _round_entry(demo_path: str, start_tick: int, end_tick: int, fps: float, tick_rate: float):
+    """Reconstruct only this round's sample clock and overlapping effect tracks."""
     cache_key = replay_match_cache_key(demo_path, fps=fps, tick_rate=tick_rate)
     if not cache_key:
         return None
@@ -982,19 +1062,48 @@ def load_match_replay_round(
     )
     if not isinstance(spec, dict):
         return None
+    if "sample_ticks" not in spec:
+        spec["sample_ticks"] = _sample_ticks(start_tick, end_tick, meta["tick_rate"], meta["fps"])
+    effects = []
+    if meta.get("effect_key"):
+        payload = replay_effects_cache.load_tracks(
+            demo_path, tick_rate=tick_rate, start_tick=start_tick, end_tick=end_tick,
+        )
+        if not payload or payload["cache_key"] != meta["effect_key"]:
+            return None
+        owners = meta["effect_owners"]
+        effects = replay_effects_cache.filter_tracks_for_window(
+            payload["tracks"],
+            start_tick=min(r["start_tick"] for r in meta["rounds"]),
+            end_tick=max(r["end_tick"] for r in meta["rounds"]),
+        )
+        for track in effects:
+            track.update(owners[track["id"]])
+    return cache_key, meta, parquet_path, spec, effects
+
+
+def load_match_replay_round(
+    demo_path: str,
+    *,
+    start_tick: int,
+    end_tick: int,
+    fps: float,
+    tick_rate: float,
+) -> dict[str, Any] | None:
+    """Read one exact round row group through the Rust extension."""
+    from demoparser2 import DemoParser
+
+    started = time.perf_counter()
+    entry = _round_entry(demo_path, start_tick, end_tick, fps, tick_rate)
+    if entry is None:
+        return None
+    cache_key, meta, parquet_path, spec, effects = entry
     frame = DemoParser.read_replay_parquet_round(
         str(parquet_path),
         _int(spec.get("row_group")),
     )
     frames = _frames_from_dataframe(frame, spec, meta)
     _attach_shots(frames, [dict(item) for item in spec.get("shots") or [] if isinstance(item, dict)])
-    effects = [
-        dict(track)
-        for track in meta.get("effect_tracks") or []
-        if isinstance(track, dict)
-        and _int(track.get("end_tick")) >= int(start_tick)
-        and _int(track.get("start_tick")) <= int(end_tick)
-    ]
     return {
         "frames": frames,
         "map_transform": meta.get("map_transform"),
@@ -1021,24 +1130,10 @@ def load_match_replay_round_binary(
     """Read one row group into Rust's compact TypedArray-ready protocol."""
     from demoparser2 import DemoParser
 
-    cache_key = replay_match_cache_key(demo_path, fps=fps, tick_rate=tick_rate)
-    if not cache_key:
-        return None
-    entry = _load_meta_entry(cache_key)
+    entry = _round_entry(demo_path, start_tick, end_tick, fps, tick_rate)
     if entry is None:
         return None
-    meta, parquet_path = entry
-    spec = next(
-        (
-            item
-            for item in meta.get("rounds") or []
-            if _int(item.get("start_tick")) == int(start_tick)
-            and _int(item.get("end_tick")) == int(end_tick)
-        ),
-        None,
-    )
-    if not isinstance(spec, dict):
-        return None
+    cache_key, meta, parquet_path, spec, effects = entry
     binary_reader = getattr(DemoParser, "read_replay_parquet_round_binary", None)
     if binary_reader is None:
         return None
@@ -1056,13 +1151,7 @@ def load_match_replay_round_binary(
         "effect_tracks_version": int(meta.get("effect_tracks_version") or 1),
         "effect_capabilities": meta.get("effect_capabilities") or {},
         "effect_warnings": list(meta.get("effect_warnings") or []),
-        "effect_tracks": [
-            dict(track)
-            for track in meta.get("effect_tracks") or []
-            if isinstance(track, dict)
-            and _int(track.get("end_tick")) >= int(start_tick)
-            and _int(track.get("start_tick")) <= int(end_tick)
-        ],
+        "effect_tracks": effects,
         "effects_pending": False,
         "demo_fingerprint": meta.get("demo_fingerprint"),
         "cache_key": cache_key,

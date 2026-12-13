@@ -896,9 +896,9 @@ def test_checked_in_voice_template_contains_only_an_empty_payload():
     assert b"STOCK_HUD_ALERT_RESUME_GRACE_TICKS = 128" in script
     assert b"STOCK_HUD_ALERT_HIDDEN_STABLE_FRAMES = 10" in script
     assert b"if (!hud || state.bIsPaused || tick <= transientHudSuppressUntilTick)" in script
-    assert b"$.Schedule(0.016, watchDemoTimeJumps)" in script
-    assert b"$.Schedule(0, watchDemoTimeJumps)" in script
-    jump_start = script.index(b"function watchDemoTimeJumps()")
+    assert b"renderHudPart(watchDemoTimeJumps, state)" in script
+    assert b"$.Schedule(0, updateNativeHudFrame)" in script
+    jump_start = script.index(b"function watchDemoTimeJumps(state)")
     jump_end = script.index(b"function findTeamCounterRoot()", jump_start)
     assert b'ConsoleCommand("mp_forcecamera 0")' in script[jump_start:jump_end]
     assert b'findHudTraverse("AlertText")' in script
@@ -906,14 +906,14 @@ def test_checked_in_voice_template_contains_only_an_empty_payload():
     assert b"updateStockHudAlertSeekSuppress(state, tick)" in script
     assert b'GameInterfaceAPI.ConsoleCommand("hud_reloadscheme")' not in script
     assert b"CS2InsightPovSoundRing" in script
-    assert b'FindChildTraverse("RI_PlayerSoundContainer")' in script
+    assert b'findRetainedChild(nativeRadar, "RI_PlayerSoundContainer")' in script
     assert b"radarTrack.nativeSoundComplete" in script
     assert b"belongsToNativeSoundRoot(pack)" in script
-    assert b"updatePovSoundRings(nativeRadar, tick, povXuid, povSample)" in script
+    assert b"updatePovSoundRings(nativeRadar, tick, povXuid, povSample, geometry)" in script
     assert b"nativeSoundComplete describes the event source, not Panorama playback" in script
     assert b"setNativeSoundRingsVisible(nativeRadar, false)" in script
     assert b"setNativeSoundRingsVisible(nativeRadar, true)" in script
-    assert b"updatePovUnclipFx(nativeRadar, tick, povXuid, povSample, povTeam)" in script
+    assert b"updatePovUnclipFx(nativeRadar, tick, povXuid, povSample, povTeam, geometry)" in script
     assert b"const MAX_POV_SOUND_RINGS = 10" in script
     assert b"fx.soundRings[soundIndex]" in script
     assert b"return active.slice(0, MAX_POV_SOUND_RINGS)" in script
@@ -936,12 +936,12 @@ def test_checked_in_voice_template_contains_only_an_empty_payload():
     assert b"const visualPanelRadius = Number(sound.radius) <= 120" in script
     assert b"? Math.max(12, panelRadius)" in script
     assert b"diameter: 2 * Math.max(0, visualPanelRadius) * iconScale" in script
-    assert b'ring.style.border = "1px solid #ffffff40"' in script
+    assert b'setHudStyle(ring, "border", "1px solid #ffffff40")' in script
     assert b"2px solid #ffffff80" not in script
     assert b"hostWidth / RADAR_MAP_SIZE" not in script
-    assert b'fx.rotated.style.transform = "rotateZ("' in script
-    assert b'fx.frustum.style.width = "128px"' in script
-    assert b'fx.anchor.style.position = "50% 50% 0px"' in script
+    assert b'setHudStyle(fx.rotated, "transform", "rotateZ("' in script
+    assert b'setHudStyle(fx.frustum, "width", "128px")' in script
+    assert b'setHudStyle(fx.anchor, "position", "50% 50% 0px")' in script
     assert b'fx.anchor.style.x = "0px"' not in script
     assert b'fx.anchor.style.y = "0px"' not in script
     assert b'ConsoleCommand("cl_drawhud_force_radar 0")' not in script
@@ -992,7 +992,7 @@ def test_checked_in_voice_template_contains_only_an_empty_payload():
     assert b"if (povHudFeaturesEnabled && killFeedbackEvents)" in script
     assert b"const combatStatsHudEnabled = false" in script
     assert b"function decodeCombatStats(raw)" in script
-    assert b"function updateCombatStatsHud()" in script
+    assert b"function updateCombatStatsHud(state)" in script
     assert b'combatStatsHud.style.backgroundColor = "#00000000"' in script
     assert b'"CS2InsightKdaKills", 0, 36, 2, "K"' in script
     assert b'"CS2InsightKdaDeaths", 48, 36, 2, "D"' in script
@@ -1048,14 +1048,17 @@ def test_checked_in_voice_template_contains_only_an_empty_payload():
     assert b"function advanceMousePath(samples, xuid, tick)" in script
     assert b"function panMousePathAtEdge()" in script
     assert b"function smoothMousePath(points)" in script
-    assert b"smoothMousePath(advanceMousePath(samples || [], xuid, tick))" in script
+    assert script.index(b"const path = advanceMousePath(samples || [], xuid, tick)") < script.index(
+        b"inputMousePad._insightLastPoint === latest"
+    ) < script.index(b"const points = smoothMousePath(path)")
     assert b"function mouseCssPx(value)" in script
     assert b'return normalized.toFixed(3) + "px"' in script
     assert b"function mouseCssDegrees(value)" in script
     assert b'return normalized.toFixed(3) + "deg"' in script
     assert b"segment.style.position = mouseCssPx(start.x)" in script
     assert b"mouseCssDegrees(Math.atan2(dy, dx) * 180 / Math.PI)" in script
-    assert b"inputMouseHeadDot.style.position = mouseCssPx(head.x - 3)" in script
+    assert b"const headPosition = mouseCssPx(head.x - 3)" in script
+    assert b"inputMouseHeadDot.style.position = headPosition" in script
     assert b'segment.style.position = start.x + "px "' not in script
     assert b'(Math.atan2(dy, dx) * 180 / Math.PI) + "deg"' not in script
     assert b'pad.style.backgroundColor = "#23262D"' in script
@@ -1090,7 +1093,7 @@ def test_checked_in_voice_template_contains_only_an_empty_payload():
     assert script.index(b"        updateMirroredScoreboard(mask);") < script.index(
         b"inputHudRenderedXuid === xuid && inputHudRenderedTick === tick"
     )
-    assert b"$.Schedule(INPUT_HUD_REFRESH_SECONDS, updateInputHud)" in script
+    assert b"$.Schedule(everyFrame ? 0 : INPUT_HUD_REFRESH_SECONDS, updateNativeHudFrame)" in script
     assert b"$.Schedule(0, updateInputHud)" not in script
     assert b'inputHud.style.width = INPUT_HUD_WIDTH + "px"' in script
     assert b'inputHud.style.height = "190px"' in script
@@ -1147,7 +1150,7 @@ def test_checked_in_voice_template_contains_only_an_empty_payload():
     assert b"const weaponSlot = weaponSlotPulseAt(" in script
     assert b"stickyMask" not in script[input_hud_start:input_hud_end]
     assert b"transitionDuration" not in script[input_hud_start:input_hud_end]
-    input_update_start = script.index(b"function updateInputHud()")
+    input_update_start = script.index(b"function updateInputHud(state)")
     input_update_end = script.index(b"function playerColorHex", input_update_start)
     assert b"advancedPovVisualsActive" not in script[input_update_start:input_update_end]
     assert b"onlyWhenActive" in script
@@ -1196,32 +1199,32 @@ def test_checked_in_voice_template_contains_only_an_empty_payload():
     assert b"Do not re-sort equal-tick" in script
     assert b".localeCompare(" not in script
     assert b"function updateRadioHud()" in script
-    assert b"return povTeam !== 0 && event.team === povTeam" in script
+    assert b"if (povTeam !== 0 && event.team === povTeam) visible.push(event)" in script
     assert b'const messages = String(raw[4] || "")' in script
     assert b'kind === 0 ? "chat" : "server"' in script
     assert b"function chatEventHtml(event)" in script
     assert b"function serverEventHtml(event)" in script
     assert b'|| !event.teamOnly' in script
-    assert b'radioHud.GetParent() === root' in script
-    assert b'hud.style.width = "560px"' in script
-    assert b'hud.style.height = "300px"' in script
+    radio_layout = script.split(b"function ensureRadioHud()")[1].split(b"function hideRadioHud()")[0]
+    assert b'const status = findHudTraverse("Status")' in radio_layout
+    assert b'$.CreatePanel("Panel", status, "CS2InsightRadioHud")' in radio_layout
+    assert b'radioHud.GetParent() === status' in radio_layout
+    assert b'hud.style.width = "100%"' in radio_layout
+    assert b'hud.style.height = "100%"' in radio_layout
     assert b'hud.style.marginLeft = "0px"' in script
     assert b"const RADIO_PANEL_Y_OFFSET = 182 + VOICE_NOTICE_ROW_HEIGHT" in script
-    assert b'hud.style.marginBottom = RADIO_PANEL_Y_OFFSET + "px"' in script
-    assert b'radioHud.style.marginBottom = RADIO_PANEL_Y_OFFSET + "px"' in script
+    assert b'rowStack.style.marginBottom = RADIO_PANEL_Y_OFFSET + "px"' in radio_layout
     assert b"activeVoiceNoticeRows" not in script
     assert b'history.style.height = "100%"' in script
     assert b'history.style.verticalAlign = "bottom"' in script
     assert b'rowStack.style.height = "fit-children"' in script
     assert b'rowStack.style.verticalAlign = "bottom"' in script
-    assert b'rowStack.style.paddingLeft = "8px"' in script
-    assert b'rowStack.style.paddingBottom = "0px"' in script
     assert b'rowStack.style.flowChildren = "down"' in script
     assert b"rowIndex < MAX_VISIBLE_RADIO_MESSAGES" in script
     assert b"row.html = true" in script
-    assert b'row.style.fontFamily = "Stratum2, \'Arial Unicode MS\'"' in script
-    assert b'row.style.fontWeight = "medium"' in script
-    assert b'row.style.textShadow = "0px 0px 1px 1.0 #0000003a"' in script
+    assert b'row.AddClass("AlertText")' in radio_layout
+    assert b'row.style.fontSize' not in radio_layout
+    assert b'nowrap' not in radio_layout
     assert b"const RADIO_MESSAGE_SECONDS = 15.5" in script
     assert b"const RADIO_FADE_IN_END = 0.05" in script
     assert b"const RADIO_FADE_OUT_START = 0.90" in script
@@ -1246,8 +1249,8 @@ def test_checked_in_voice_template_contains_only_an_empty_payload():
     assert b"visible.length ? RADIO_ACTIVE_REFRESH_SECONDS" in script
     assert b"row.text = event ? lowerLeftEventHtml(event)" in script
     assert b"String(radioEventOpacity(event, tick))" in script
-    assert b"event.tick + radioLifetimeTicks <= tick" in script
-    assert b"event.tick + cashLifetimeTicks > tick" in script
+    assert b"Math.max(radioEpochTick - 1, tick - radioLifetimeTicks)" in script
+    assert b"Math.max(radioEpochTick - 1, tick - cashLifetimeTicks)" in script
     assert b"event.attackerXuid === povXuid" in script
     assert b"#Player_Cash_Award_Killed_Enemy_Generic" in script
     assert b"function cashAwardEventHtml(event)" in script
@@ -1743,6 +1746,24 @@ def test_static_pov_package_resets_only_stale_match_alert_toasts():
     assert b"CSGOHudAlerts.CS2InsightSeekSuppress" in alert_style
     assert b"CSGOHudAlerts.CS2InsightPausedSeekSuppress" in alert_style
     assert b"PanoramaGameTimeJumpEvent" in alert_script
+
+
+def test_default_hud_build_opens_one_parser_and_never_reuses_it_for_a_new_build(monkeypatch):
+    import sys
+
+    opened = []
+
+    def open_parser(path):
+        opened.append(path)
+        return _FakeParser(path)
+
+    monkeypatch.setitem(sys.modules, "demoparser2", SimpleNamespace(DemoParser=open_parser))
+    template = Path(__file__).resolve().parents[2] / "pov" / "pov_voice_template.vpk"
+    expected = build_demo_voice_hud_vpk("match.dem", template, parser_factory=_FakeParser)
+    for _ in range(2):
+        result = build_demo_voice_hud_vpk("match.dem", template)
+        assert result.vpk_bytes == expected.vpk_bytes
+    assert opened == ["match.dem", "match.dem"]
 
 
 def test_disabled_voice_omits_speaking_schedule_but_keeps_other_payload_data():
@@ -3085,3 +3106,68 @@ def test_pov_manager_installs_generated_voice_package(monkeypatch, tmp_path: Pat
         ),
     )
     assert (csgo / "pov.vpk").read_bytes() == b"generated"
+
+
+@pytest.mark.parametrize("first_result", ["ok", "partial", "oversized"])
+def test_recording_tracks_reuse_only_complete_results_and_reset_session_settings(
+    monkeypatch, tmp_path, first_result,
+):
+    import os
+
+    from app import demo_voice_hud as hud
+
+    path = tmp_path / "source.dem"
+    path.write_bytes(b"first")
+    template = Path(__file__).resolve().parents[2] / "pov" / "pov_voice_template.vpk"
+    calls = []
+
+    def collect(*args):
+        calls.append(path.read_bytes())
+        return hud._pad_payload_slots([["location"], ["voice"], [], []]), dict(
+            voice_packets=2, speakers=1, intervals=1, location_changes=0,
+            location_parse_failed=int(first_result == "partial" and len(calls) == 1),
+        )
+
+    monkeypatch.setattr(hud, "_recent_recording", None)
+    monkeypatch.setattr(hud, "_collect_hud_tracks", collect)
+    monkeypatch.setattr(hud, "SharedDemoParser", _FakeParser)
+    inputs = {"format_version": 10, "tracks": []}
+
+    def build(**kwargs):
+        result = hud.build_demo_voice_hud_vpk(path, template, input_track_report=inputs, **kwargs)
+        script = read_inline_vpk(result.vpk_bytes)[VOICE_SCRIPT_PATH]
+        return json.loads(script.split(VOICE_DATA_BEGIN)[1].split(VOICE_DATA_END)[0]), result
+
+    with monkeypatch.context() as patch:
+        if first_result == "oversized":
+            patch.setattr(hud, "_MAX_RECORDING_TRACK_BYTES", 1)
+        first, muted = build(
+            pov_visuals_enabled=True, voice_mode="mute", input_hud_enabled=False,
+            recording_control={"session_id": "one", "segments": [
+                {"operation_id": "cut", "start_tick": 10, "end_tick": 20, "target_slot": 1},
+            ]},
+            session_console_commands=["echo one"],
+        )
+    inputs.update(source_demo="another-session/source.dem", elapsed_seconds=4.2)
+    second, audible = build(
+        pov_visuals_enabled=False, voice_mode="team", session_console_commands=["echo two"],
+    )
+    expected = [b"first"] if first_result == "ok" else [b"first", b"first"]
+    assert calls == expected
+    assert first[1] == [] and muted.voice_packets == 0
+    assert second[1] == ["voice"] and audible.voice_packets == 2
+    assert first[14] == ["echo one"] and second[14] == ["echo two"]
+    assert first[21] and not second[21]
+    assert first[20] == 1 and second[20] == 0
+    assert first[18][0] == 0 and second[18][0] == 1
+    assert b"echo one" not in b"".join(hud._recent_recording.slots)
+    build()
+    assert calls == expected
+
+    inputs["tracks"].append({"slot": 1})
+    build()
+    stat = path.stat()
+    path.write_bytes(b"other")
+    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    build()
+    assert calls == expected + [b"first", b"other"]

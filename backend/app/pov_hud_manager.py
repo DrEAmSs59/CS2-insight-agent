@@ -984,6 +984,7 @@ class PovHudManager:
         persistent_killfeed_segments: Optional[list[dict]] = None,
         hide_killfeed_clan_tags: bool = True,
         weather_effect_id: str = DEFAULT_WEATHER_EFFECT_ID,
+        anyhud_layout: Optional[dict] = None,
     ) -> Optional[DemoVoiceHudBuild]:
         with ExitStack() as staging_stack:
             return self._install_impl(
@@ -1014,6 +1015,7 @@ class PovHudManager:
                 persistent_killfeed_segments=persistent_killfeed_segments,
                 hide_killfeed_clan_tags=hide_killfeed_clan_tags,
                 weather_effect_id=weather_effect_id,
+                anyhud_layout=anyhud_layout,
                 staging_stack=staging_stack,
             )
 
@@ -1047,6 +1049,7 @@ class PovHudManager:
         persistent_killfeed_segments: Optional[list[dict]] = None,
         hide_killfeed_clan_tags: bool = True,
         weather_effect_id: str = DEFAULT_WEATHER_EFFECT_ID,
+        anyhud_layout: Optional[dict] = None,
         staging_stack: ExitStack,
     ) -> Optional[DemoVoiceHudBuild]:
         if sys.platform != "win32":
@@ -1198,6 +1201,14 @@ class PovHudManager:
                 package_bytes = bind_pov_game_resources(package_bytes, csgo_dir=self.get_csgo_dir())
             except (ValueError, OSError, KeyError) as exc:
                 raise PovHudError(f"POV 喊话和赏金资源准备失败：{exc}") from exc
+        # AnyHUD can be the only requested overlay. Reuse the minimal native-HUD
+        # context without parsing or enabling the POV/voice/input presentation.
+        if anyhud_layout is not None and killfeed_only and not persistent_killfeed and not recording_controller_only:
+            from .persistent_killfeed import killfeed_only_template
+            try:
+                package_bytes = killfeed_only_template(voice_template.read_bytes())
+            except (ValueError, OSError) as exc:
+                raise PovHudError(f"AnyHUD 模板生成失败：{exc}") from exc
         if persistent_killfeed:
             from .persistent_killfeed import bind_persistent_killfeed, killfeed_only_template
             try:
@@ -1219,6 +1230,14 @@ class PovHudManager:
                 raise PovHudError("录制横幅清理缺少 Demo 或 Panorama 模板")
             from .round_banner import bind_round_banner_reset
             package_bytes = bind_round_banner_reset(package_bytes, demo_path)
+        # Compose after killfeed-only rebuilding so neither overlay erases the other.
+        if anyhud_layout is not None:
+            from .anyhud import AnyHudLayout, bind_anyhud
+            layout = AnyHudLayout.model_validate(anyhud_layout)
+            if layout.enabled:
+                if package_bytes is None:
+                    raise PovHudError("AnyHUD 需要录制 HUD 控制器")
+                package_bytes = bind_anyhud(package_bytes, {"layout": layout.model_dump()})
         if (not persistent_killfeed and package_bytes is not None and demo_path is not None
                 and not recording_controller_only and (pov_visuals_enabled or advanced_playback_enabled)):
             from .pov_assist_highlight import bind_pov_assist_highlight

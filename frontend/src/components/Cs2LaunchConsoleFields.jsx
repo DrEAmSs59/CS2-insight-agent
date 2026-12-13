@@ -35,7 +35,7 @@ function TagListAddRow({
   addLabel,
   disabled
 }) {
-  return <div className="flex shrink-0 flex-col gap-2 @min-[24rem]/params:flex-row @min-[24rem]/params:flex-wrap @min-[24rem]/params:items-center">
+  return <div className="command-add-row flex shrink-0 flex-col gap-2 @min-[24rem]/params:flex-row @min-[24rem]/params:flex-wrap @min-[24rem]/params:items-center">
       <input value={draft} onChange={e => onDraftChange(e.target.value)} onKeyDown={e => {
       if (e.key === "Enter") {
         e.preventDefault();
@@ -56,16 +56,16 @@ function CommandCollection({
   hasMatches,
   children
 }) {
-  return <div className="overflow-hidden rounded-lg border border-cs2-border bg-cs2-bg-input/55">
-      <div className="flex flex-col gap-2 border-b border-cs2-border px-2 py-2 @min-[32rem]/params:flex-row @min-[32rem]/params:items-center">
+  return <div className="command-collection overflow-hidden rounded-lg border border-cs2-border bg-cs2-bg-input/55">
+      <div className="command-collection-header flex flex-col gap-2 border-b border-cs2-border px-2 py-2 @min-[32rem]/params:flex-row @min-[32rem]/params:items-center">
         <span className="shrink-0 text-[10px] font-semibold text-cs2-text-muted">{countLabel}</span>
         <label className="relative min-w-0 flex-1 @min-[32rem]/params:ml-auto @min-[32rem]/params:max-w-64">
           <Search aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-cs2-text-muted" />
           <input type="search" value={query} onChange={event => onQueryChange(event.target.value)} aria-label={searchPlaceholder} placeholder={searchPlaceholder} spellCheck={false} className="h-8 w-full rounded-md border border-cs2-border bg-cs2-bg-card pl-8 pr-3 text-[11px] text-cs2-text-primary outline-none placeholder:text-cs2-text-muted focus:border-cs2-accent/50" />
         </label>
       </div>
-      <div className="max-h-48 overflow-y-auto p-2 custom-scrollbar">
-        {hasMatches ? <div className="grid gap-1.5 @min-[42rem]/params:grid-cols-2">{children}</div> : <p className="px-1 py-3 text-center text-[11px] text-cs2-text-muted">{emptyLabel}</p>}
+      <div className="command-collection-scroll max-h-48 overflow-y-auto p-2 custom-scrollbar">
+        {hasMatches ? <div className="command-collection-grid grid gap-1.5 @min-[42rem]/params:grid-cols-2">{children}</div> : <p className="px-1 py-3 text-center text-[11px] text-cs2-text-muted">{emptyLabel}</p>}
       </div>
     </div>;
 }

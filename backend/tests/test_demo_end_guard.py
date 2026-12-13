@@ -109,10 +109,13 @@ def test_final_round_timeline_uses_normal_result_tail_without_panel_ceiling():
 def test_normalizer_replaces_stale_request_end_with_real_demo_eof(tmp_path, monkeypatch):
     demo_path = tmp_path / "source.dem"
     demo_path.write_bytes(b"placeholder")
-    monkeypatch.setattr(
-        "app.recording.normalizer.read_demo_end_tick",
-        lambda _path: 25_000,
-    )
+    reads = []
+
+    def read(path):
+        reads.append(path)
+        return 25_000 if path.read_bytes() == b"placeholder" else 30_000
+
+    monkeypatch.setattr("app.recording.normalizer.read_demo_end_tick", read)
     base = _request(demo_end_tick=19_000)
     player = base.target_player
     dto = RecordingRequestDTO(
@@ -133,6 +136,12 @@ def test_normalizer_replaces_stale_request_end_with_real_demo_eof(tmp_path, monk
         options=base.options,
     )
 
-    normalized = normalize(dto)
-
-    assert normalized.demo.demo_end_tick == 25_000
+    queue = {}
+    assert normalize(dto, end_ticks=queue).demo.demo_end_tick == 25_000
+    assert normalize(dto, end_ticks=queue).demo.demo_end_tick == 25_000
+    assert reads == [demo_path]
+    demo_path.write_bytes(b"changed")
+    assert normalize(dto, end_ticks=queue).demo.demo_end_tick == 30_000
+    assert normalize(dto, end_ticks={}).demo.demo_end_tick == 30_000
+    assert normalize(dto).demo.demo_end_tick == 30_000
+    assert reads == [demo_path] * 4

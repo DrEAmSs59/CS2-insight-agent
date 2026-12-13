@@ -10,6 +10,28 @@ import {
 } from "./analysisHandoff";
 
 describe("Demo Library analysis handoff", () => {
+  test("hands off indexed matches without retaining their player payloads", () => {
+    const indexed = {
+      id: 9, filename: "cached.dem", path: "C:/cached.dem",
+      primary_target: "alpha", analyzed_targets: ["alpha", "beta"],
+      analysis_index: {
+        algorithm_version: DEMO_ANALYSIS_WORKSPACE_ALGORITHM_VERSION,
+        players: ["alpha", "beta"], freeze_to_death_round_filter: [3, 6],
+      },
+    };
+    const roster = { players: [{ name: "alpha" }, { name: "beta" }] };
+    const loaded = buildLoadedLibraryDemo(indexed, roster);
+    const handoff = prepareLibraryAnalysisHandoff([loaded]);
+    expect(handoff.parsedMatches).toEqual([null]);
+    expect(handoff.selectedPlayers[0]).toEqual(["alpha", "beta"]);
+    expect(handoff.freezeToDeathRoundsByMatch[0]).toEqual({ picked: [3, 6] });
+    expect(buildPendingDemoAnalysisSpecs([loaded])).toEqual([]);
+    for (const change of [{ players: ["alpha"] }, { algorithm_version: "old" }]) {
+      const stale = { ...loaded, analysis_index: { ...loaded.analysis_index, ...change } };
+      expect(buildPendingDemoAnalysisSpecs([stale])).toEqual([{ index: 0, players: ["alpha", "beta"] }]);
+    }
+  });
+
   test("adapts cached multi-player analysis without leaking library DTO shape", () => {
     const item = {
       id: 7,

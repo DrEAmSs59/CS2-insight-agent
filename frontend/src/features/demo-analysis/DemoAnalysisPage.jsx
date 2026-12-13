@@ -4,6 +4,7 @@ import { ArrowRight, BarChart3, Library, Loader2, Play, RefreshCw, Users } from 
 import ActionBar from "../../components/ActionBar";
 import ClipList from "../../components/ClipList";
 import CompilationPacks from "./CompilationPacks";
+import DemoRemarkButton from "./DemoRemarkButton";
 import QuickQueueActions from "./QuickQueueActions";
 import DemoUpload from "../../components/DemoUpload";
 import RoundTimelineView from "./workspaces/timeline/RoundTimelineView";
@@ -224,6 +225,9 @@ export default function DemoAnalysisPage() {
               {t("analysis.workspace.queueLink", { n: s.queue?.length ?? 0 })}
               <ArrowRight className="h-3 w-3" aria-hidden />
             </Link>
+            {currentUpload?.id && (
+              <DemoRemarkButton key={currentUpload.id} demo={currentUpload} refreshLibrary={s.refreshDemoLibrary} />
+            )}
             <Button variant="secondary" size="sm" disabled={!currentUpload?.id && !currentUpload?.path} onClick={playCurrentDemo}>
               <Play className="h-3.5 w-3.5 fill-current" />
               {t("analysis.workspace.playDemo")}

@@ -1,4 +1,26 @@
+import pytest
+
 from app.win_cs2_console import _console_batches
+
+
+@pytest.mark.parametrize("override", [None, "", "invalid"])
+def test_default_console_batch_fits_384_characters_including_separator(monkeypatch, override):
+    key = "CS2_INSIGHT_CONSOLE_BATCH_MAX_CHARS"
+    if override is None:
+        monkeypatch.delenv(key, raising=False)
+    else:
+        monkeypatch.setenv(key, override)
+    first = "echo " + "a" * 186
+    second = "echo " + "b" * 187
+    assert _console_batches([first, second, "demo_pause"]) == [first + ";" + second, "demo_pause"]
+    assert _console_batches([first, second + "x"]) == [first, second + "x"]
+
+
+@pytest.mark.parametrize(("override", "limit"), [("32", 128), (" 800 ", 800), ("5000", 4096)])
+def test_console_batch_override_keeps_existing_bounds(monkeypatch, override, limit):
+    monkeypatch.setenv("CS2_INSIGHT_CONSOLE_BATCH_MAX_CHARS", override)
+    first = "echo " + "a" * (limit - 12)
+    assert _console_batches([first, "echo b", "echo c"]) == [first + ";echo b", "echo c"]
 
 
 def test_comments_do_not_disable_following_commands():

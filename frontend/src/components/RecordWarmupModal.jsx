@@ -1,4 +1,6 @@
-import RecordingSettingsSections from "./RecordingSettingsSections.jsx";
+import RecordingSettingsView from "./RecordingSettingsView.jsx";
+import RecordingSettingsViewToggle from "./RecordingSettingsViewToggle.jsx";
+import { useRecordingSettingsViewStore } from "../stores/recordingSettingsViewStore.js";
 import { RECORD_WARMUP_DEFAULT_OPTIONS, RECORD_WARMUP_DEFAULT_OBS_TRANSITION } from "./recordingQueue/recordingWarmupDefaults.js";
 import { RECORDING_SESSION_SECTIONS } from "../pages/settings/recordingPresetSections.js";
 import RecordingSectionMenu, { useRecordingSectionNavigation } from "./recordingQueue/RecordingSectionMenu.jsx";
@@ -71,6 +73,7 @@ export default function RecordWarmupModal({
   initObsTransDurationMs = 200
 }) {
   const t = useT();
+  const settingsView = useRecordingSettingsViewStore(state => state.view);
   const [opts, setOpts] = useState(RECORD_WARMUP_DEFAULT_OPTIONS);
   const [resolutionError, setResolutionError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -208,6 +211,7 @@ export default function RecordWarmupModal({
     const rw = w ? parseInt(w, 10) : null;
     const rh = h ? parseInt(h, 10) : null;
     const apiShape = {
+      anyhud: opts.anyhud,
       cl_draw_only_deathnotices: opts.cl_draw_only_deathnotices,
       hud_showtargetid_hide: opts.hud_showtargetid_hide,
       hide_clan_tags: opts.hide_clan_tags,
@@ -280,20 +284,21 @@ export default function RecordWarmupModal({
       <div className="flex h-[min(92vh,1000px)] w-full max-w-[min(92vw,1400px)] flex-col overflow-hidden rounded-xl border border-cs2-border-subtle bg-cs2-bg-card shadow-2xl">
         <header className="flex shrink-0 items-center justify-between border-b border-cs2-border-subtle px-6 py-4">
           <h2 id="record-warmup-title" className="text-lg font-bold tracking-tight text-cs2-text-primary">{t("record.warmupTitle")}</h2>
+          <RecordingSettingsViewToggle disabled={saving} />
           <button type="button" onClick={onClose} disabled={saving} className="rounded-md p-1.5 text-cs2-text-muted hover:bg-cs2-bg-hover hover:text-cs2-text-primary" aria-label={t("record.warmupArClose")}><X className="h-4 w-4" /></button>
         </header>
         <p className="shrink-0 border-b border-cs2-border-subtle px-6 py-2 text-xs text-cs2-text-muted">{t("record.warmupSessionHint")}</p>
         <fieldset disabled={saving} className="flex min-h-0 flex-1 flex-col sm:flex-row">
-          <nav aria-label={t("record.settingsNavLabel")} className="shrink-0 border-b border-cs2-border-subtle bg-cs2-bg-sidebar px-4 py-5 sm:w-48 sm:overflow-y-auto sm:border-b-0 sm:border-r">
+          {settingsView === "list" && <nav aria-label={t("record.settingsNavLabel")} className="shrink-0 border-b border-cs2-border-subtle bg-cs2-bg-sidebar px-4 py-5 sm:w-48 sm:overflow-y-auto sm:border-b-0 sm:border-r">
             <p className="mb-3 text-[13px] font-semibold text-cs2-text-primary">{t("record.warmupTitle")}</p>
             <RecordingSectionMenu sections={RECORDING_SESSION_SECTIONS} activeSection={activeSection} onSelect={jumpToSection} className="ml-2 max-sm:flex-row max-sm:flex-wrap" />
-          </nav>
+          </nav>}
           <div ref={scrollRef} data-testid="recording-session-scroll" className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden @container/params" style={{
           scrollbarGutter: "stable"
         }}>
             <div className="mx-auto w-full max-w-[1040px] px-5 pb-6 pt-5 sm:px-7" data-testid="recording-session-content">
               {null}
-              <RecordingSettingsSections idPrefix="rw" visible={open} batchRecording={saving} saveDisabled={saving} warmupOpts={sessionWarmup} patchWarmup={patchSessionWarmup} warmupResolutionError={resolutionError} povEnabled={povEnabled} setPovEnabled={setSessionPovEnabled} skyboxId={sessionSkybox} setSkyboxId={setSessionSkybox} mapMaterialId={sessionMapMaterial} setMapMaterialId={setSessionMapMaterial} weatherEffectId={sessionWeatherEffect} setWeatherEffectId={setSessionWeatherEffect} obsTransEnabled={obsTransEnabled === true} setObsTransEnabled={enabled => {
+              <RecordingSettingsView onSaveAnyHud={savePreferences} anyHudSaveDisabled={saving || !onSaveSettings} aliasEditor={aliasEditor} idPrefix="rw" visible={open} batchRecording={saving} saveDisabled={saving} warmupOpts={sessionWarmup} patchWarmup={patchSessionWarmup} warmupResolutionError={resolutionError} povEnabled={povEnabled} setPovEnabled={setSessionPovEnabled} skyboxId={sessionSkybox} setSkyboxId={setSessionSkybox} mapMaterialId={sessionMapMaterial} setMapMaterialId={setSessionMapMaterial} weatherEffectId={sessionWeatherEffect} setWeatherEffectId={setSessionWeatherEffect} obsTransEnabled={obsTransEnabled === true} setObsTransEnabled={enabled => {
               setObsTransEnabled(enabled ? true : null);
               if (enabled && obsTransDurationMs == null) setObsTransDurationMs(RECORD_WARMUP_DEFAULT_OBS_TRANSITION.durationMs);
               if (enabled && !obsTransName) setObsTransName(RECORD_WARMUP_DEFAULT_OBS_TRANSITION.name);

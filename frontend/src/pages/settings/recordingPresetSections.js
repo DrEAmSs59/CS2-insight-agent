@@ -13,3 +13,12 @@ export const RECORDING_PRESET_SECTIONS = [
 export const RECORDING_SESSION_SECTIONS = RECORDING_PRESET_SECTIONS
   .filter(section => !["rp-pacing", "rp-replay"].includes(section.id))
   .map(section => ({ ...section, id: section.id.replace("rp-", "rw-") }));
+
+// Visual categories share the settings model, with a compact presentation order.
+export const RECORDING_PREVIEW_SECTIONS = [
+  { id: 'rw-camera', labelKey: 'settings.preset.cameraFov' },
+  { id: 'rw-hud', labelKey: 'settings.preset.hud' },
+  { id: 'rw-experimental', labelKey: 'settings.preset.povExperimental' },
+  { id: 'rw-scene', labelKey: 'settings.preset.scene' },
+  { id: 'rw-launch', labelKey: 'settings.preset.launch' },
+];

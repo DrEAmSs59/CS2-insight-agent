@@ -1,6 +1,7 @@
 import { fireEvent, render } from "@testing-library/react";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import LiteCutPreviewPanel from "./LiteCutPreviewPanel.jsx";
+import { useLocaleStore } from "../../../i18n/localeStore.js";
 
 const playedElements = [];
 
@@ -23,6 +24,12 @@ beforeEach(() => {
 });
 
 describe("LiteCutPreviewPanel scene interaction", () => {
+  it.each([["zh", "全屏", "预览缩放"], ["en", "Full screen", "Preview zoom"]])("localizes the preview controls in %s", (locale, fullscreen, zoom) => {
+    useLocaleStore.setState({ effectiveLocale: locale });
+    const { getByTitle, getByLabelText } = render(<LiteCutPreviewPanel />);
+    expect(getByTitle(fullscreen)).toBeTruthy();
+    expect(getByLabelText(zoom)).toBeTruthy();
+  });
   it("keeps packaged-backend preview videos in no-CORS mode for WebView2 playback", () => {
     const { container } = render(
       <LiteCutPreviewPanel

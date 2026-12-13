@@ -2,6 +2,7 @@ import { SPECTATOR_FLASHBANG_OPACITY_DEFAULT } from "../../utils/warmupDefaults"
 import { DEFAULT_INPUT_HUD_POSITION } from "../../utils/inputHudPlacement.js";
 import { DEFAULT_POV_VOICE_MODE } from "../../utils/povVoiceMode.js";
 export const RECORD_WARMUP_DEFAULT_OPTIONS = {
+  anyhud: null,
   cl_draw_only_deathnotices: true,
   hud_showtargetid_hide: true,
   hide_clan_tags: true,

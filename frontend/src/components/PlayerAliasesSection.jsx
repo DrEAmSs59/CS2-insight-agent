@@ -11,7 +11,7 @@ import { playerAliasError } from "../utils/playerAliases.js";
 import { SETTINGS_INPUT_CLASS, Segmented, SelectInput, SettingsButton, SettingsNote, SettingsRow, SettingsSubhead, Switch } from "../pages/settings/SettingsControls.jsx";
 
 /** Only the per-demo name map leaves this component; identity is never editable. */
-export default function PlayerAliasesSection({ demos = [], value, onChange, onReadyChange, disabled = false, compact = false, layout = "card", description }) {
+export default function PlayerAliasesSection({ demos = [], providedRosters = null, value, onChange, onReadyChange, disabled = false, compact = false, layout = "card", description }) {
   const t = useT();
   const [rosters, setRosters] = useState({});
   const [loadError, setLoadError] = useState("");
@@ -35,7 +35,9 @@ export default function PlayerAliasesSection({ demos = [], value, onChange, onRe
         if (!targets.length) throw new Error(t("playerAliases.noDemo"));
         for (const target of targets) {
           if (cancelled) return;
-          const { data } = await API.post("/demo/alias-roster", target.id ? { id: Number(target.id) } : { path: target.path });
+          const { data } = providedRosters
+            ? { data: { players: providedRosters[target.key] } }
+            : await API.post("/demo/alias-roster", target.id ? { id: Number(target.id) } : { path: target.path });
           if (!data?.players?.length) throw new Error(t("playerAliases.noPlayers"));
           next[target.key] = data.players;
         }
@@ -48,7 +50,7 @@ export default function PlayerAliasesSection({ demos = [], value, onChange, onRe
     };
     void load();
     return () => { cancelled = true; };
-  }, [enabled, signature, revision, onReadyChange, t]);
+  }, [enabled, signature, revision, onReadyChange, t, providedRosters]);
 
   const edit = (demo, id, name) => onChange({
     ...value,
@@ -86,7 +88,7 @@ export default function PlayerAliasesSection({ demos = [], value, onChange, onRe
         ) : null}
         {!loading && !loadError ? demos.filter(demo => demo.key === selectedDemo?.key).map(demo => <div key={demo.key} className="divide-y divide-cs2-border-subtle">
           {demos.length === 1 ? <SettingsSubhead><span className="break-all">{demo.label}</span></SettingsSubhead> : null}
-          <div className="grid grid-cols-1 gap-px bg-cs2-border-subtle @min-[40rem]/params:grid-cols-2">
+          <div className="alias-team-grid grid grid-cols-1 gap-px bg-cs2-border-subtle @min-[40rem]/params:grid-cols-2">
           {[2, 3, 0].map(team => {
             const players = (rosters[demo.key] || []).filter(player => {
               const number = Number(demo.playerTeams?.[player.steamid64] ?? player.team_number);
@@ -94,7 +96,7 @@ export default function PlayerAliasesSection({ demos = [], value, onChange, onRe
             });
             if (!players.length) return null;
             const teamName = demo.teamNames?.[team] || (team === 3 ? "CT" : team === 2 ? "T" : t("playerAliases.otherPlayers"));
-            return <div key={team} role="group" aria-label={teamName}
+            return <div key={team} role="group" aria-label={teamName} data-alias-team={team}
               className={`min-w-0 divide-y divide-cs2-border-subtle bg-cs2-bg-card ${team === 0 ? "@min-[40rem]/params:col-span-2" : ""}`}>
               <SettingsSubhead><span className={team === 3 ? "text-cs2-cyan-on-surface" : "text-cs2-amber-on-surface"}>
                 {teamName}

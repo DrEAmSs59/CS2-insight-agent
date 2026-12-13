@@ -5,7 +5,8 @@ import pytest
 from app import demoparser_runtime
 
 
-def test_required_patched_runtime_is_ready(monkeypatch):
+@pytest.mark.parametrize("version", ["0.41.4+cs2insight11", "0.41.4+cs2insight12"])
+def test_required_patched_runtime_is_ready(monkeypatch, version):
     import demoparser2
 
     class CompleteParser:
@@ -15,17 +16,28 @@ def test_required_patched_runtime_is_ready(monkeypatch):
         read_replay_parquet_round_binary = staticmethod(lambda: None)
         cpu_runtime_revision = staticmethod(lambda: demoparser_runtime.REQUIRED_CPU_REVISION)
 
-    monkeypatch.setattr(
-        demoparser_runtime.metadata,
-        "version",
-        lambda _name: demoparser_runtime.REQUIRED_DEMOPARSER_VERSION,
-    )
+    monkeypatch.setattr(demoparser_runtime.sys, "prefix", "test-venv")
+    monkeypatch.setattr(demoparser_runtime.metadata, "version", lambda _: version)
+    monkeypatch.setattr(demoparser_runtime, "REQUIRED_DEMOPARSER_VERSION", demoparser_runtime._required_version())
     monkeypatch.setattr(demoparser2, "DemoParser", CompleteParser)
+    if version == "0.41.4+cs2insight12":
+        with pytest.raises(RuntimeError, match="parse_grenade_trajectories"):
+            demoparser_runtime.require_demoparser_runtime()
+        CompleteParser.parse_grenade_trajectories = staticmethod(lambda: None)
+        with pytest.raises(RuntimeError, match="parse_radar_intel"):
+            demoparser_runtime.require_demoparser_runtime()
+        CompleteParser.parse_radar_intel = staticmethod(lambda: None)
 
     report = demoparser_runtime.require_demoparser_runtime()
 
     assert report["ready"] is True
     assert report["missing_methods"] == []
+
+
+def test_embedded_python_stays_pinned_to_release(monkeypatch):
+    monkeypatch.setattr(demoparser_runtime.sys, "prefix", demoparser_runtime.sys.base_prefix)
+    monkeypatch.setattr(demoparser_runtime.metadata, "version", lambda _: "0.41.4+cs2insight12")
+    assert demoparser_runtime._required_version() == "0.41.4+cs2insight11"
 
 
 def test_stock_runtime_fails_with_setup_command(monkeypatch):

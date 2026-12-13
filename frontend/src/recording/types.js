@@ -5,7 +5,7 @@
  */
 
 /**
- * @typedef {"kill"|"death"|"round"} SourceType
+ * @typedef {"kill"|"death"|"round"|"defuse"} SourceType
  */
 
 /**
@@ -85,6 +85,7 @@
 /**
  * @typedef {{
  *   original_clip_id: string|null,
+ *   defuse_window?: {round: number, start_tick: number, end_tick: number},
  *   timeline_event_id: string|null,
  *   queue_item_id: string|null,
  *   group_id: string|null

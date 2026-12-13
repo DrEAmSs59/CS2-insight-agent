@@ -79,6 +79,7 @@ export default {
   "match.demoDownloadFail": "下载失败",
   "match.demoExpiryRemaining": "剩 {days}d {hours}h",
   "match.remarkPlaceholder": "添加备注...",
+  "match.remarkLoadFailed": "读取备注失败，请重新打开。",
   "match.remarkClickAdd": "点击添加备注...",
   "match.remarkCancel": "取消",
   "match.remarkSave": "保存",

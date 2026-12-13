@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef, useState } from "react";
+import RecordingOptionHelp from "../../components/RecordingOptionHelp.jsx";
+import { createContext, useContext, useEffect, useId, useRef, useState } from "react";
 import { ChevronDown, Loader2, X } from "lucide-react";
 import API from "../../api/api";
 import { desktopBridge } from "../../desktop/desktopBridge.js";
@@ -7,6 +8,8 @@ import { desktopBridge } from "../../desktop/desktopBridge.js";
  * 设置页统一控件：分组卡片 + 设置行 + 一类选项只用一种控件。
  * 开关类用 Switch，2–4 个互斥项用 Segmented，更多选项用 SelectInput。
  * ------------------------------------------------------------------------ */
+
+export const SettingsHelpContext = createContext(false);
 
 export const SETTINGS_INPUT_CLASS =
   "h-8 min-w-0 rounded-md border border-cs2-border bg-cs2-bg-input px-2.5 text-xs text-cs2-text-primary placeholder:text-cs2-text-muted outline-none transition-colors focus:border-cs2-accent disabled:cursor-not-allowed disabled:opacity-50";
@@ -102,15 +105,21 @@ export function SettingsRow({
   search,
   testId,
   labelId,
+  keepDescription = false,
+  status,
 }) {
+  const helpEnabled = useContext(SettingsHelpContext);
+  const helpText = typeof description === "string" ? description : tooltip;
+  const showDescription = !helpEnabled || keepDescription || typeof description !== "string";
   if (search) return null;
   const dim = disabled ? "opacity-45" : "";
   const head = (
-    <div className={`min-w-0 ${dim}`} title={tooltip}>
+    <div className={`min-w-0 ${dim}`} title={helpEnabled ? undefined : tooltip}>
       {label ? (
-        <div id={labelId} className="flex flex-wrap items-center gap-1.5 text-[13px] font-medium text-cs2-text-primary">{label}</div>
+        <div id={labelId} className="flex flex-wrap items-center gap-1.5 text-[13px] font-medium text-cs2-text-primary">{helpEnabled && helpText ? <RecordingOptionHelp label={label}>{helpText}{typeof tooltip === "string" && tooltip !== helpText && /[。；，]/.test(tooltip) ? <p>{tooltip}</p> : null}</RecordingOptionHelp> : label}</div>
       ) : null}
-      {description ? <div className="mt-0.5 text-xs leading-relaxed text-cs2-text-muted">{description}</div> : null}
+      {description && showDescription ? <div className="mt-0.5 text-xs leading-relaxed text-cs2-text-muted">{description}</div> : null}
+      {status}
     </div>
   );
   return (
@@ -400,7 +409,7 @@ export function NumberInput({
 }
 
 /** 有明确范围的连续数值：滑块与数值框联动。 */
-export function RangeField({ value, defaultValue, onChange, min, max, step, unit, ariaLabel, disabled = false }) {
+export function RangeField({ value, defaultValue, onChange, min, max, step, unit, ariaLabel, disabled = false, invalid = false }) {
   const clamp = (n) => Math.min(Number(max), Math.max(Number(min), n));
   const range = Math.max(Number(max) - Number(min), 0);
   const progress = range > 0
@@ -416,6 +425,7 @@ export function RangeField({ value, defaultValue, onChange, min, max, step, unit
         value={Number.isFinite(Number(value)) ? value : min}
         disabled={disabled}
         aria-label={ariaLabel}
+        aria-invalid={invalid || undefined}
         onChange={(e) => onChange(clamp(parseFloat(e.target.value)))}
         className="cs2-data-slider w-40 disabled:cursor-not-allowed disabled:opacity-40"
         style={{ "--cs2-range-progress": `${progress}%`, "--cs2-range-accent": "var(--cs2-accent)" }}
@@ -424,6 +434,7 @@ export function RangeField({ value, defaultValue, onChange, min, max, step, unit
         value={value}
         defaultValue={defaultValue}
         clampOnBlur
+        invalid={invalid}
         min={min}
         max={max}
         step={step}

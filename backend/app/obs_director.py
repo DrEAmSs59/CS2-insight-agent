@@ -60,6 +60,7 @@ from .gsi_ready import (
     reset_gsi_ready,
     wait_gsi_payload_after,
 )
+from .anyhud import AnyHudLayout, crosshair_commands
 from .pov_constants import (
     POV_CORE_FORCED_COMMANDS,
     normalize_pov_voice_mode,
@@ -70,6 +71,20 @@ from .runtime_session import mark_runtime_cs2_launched
 from .win_cs2_console import ensure_cs2_foreground, find_cs2_hwnd, inject_obs_console_sequence as inject_console_sequence, send_cs2_space_taps
 
 logger = logging.getLogger(__name__)
+
+
+async def _install_recording_hud(manager, **options) -> None:
+    """Keep the abort endpoint responsive, but never race install with restore."""
+    worker = asyncio.create_task(asyncio.to_thread(manager.install, **options))
+    cancelled = False
+    while not worker.done():
+        try:
+            await asyncio.shield(worker)
+        except asyncio.CancelledError:
+            cancelled = True
+    worker.result()
+    if cancelled:
+        raise asyncio.CancelledError
 
 
 def _prepare_recording_playback_demo_copy(
@@ -1788,6 +1803,12 @@ class RecordingTask:
 class RecordingWarmupExtras:
     """一键录制前预热阶段注入的观战相关 cvar，及本次 CS2 启动分辨率。"""
 
+    anyhud: Optional[AnyHudLayout] = None
+
+    def __post_init__(self):
+        if self.anyhud is not None:
+            self.anyhud = AnyHudLayout.model_validate(self.anyhud)
+
     cl_draw_only_deathnotices: bool = True
     spec_show_xray: int = 0  # 0 或 1
     fov_cs_debug: Optional[float] = None  # None 表示不注入
@@ -1903,6 +1924,18 @@ _POST_SPEC_COMMAND_NAMES: frozenset[str] = frozenset({
     # TrueView is initialized against the active spectator target.
     "cl_demo_predict",
     # Crosshair and scoped/ironsight reticles.
+    "cl_show_observer_crosshair",
+    "cl_observed_bot_crosshair",
+    "crosshair",
+    "cl_crosshair_length",
+    "cl_crosshair_thickness",
+    "cl_crosshair_gap",
+    "cl_crosshair_screen_height",
+    "cl_crosshaircolor_a",
+    "cl_crosshairoutline_r",
+    "cl_crosshairoutline_g",
+    "cl_crosshairoutline_b",
+    "cl_crosshairoutline_a",
     "apply_crosshair_code",
     "cl_crosshair_drawoutline",
     "cl_crosshair_dynamic_maxdist_splitratio",
@@ -3573,7 +3606,7 @@ class OBSDirector:
             ):
                 cmds.append(f"cl_show_clan_in_death_notice {0 if w.hide_clan_tags else 1}")
             lines = self._append_config_warmup_console_lines(
-                [*_RECORDING_KEYBIND_RESET_LINES, *cmds]
+                [*_RECORDING_KEYBIND_RESET_LINES, *cmds, *crosshair_commands(w.anyhud)]
             )
             lines = _apply_recording_xray_overhead_policy(lines)
             return _apply_recording_forcecamera_policy(
@@ -3635,6 +3668,7 @@ class OBSDirector:
             lines.append("sv_grenade_trajectory_prac_pipreview 0")
             lines.append("cl_grenadepreview 0")
             lines.append("sv_grenade_trajectory_time_spectator 0")
+        lines.extend(crosshair_commands(w.anyhud))
         lines = self._append_config_warmup_console_lines(lines)
         lines = _apply_recording_xray_overhead_policy(lines)
         return _apply_recording_forcecamera_policy(
@@ -3756,9 +3790,10 @@ class OBSDirector:
         )
         weather_on_v3 = weather_effect_id_v3 != DEFAULT_WEATHER_EFFECT_ID
         visual_layer_on_v3 = skybox_on_v3 or map_material_on_v3 or weather_on_v3
+        anyhud_v3 = warmup.anyhud if warmup and warmup.anyhud and warmup.anyhud.enabled else None
         persistent_killfeed_v3 = bool(warmup and warmup.persistent_killfeed)
         panorama_fast_path_enabled = os.environ.get("CS2_INSIGHT_PANORAMA_FAST_PATH", "0").lower() in {"1", "true", "yes", "on"}
-        recording_vpk_on_v3 = recording_hud_on_v3 or visual_layer_on_v3 or persistent_killfeed_v3 or panorama_fast_path_enabled
+        recording_vpk_on_v3 = recording_hud_on_v3 or visual_layer_on_v3 or persistent_killfeed_v3 or panorama_fast_path_enabled or anyhud_v3 is not None
         pov_install_attempted = False
         pov_expected_gameinfo_sha256: Optional[str] = None
         pov_restoration: Optional[dict[str, Any]] = None
@@ -3792,13 +3827,14 @@ class OBSDirector:
 
         try:
             # ── Phase 0: CS2 启动前预构建录制计划 ──────────────────────────
+            end_ticks = {}
             _plan_cache: dict = {}   # {request_id: RecordingPlan}
             logger.info("[RecordingV3] Pre-building %d plans", len(requests))
             for dto in requests:
                 if self._abort_requested():
                     break
                 try:
-                    _plan_cache[dto.request_id] = build_plan(dto)
+                    _plan_cache[dto.request_id] = await asyncio.to_thread(build_plan, dto, end_ticks=end_ticks)
                 except Exception as _bp_e:
                     logger.warning("[RecordingV3] pre-build plan failed %s: %s", dto.request_id, _bp_e)
 
@@ -3969,14 +4005,16 @@ class OBSDirector:
                             demo_map_name,
                         )
                         pov_install_attempted = True
-                        if recording_hud_on_v3 or persistent_killfeed_v3 or fast_path_for_job:
+                        if recording_hud_on_v3 or persistent_killfeed_v3 or fast_path_for_job or anyhud_v3 is not None:
                             killfeed_ranges = [
                                 {"start_tick": segment.start_tick, "end_tick": segment.end_tick}
                                 for dto in demo_requests
                                 for plan in [_plan_cache.get(dto.request_id)] if plan is not None
                                 for segment in plan.segments if not segment.disabled
                             ] if persistent_killfeed_v3 else []
-                            pov_mgr_v3.install(
+                            await _install_recording_hud(
+                                pov_mgr_v3,
+                                anyhud_layout=anyhud_v3.model_dump() if anyhud_v3 else None,
                                 map_name=demo_map_name,
                                 demo_path=demo_abs,
                                 require_demo_hud=True,
@@ -4007,7 +4045,8 @@ class OBSDirector:
                                 ),
                             )
                         else:
-                            pov_mgr_v3.install(
+                            await _install_recording_hud(
+                                pov_mgr_v3,
                                 map_name=demo_map_name,
                                 skybox_id=skybox_id_v3,
                                 map_material_id=map_material_id_v3,
@@ -4028,6 +4067,7 @@ class OBSDirector:
                             f"录制 VPK 准备失败（{demo_name}）：{_pov_e}"
                         ) from _pov_e
 
+                self._check_abort()
                 # ── CS2 launch ────────────────────────────────────────────────
                 try:
                     if skybox_id_v3 in CHROMA_SKYBOX_IDS:
@@ -4172,7 +4212,7 @@ class OBSDirector:
                         logger.info("[RecordingV3] build plan (fallback): request_id=%s type=%s",
                                     dto.request_id, dto.request_type.value)
                         try:
-                            plan = build_plan(dto)
+                            plan = await asyncio.to_thread(build_plan, dto, end_ticks=end_ticks)
                             plan = (await asyncio.to_thread(prepare_obs_plan_targets, [plan], demo_abs))[0]
                         except NormalizationError as e:
                             logger.warning("[RecordingV3] Normalization failed: %s", e)
@@ -4525,6 +4565,9 @@ def _v3_clip_dict_for_rename(dto: "Any") -> dict:
     kill_count = len(kill_events)
     rounds = getattr(dto, "rounds", None) or []
     round_no = events[0].round if events else (rounds[0].round if rounds else None)
+    defuse_window = getattr(getattr(dto, "source_ref", None), "defuse_window", None)
+    if round_no is None and defuse_window is not None:
+        round_no = defuse_window.round
     request_type = getattr(getattr(dto, "request_type", None), "value", None) or "clip"
     request_id = str(getattr(dto, "request_id", None) or "")
     demo = getattr(dto, "demo", None)

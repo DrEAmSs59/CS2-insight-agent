@@ -152,3 +152,17 @@ def test_quick_check_accepts_verified_obs_with_existing_path(monkeypatch, tmp_pa
     result = obs_api.config_quick_check()
 
     assert result["obs_configured"] is True
+
+
+def test_startup_checks_ffmpeg_compatibility_without_optional_probe(monkeypatch, tmp_path):
+    from app import ffmpeg_compatibility, framemeld
+
+    binary = tmp_path / "ffmpeg.exe"
+    binary.touch()
+    cfg = AppConfig(ffmpeg_path=str(binary))
+    monkeypatch.setattr(obs_api, "load_config", lambda: cfg)
+    monkeypatch.setattr(obs_api, "ensure_cs2_path", lambda value: value)
+    monkeypatch.setattr(framemeld, "probe_framemeld", lambda _: pytest.fail("optional probe must not block startup"))
+    for compatible in (True, False):
+        monkeypatch.setattr(ffmpeg_compatibility, "inspect_ffmpeg_toolkit", lambda _: {"ok": compatible})
+        assert obs_api.config_quick_check()["ffmpeg_ok"] is compatible

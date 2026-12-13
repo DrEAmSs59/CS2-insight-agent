@@ -10,10 +10,12 @@ import sys
 from pathlib import Path
 from typing import Any, Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from ..app_state import application_state
+from ..replay_storage_guard import replay_maintenance
+from ..runtime_session import runtime_session_dependency
 from ..tls import public_ssl_context
 from ..env_utils import (
     LLMConfig,
@@ -527,17 +529,17 @@ async def get_demo_cache_status():
     from ..databases import demo_db
     from ..demo_cache import cache_status_payload
 
-    coverage = await demo_db.demo_cache_coverage()
-    return cache_status_payload(coverage, cache_rows=await demo_db.list_demo_cache_paths())
+    return await asyncio.to_thread(cache_status_payload, cache_rows=await demo_db.list_demo_cache_paths())
 
 
-@router.post("/api/demo-cache/migrate")
+@router.post("/api/demo-cache/migrate", dependencies=[Depends(runtime_session_dependency)])
 async def migrate_demo_cache(body: DemoCacheMigrateBody):
     from ..databases import demo_db
     from ..demo_cache import migrate_demo_cache_root
 
     try:
-        result = await migrate_demo_cache_root(demo_db, body.destination)
+        with replay_maintenance():
+            result = await migrate_demo_cache_root(demo_db, body.destination)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     except RuntimeError as exc:
@@ -547,13 +549,14 @@ async def migrate_demo_cache(body: DemoCacheMigrateBody):
     return {"ok": True, **result}
 
 
-@router.post("/api/demo-cache/clear")
+@router.post("/api/demo-cache/clear", dependencies=[Depends(runtime_session_dependency)])
 async def clear_demo_cache_endpoint():
     from ..databases import demo_db
     from ..demo_cache import clear_demo_cache
 
     try:
-        result = await clear_demo_cache(demo_db)
+        with replay_maintenance():
+            result = await clear_demo_cache(demo_db)
     except OSError as exc:
         raise HTTPException(500, f"清除缓存失败：{exc}") from exc
     return {"ok": True, **result}

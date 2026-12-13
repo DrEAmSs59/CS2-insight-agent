@@ -51,8 +51,12 @@ fn run(cli: Cli) -> Result<()> {
     // serde_json emits small writes for each token. Buffer them before crossing
     // the filesystem boundary; a full input report contains millions of tokens.
     let mut output = BufWriter::new(output);
-    serde_json::to_writer_pretty(&mut output, &report)
-        .with_context(|| format!("failed to write {}", cli.output.display()))?;
+    if cli.include_evidence {
+        serde_json::to_writer_pretty(&mut output, &report)
+    } else {
+        serde_json::to_writer(&mut output, &report)
+    }
+    .with_context(|| format!("failed to write {}", cli.output.display()))?;
     output
         .flush()
         .with_context(|| format!("failed to flush {}", cli.output.display()))?;

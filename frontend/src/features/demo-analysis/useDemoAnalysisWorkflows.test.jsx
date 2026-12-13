@@ -4,7 +4,8 @@ import { act, renderHook } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import API from "../../api/api";
 import { useDemoAnalysisWorkflows } from "./useDemoAnalysisWorkflows";
-vi.mock("../../api/api", () => ({ default: { post: vi.fn() } }));
+import { DEMO_ANALYSIS_WORKSPACE_ALGORITHM_VERSION as version } from "./state/analysisCache";
+vi.mock("../../api/api", () => ({ default: { post: vi.fn(), get: vi.fn() } }));
 const t = (key) => key;
 const deferred = () => { let resolve, reject; const promise = new Promise((a, b) => { resolve=a; reject=b; }); return { promise, resolve, reject }; };
 const player = (id) => ({ clips: [{ clip_id: id, start_tick: 10, end_tick: 20 }], match_meta: {} });
@@ -26,6 +27,59 @@ function useHarness() {
   }};
 }
 beforeEach(() => vi.clearAllMocks());
+it("fetches only visited details, revalidates them and reparses a cleared cache", async () => {
+  const demos = [1, 2].map(id => ({
+    id, filename: id + ".dem", path: id + ".dem", players: [{ name: "same" }],
+    analysis_index: { algorithm_version: version, players: ["same"] },
+  }));
+  const workspace = { version: 1, algorithm_version: version, rounds: [{}] };
+  const first = deferred();
+  API.get.mockReturnValueOnce(first.promise).mockResolvedValueOnce({ data: { result: null } });
+  API.post.mockResolvedValueOnce({ data: { players: { same: player("reparsed") }, analysis_workspace: workspace } });
+  const { result, rerender } = renderHook((index) => {
+    const [parsed, setParsed] = useState([null, null]);
+    useDemoAnalysisWorkflows({
+      t, uploadedDemos: demos, parsedMatches: parsed, setParsedMatches: setParsed,
+      currentMatchIndex: index, selectedPlayers: {}, libraryDemoIdsByIndex: {},
+      freezeToDeathRoundsByMatch: {}, setFreezeToDeathRoundsByMatch: vi.fn(),
+      setProgressText: vi.fn(), setSelectedClientClipUids: vi.fn(), autoParseLoadedDemosRef: { current: null },
+    });
+    return parsed;
+  }, { initialProps: 0 });
+  expect(API.get).toHaveBeenCalledTimes(1);
+  expect(API.get).toHaveBeenCalledWith("/demos/1");
+  rerender(1);
+  rerender(0);
+  expect(API.get).toHaveBeenCalledTimes(2);
+  await act(async () => first.resolve({ data: { result: {
+    players: { same: player("cached") }, analysis_workspace: workspace,
+  } } }));
+  expect(result.current[0].players.same.clips[0].clip_id).toBe("cached");
+  expect(API.get).toHaveBeenCalledWith("/demos/2");
+  await act(async () => rerender(1));
+  expect(API.get).toHaveBeenCalledWith("/demos/2");
+  expect(API.post).toHaveBeenCalledTimes(1);
+  expect(result.current[1].players.same.clips[0].clip_id).toBe("reparsed");
+  rerender(0);
+  expect(API.get).toHaveBeenCalledTimes(2);
+});
+it("uses the incoming library filter when refreshing stale results, without inheriting the previous selection", async () => {
+  const demos = [1, 2].map(id => ({
+    id, filename: id + ".dem", players: [{ name: "same" }],
+    analysis_index: id === 1 ? { freeze_to_death_round_filter: [6, 2] } : null,
+  }));
+  const auto = { current: null };
+  API.post.mockResolvedValue({ data: { players: { same: player("new") } } });
+  renderHook(() => useDemoAnalysisWorkflows({
+    t, uploadedDemos: demos, parsedMatches: [], setParsedMatches: vi.fn(),
+    currentMatchIndex: 0, selectedPlayers: {}, libraryDemoIdsByIndex: {},
+    freezeToDeathRoundsByMatch: { 0: { picked: [1] }, 1: { picked: [9] } },
+    setFreezeToDeathRoundsByMatch: vi.fn(), setProgressText: vi.fn(),
+    setSelectedClientClipUids: vi.fn(), autoParseLoadedDemosRef: auto,
+  }));
+  await act(async () => { await auto.current(demos); });
+  expect(API.post.mock.calls.map(([, body]) => body.freeze_to_death_rounds)).toEqual([[2, 6], null]);
+});
 it("ignores old parse results and cleanup after switching to another same-named demo", async () => {
   const a = deferred(), b = deferred(); API.post.mockReturnValueOnce(a.promise).mockReturnValueOnce(b.promise);
   const { result } = renderHook(useHarness);

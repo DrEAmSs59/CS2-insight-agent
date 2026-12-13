@@ -1,16 +1,20 @@
 import { useT } from "../i18n/useT.js";
+import { useLocaleStore } from "../i18n/localeStore.js";
 import { normalizeUpdateMode } from "../utils/desktopUpdater";
 
 /** Cloudflare / Tauri updater 检查更新弹窗 */
 export default function UpdateCheckModal({ open, info, onClose, onCancel, onConfirm, title }) {
   const t = useT();
+  const locale = useLocaleStore((state) => state.effectiveLocale);
   if (!open || !info) return null;
 
   const status = String(info.status || "");
   const err = info.error ? String(info.error) : "";
   const latest = info.latest_version ? String(info.latest_version) : "";
   const current = info.current_version ? String(info.current_version) : "";
-  const notes = String(info.release_notes || "").trim();
+  const zhNotes = String(info.release_notes || "").trim();
+  const enNotes = String(info.release_notes_en || "").trim();
+  const notes = locale === "en" ? enNotes || zhNotes : zhNotes || enNotes;
   const updateMode = normalizeUpdateMode(info.update_mode);
   const isForce = updateMode === "force";
   const percent = Number(info.progress?.percent);

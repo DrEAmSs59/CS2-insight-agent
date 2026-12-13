@@ -120,3 +120,25 @@ def test_close_destroys_webview_before_waiting_for_backend():
     # window disappears immediately instead of freezing on screen.
     spawn = source.index("thread::spawn", exit_worker)
     assert spawn < destroy < stop
+
+
+def test_installer_defaults_to_simplified_chinese_only_for_interactive_installs():
+    config = json.loads((TAURI_ROOT / "tauri.conf.json").read_text(encoding="utf-8"))
+    nsis = config["bundle"]["windows"]["nsis"]
+    assert nsis["languages"] == ["SimpChinese", "English"]
+    assert nsis["displayLanguageSelector"] is True
+    hook = (TAURI_ROOT / nsis["installerHooks"]).read_text(encoding="utf-8")
+    dialog = hook.split("!macro MUI_LANGDLL_DISPLAY", 1)[1].split("!macroend", 1)[0]
+    default = dialog.index("StrCpy $LANGUAGE 2052")
+    assert dialog.index("${IfNot} ${Silent}") < default
+    assert dialog.index("$PassiveMode != 1") < default
+    assert dialog.index("$UpdateMode != 1") < default < dialog.index("LangDLL::LangDialog")
+    assert dialog.index("LangDLL::LangDialog") < dialog.index("Pop $LANGUAGE")
+    assert 'FileOpen $R0 "$APPDATA\\CS2 Insight Agent\\installer-locale.txt" w' in hook
+    assert "CS2 Insight Agent Pro" not in hook
+    assert hook.index("!insertmacro CS2_SaveInstallerLocale") > hook.index("Call CS2_RemoveLegacyElectron", hook.index("!macro NSIS_HOOK_POSTINSTALL"))
+    source = TAURI_RUNTIME.read_text(encoding="utf-8")
+    locale_script = source.split("fn installer_locale_script()", 1)[1].split("\n}", 1)[0]
+    assert '.join("CS2 Insight Agent")' in locale_script
+    assert '.join("installer-locale.txt")' in locale_script
+    assert "__CS2_INSTALL_LOCALE__" in locale_script

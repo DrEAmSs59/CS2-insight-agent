@@ -71,9 +71,11 @@ export function createDesktopUpdateCheck(onStatus) {
     updateMode = normalizeUpdateMode(update.rawJson?.update_mode);
     const latest = update.version || null;
     const notes = typeof update.body === "string" ? update.body : "";
+    const englishNotes = update.rawJson?.notes_en;
     const base = {
       latest_version: latest,
       release_notes: notes,
+      release_notes_en: typeof englishNotes === "string" ? englishNotes.trim() : "",
       update_mode: updateMode,
     };
     emit({ status: "available", ...base });

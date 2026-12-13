@@ -34,6 +34,7 @@ from ..cosmetics_skin_plan import (
 )
 from ..databases import demo_db
 from ..demo_cache import copy_original_to_temp_input, ensure_row_cached, file_md5
+from ..replay_storage_guard import replay_access
 from ..demo_compat_service import ensure_compatible_baseline, ensure_demo_compatible
 from ..skin_core_client import SkinCoreError, SkinCoreNotFound, run_rewrite_owned_batch
 
@@ -80,7 +81,8 @@ async def _claim_demo_rewrite(demo_id: int) -> AsyncIterator[None]:
             raise HTTPException(409, error_detail(_ERR_SKIN_REWRITE_IN_PROGRESS))
         _active_demo_rewrites.add(key)
     try:
-        yield
+        with replay_access():
+            yield
     finally:
         with _active_demo_rewrites_lock:
             _active_demo_rewrites.discard(key)

@@ -3,10 +3,27 @@
 from __future__ import annotations
 
 import json
+import sys
 from importlib import metadata
 from typing import Any
 
-REQUIRED_DEMOPARSER_VERSION = "0.41.4+cs2insight11"
+_RELEASE_VERSION = "0.41.4+cs2insight11"
+_TRAJECTORY_VERSION = "0.41.4+cs2insight12"
+
+
+def _required_version() -> str:
+    # Only a development venv may opt in by installing the local wheel.
+    # Embedded desktop Python must always validate the pinned release.
+    if sys.prefix != sys.base_prefix:
+        try:
+            if metadata.version("demoparser2") == _TRAJECTORY_VERSION:
+                return _TRAJECTORY_VERSION
+        except metadata.PackageNotFoundError:
+            pass  # inspect_demoparser_runtime reports the missing package.
+    return _RELEASE_VERSION
+
+
+REQUIRED_DEMOPARSER_VERSION = _required_version()
 REQUIRED_CPU_REVISION = "demotracer-21f6a9b-insight-cpu1-fixed8"
 REQUIRED_DEMOPARSER_METHODS = (
     "decode_smoke_voxel_journal",
@@ -21,7 +38,10 @@ def inspect_demoparser_runtime() -> dict[str, Any]:
     """Return a stable capability report without raising import errors."""
     installed_version: str | None = None
     import_error: str | None = None
-    missing_methods = list(REQUIRED_DEMOPARSER_METHODS)
+    methods = REQUIRED_DEMOPARSER_METHODS
+    if REQUIRED_DEMOPARSER_VERSION == _TRAJECTORY_VERSION:
+        methods += ("parse_grenade_trajectories", "parse_radar_intel")
+    missing_methods = list(methods)
     cpu_revision: str | None = None
     try:
         installed_version = metadata.version("demoparser2")
@@ -29,7 +49,7 @@ def inspect_demoparser_runtime() -> dict[str, Any]:
 
         missing_methods = [
             method
-            for method in REQUIRED_DEMOPARSER_METHODS
+            for method in methods
             if not callable(getattr(DemoParser, method, None))
         ]
         if callable(getattr(DemoParser, "cpu_runtime_revision", None)):

@@ -2,7 +2,7 @@
 ;
 ; Design goals (every path must also work fully silent, e.g. when the Tauri
 ; updater or electron-updater runs this installer with /S):
-;   * User data under %APPDATA% is never touched by anything in this file.
+;   * Store only the explicit installer language choice in the Free data folder.
 ;   * A legacy Electron install in a DIFFERENT directory is only uninstalled
 ;     after the new files and the user-data migration are verified
 ;     (postinstall), keeping a runnable fallback until that point.
@@ -20,6 +20,85 @@
 ; does not change __FILEDIR__ to the generated NSIS directory.
 !define CS2_UPGRADE_HELPER "${__FILEDIR__}\prepare-python-upgrade.ps1"
 !define CS2_TAURI_RELEASE_DIR "${__FILEDIR__}\..\target\release"
+
+; Tauri calls this macro in .onInit after parsing /P and /UPDATE.
+; MUI's default dialog skips subsequent installs and blocks passive updates.
+!macroundef MUI_LANGDLL_DISPLAY
+!macro MUI_LANGDLL_DISPLAY
+  !insertmacro MUI_LANGDLL_VARIABLES
+  ReadRegStr $mui.LangDLL.RegistryLanguage "${MUI_LANGDLL_REGISTRY_ROOT}" "${MUI_LANGDLL_REGISTRY_KEY}" "${MUI_LANGDLL_REGISTRY_VALUENAME}"
+  ${If} $mui.LangDLL.RegistryLanguage != ""
+    StrCpy $LANGUAGE $mui.LangDLL.RegistryLanguage
+  ${EndIf}
+  ${IfNot} ${Silent}
+  ${AndIf} $PassiveMode != 1
+  ${AndIf} $UpdateMode != 1
+    ; Only interactive installs default to Simplified Chinese.
+    StrCpy $LANGUAGE 2052
+    LangDLL::LangDialog "安装语言 / Installer Language" "请选择语言 / Choose a language" A ${MUI_LANGDLL_LANGUAGES} ""
+    Pop $LANGUAGE
+    ${If} $LANGUAGE == "cancel"
+      Abort
+    ${EndIf}
+    StrCpy $CS2LanguageChosen 1
+  ${EndIf}
+!macroend
+
+Var CS2LanguageChosen
+!macro CS2_SaveInstallerLocale
+  ${If} $CS2LanguageChosen == 1
+    CreateDirectory "$APPDATA\CS2 Insight Agent"
+    ClearErrors
+    FileOpen $R0 "$APPDATA\CS2 Insight Agent\installer-locale.txt" w
+    ${IfNot} ${Errors}
+      ${If} $LANGUAGE == 2052
+        FileWrite $R0 "zh"
+      ${Else}
+        FileWrite $R0 "en"
+      ${EndIf}
+      FileClose $R0
+    ${EndIf}
+    ${If} ${Errors}
+      StrCpy $R7 "$(CS2LocaleFailure)"
+      Call CS2_AbortMigrationInstall
+    ${EndIf}
+  ${EndIf}
+!macroend
+LangString CS2LocaleFailure 1033 "Cannot save the selected language. Check your AppData permissions and reinstall."
+LangString CS2LocaleFailure 2052 "无法保存安装语言。请检查 AppData 的写入权限后重新安装。"
+
+LangString CS2Setup1 1033 "Waiting for CS2 Insight Agent to exit…"
+LangString CS2Setup1 2052 "等待正在退出的 CS2 Insight Agent 进程结束…"
+LangString CS2Setup2 1033 "Stopping CS2 Insight Agent…"
+LangString CS2Setup2 2052 "强制结束仍在运行的 CS2 Insight Agent…"
+LangString CS2Setup3 1033 "Could not stop CS2 Insight Agent. Close the app manually (use Task Manager if needed), then run the installer again."
+LangString CS2Setup3 2052 "无法结束仍在运行的 CS2 Insight Agent。$\r$\n$\r$\n请手动关闭应用（必要时在任务管理器结束进程），再重新运行安装程序。"
+LangString CS2Setup4 1033 "Waiting for the old CS2 Insight Agent (Electron) to exit…"
+LangString CS2Setup4 2052 "等待旧版 CS2 Insight Agent (Electron) 退出…"
+LangString CS2Setup5 1033 "The previous Electron app is running. Close it normally to protect your settings and database, then run the installer again."
+LangString CS2Setup5 2052 "检测到旧版 CS2 Insight Agent (Electron) 正在运行。$\r$\n$\r$\n为避免配置或数据库损坏，请先正常关闭旧版应用，再重新运行安装程序。"
+LangString CS2Setup6 1033 "Python files are still in use or could not be checked. No files were overwritten. Close Insight and try again. If necessary, restart Windows.$\r$\n$R1"
+LangString CS2Setup6 2052 "安装目录中的 Python 文件仍被占用，或无法完成占用检查。安装已在覆盖文件前停止。$\r$\n请关闭 Insight 后重试；仍失败时请重启电脑后安装。$\r$\n$\r$\n$R1"
+LangString CS2Setup7 1033 "Removing the previous Electron app…"
+LangString CS2Setup7 2052 "正在静默卸载旧版 CS2 Insight Agent (Electron)…"
+LangString CS2Setup8 1033 "Could not prepare the Electron uninstaller. The old app and user data were preserved."
+LangString CS2Setup8 2052 "无法准备旧版 Electron 卸载程序。安装已中止，旧程序和用户数据均未删除。"
+LangString CS2Setup9 1033 "Could not start the Electron uninstaller. The old app and user data were preserved."
+LangString CS2Setup9 2052 "无法启动旧版 Electron 卸载程序。安装已中止，旧程序和用户数据均未删除。"
+LangString CS2Setup10 1033 "Electron uninstall failed (exit code $R0). Installation stopped to avoid conflicting versions."
+LangString CS2Setup10 2052 "旧版 Electron 卸载没有成功完成（退出码 $R0）。安装已中止，避免留下两套互相冲突的程序。"
+LangString CS2Setup11 1033 "The old uninstall entry still exists after 15 seconds. Installation stopped to avoid conflicting versions."
+LangString CS2Setup11 2052 "旧版 Electron 卸载程序返回成功，但等待 15 秒后卸载注册项仍然存在。安装已中止，请勿继续并排安装。"
+LangString CS2Setup12 1033 "The old system-wide uninstall entry still exists after 15 seconds. Installation stopped to avoid conflicting versions."
+LangString CS2Setup12 2052 "旧版 Electron 卸载程序返回成功，但等待 15 秒后系统级卸载注册项仍然存在。安装已中止，请勿继续并排安装。"
+LangString CS2Setup13 1033 "Could not start data migration. Your data is preserved. See %APPDATA%\CS2 Insight Agent\desktop-data-migration-error.log."
+LangString CS2Setup13 2052 "Tauri 已安装，但无法启动用户数据迁移程序。旧数据仍然保留；安装已停止，请查看 %APPDATA%\CS2 Insight Agent\desktop-data-migration-error.log。"
+LangString CS2Setup17 1033 "Data migration failed (exit code $R0). Existing data was preserved. See %APPDATA%\CS2 Insight Agent\desktop-data-migration-error.log."
+LangString CS2Setup17 2052 "用户数据迁移校验失败（退出码 $R0）。旧数据仍然保留，应用不会以空配置启动。请查看 %APPDATA%\CS2 Insight Agent\desktop-data-migration-error.log。"
+LangString CS2Setup18 1033 "Could not check the bundled Rust demo parser. Run the full installer again."
+LangString CS2Setup18 2052 "Tauri 已安装，但无法执行内置 Rust Demo 解析器校验。安装已停止，请重新运行完整安装包。"
+LangString CS2Setup19 1033 "Bundled Rust demo parser verification failed (exit code $R0). Download the full installer again."
+LangString CS2Setup19 2052 "内置 Rust Demo 解析器版本校验失败（退出码 $R0）。安装已停止，请重新下载完整安装包。"
 
 Var CS2ElectronScope     ; "samedir" (preinstall) or "all" (postinstall)
 Var CS2ElectronDir       ; lowercased install dir of the legacy entry, no trailing backslash
@@ -80,11 +159,11 @@ Function CS2_PrepareRunningApps
   StrCpy $R9 "$CS2MainExe"
   Call CS2_IsProcessRunning
   ${If} $R0 = 1
-    DetailPrint "等待正在退出的 CS2 Insight Agent 进程结束…"
+    DetailPrint "$(CS2Setup1)"
     StrCpy $R8 50
     Call CS2_WaitProcessGone
     ${If} $R0 = 1
-      DetailPrint "强制结束仍在运行的 CS2 Insight Agent…"
+      DetailPrint "$(CS2Setup2)"
       nsExec::ExecToStack '"$SYSDIR\taskkill.exe" /IM "$CS2MainExe" /F /T'
       Pop $R0
       Pop $R1
@@ -92,7 +171,7 @@ Function CS2_PrepareRunningApps
       StrCpy $R9 "$CS2MainExe"
       Call CS2_IsProcessRunning
       ${If} $R0 = 1
-        StrCpy $R7 "无法结束仍在运行的 CS2 Insight Agent。$\r$\n$\r$\n请手动关闭应用（必要时在任务管理器结束进程），再重新运行安装程序。"
+        StrCpy $R7 "$(CS2Setup3)"
         Call CS2_AbortMigrationInstall
       ${EndIf}
     ${EndIf}
@@ -104,11 +183,11 @@ Function CS2_PrepareRunningApps
   StrCpy $R9 "CS2 Insight Agent.exe"
   Call CS2_IsProcessRunning
   ${If} $R0 = 1
-    DetailPrint "等待旧版 CS2 Insight Agent (Electron) 退出…"
+    DetailPrint "$(CS2Setup4)"
     StrCpy $R8 40
     Call CS2_WaitProcessGone
     ${If} $R0 = 1
-      StrCpy $R7 "检测到旧版 CS2 Insight Agent (Electron) 正在运行。$\r$\n$\r$\n为避免配置或数据库损坏，请先正常关闭旧版应用，再重新运行安装程序。"
+      StrCpy $R7 "$(CS2Setup5)"
       Call CS2_AbortMigrationInstall
     ${EndIf}
   ${EndIf}
@@ -128,7 +207,7 @@ Function CS2_PreparePythonRuntime
   Pop $R1
   DetailPrint "$R1"
   ${If} $R0 != 0
-    StrCpy $R7 "安装目录中的 Python 文件仍被占用，或无法完成占用检查。安装已在覆盖文件前停止。$\r$\n请关闭 Insight 后重试；仍失败时请重启电脑后安装。$\r$\n$\r$\n$R1"
+    StrCpy $R7 "$(CS2Setup6)"
     Call CS2_AbortMigrationInstall
   ${EndIf}
 FunctionEnd
@@ -255,12 +334,12 @@ Function CS2_RunElectronUninstaller
   ;
   ; --updated and /KEEP_APP_DATA preserve the Electron profile for migration,
   ; including builds configured to delete app data on a normal uninstall.
-  DetailPrint "正在静默卸载旧版 CS2 Insight Agent (Electron)…"
+  DetailPrint "$(CS2Setup7)"
   Delete "$PLUGINSDIR\cs2-electron-uninstaller.exe"
   ClearErrors
   CopyFiles /SILENT "$CS2ElectronUninsExe" "$PLUGINSDIR\cs2-electron-uninstaller.exe"
   ${If} ${Errors}
-    StrCpy $R7 "无法准备旧版 Electron 卸载程序。安装已中止，旧程序和用户数据均未删除。"
+    StrCpy $R7 "$(CS2Setup8)"
     Call CS2_AbortMigrationInstall
   ${EndIf}
 
@@ -273,11 +352,11 @@ Function CS2_RunElectronUninstaller
     ExecWait '"$CS2ElectronUninsExe" /S /KEEP_APP_DATA $CS2ElectronMode --updated _?=$CS2ElectronDir' $R0
   ${EndIf}
   ${If} ${Errors}
-    StrCpy $R7 "无法启动旧版 Electron 卸载程序。安装已中止，旧程序和用户数据均未删除。"
+    StrCpy $R7 "$(CS2Setup9)"
     Call CS2_AbortMigrationInstall
   ${EndIf}
   ${If} $R0 != 0
-    StrCpy $R7 "旧版 Electron 卸载没有成功完成（退出码 $R0）。安装已中止，避免留下两套互相冲突的程序。"
+    StrCpy $R7 "$(CS2Setup10)"
     Call CS2_AbortMigrationInstall
   ${EndIf}
 FunctionEnd
@@ -342,7 +421,7 @@ Function CS2_RemoveElectronHKCU
       Sleep 500
       Goto cs2_hkcu_wait_removed
     ${EndIf}
-    StrCpy $R7 "旧版 Electron 卸载程序返回成功，但等待 15 秒后卸载注册项仍然存在。安装已中止，请勿继续并排安装。"
+    StrCpy $R7 "$(CS2Setup11)"
     Call CS2_AbortMigrationInstall
     cs2_hkcu_removed:
     Call CS2_WaitElectronUninsGone
@@ -389,7 +468,7 @@ Function CS2_RemoveElectronHKLM
       Sleep 500
       Goto cs2_hklm_wait_removed
     ${EndIf}
-    StrCpy $R7 "旧版 Electron 卸载程序返回成功，但等待 15 秒后系统级卸载注册项仍然存在。安装已中止，请勿继续并排安装。"
+    StrCpy $R7 "$(CS2Setup12)"
     Call CS2_AbortMigrationInstall
     cs2_hklm_removed:
     Call CS2_WaitElectronUninsGone
@@ -456,11 +535,11 @@ FunctionEnd
   Pop $R0
   Pop $R1
   ${If} $R0 == "error"
-    StrCpy $R7 "Tauri 已安装，但无法执行内置 Rust Demo 解析器校验。安装已停止，请重新运行完整安装包。"
+    StrCpy $R7 "$(CS2Setup18)"
     Call CS2_AbortMigrationInstall
   ${EndIf}
   ${If} $R0 != 0
-    StrCpy $R7 "内置 Rust Demo 解析器版本校验失败（退出码 $R0）。安装已停止，请重新下载完整安装包。"
+    StrCpy $R7 "$(CS2Setup19)"
     Call CS2_AbortMigrationInstall
   ${EndIf}
 
@@ -472,11 +551,11 @@ FunctionEnd
   Pop $R0
   Pop $R1
   ${If} $R0 == "error"
-    StrCpy $R7 "Tauri 已安装，但无法启动用户数据迁移程序。旧数据仍然保留；安装已停止，请查看 %APPDATA%\CS2 Insight Agent\desktop-data-migration-error.log。"
+    StrCpy $R7 "$(CS2Setup13)"
     Call CS2_AbortMigrationInstall
   ${EndIf}
   ${If} $R0 != 0
-    StrCpy $R7 "用户数据迁移校验失败（退出码 $R0）。旧数据仍然保留，应用不会以空配置启动。请查看 %APPDATA%\CS2 Insight Agent\desktop-data-migration-error.log。"
+    StrCpy $R7 "$(CS2Setup17)"
     Call CS2_AbortMigrationInstall
   ${EndIf}
 
@@ -485,6 +564,7 @@ FunctionEnd
   ; failure therefore leaves a runnable Electron fallback in place.
   StrCpy $CS2ElectronScope "all"
   Call CS2_RemoveLegacyElectron
+  !insertmacro CS2_SaveInstallerLocale
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL

@@ -8,16 +8,17 @@ import logging
 from pathlib import Path
 from typing import Any, Literal, Optional
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from ...app_state import application_state
 from ...databases import demo_db
 from ...demo_compat_service import ensure_demo_compatible
-from ...demo_db import DemoListFilters, utc_now_iso
+from ...demo_db import DemoListFilters, DemoListSort, utc_now_iso
 from ...demo_library_hub import demo_library_hub
 from ...env_utils import load_config
+from ...replay_storage_guard import replay_request
 from ..demo_analysis.inspection import (
     demo_failure_item,
     demo_inspect_concurrency,
@@ -165,6 +166,8 @@ async def list_demos(
 async def list_demos_compact_api(
     limit: int = Query(default=200, ge=1, le=1000),
     offset: int = Query(default=0, ge=0),
+    sort_key: DemoListSort | None = None,
+    sort_dir: Literal["asc", "desc"] = "desc",
     q: Optional[str] = Query(default=None, max_length=200, description="按文件名或库内展示名子串筛选"),
     map_names: Optional[str] = Query(default=None, max_length=4000),
     map_name: Optional[str] = Query(default=None, max_length=200),
@@ -206,6 +209,8 @@ async def list_demos_compact_api(
     rows = await demo_db.list_demos_compact(
         limit=limit,
         offset=offset,
+        sort_key=sort_key,
+        sort_dir=sort_dir,
         name_query=qn,
         filters=filters or None,
     )
@@ -308,7 +313,7 @@ async def list_discovered_demos(
 
 
 @router.get("/api/demos/{demo_id}")
-async def get_demo_library_item(demo_id: int):
+async def get_demo_library_item(demo_id: int) -> dict[str, Any]:
     """单条 Demo 库记录（与列表项结构一致），用于跨页选中后按 id 拉取元数据。"""
     item = await demo_db.get_demo_list_item(demo_id)
     if not item:
@@ -362,6 +367,7 @@ class BatchResolvePlayersBody(BaseModel):
 
 class BatchSummaryBody(BaseModel):
     ids: list[int] = Field(..., min_length=1, max_length=100)
+    summary_only: bool = False
 
 
 @router.post("/api/demos/batch-resolve-players")
@@ -379,8 +385,12 @@ async def batch_resolve_players(body: BatchResolvePlayersBody):
         exp = []
     resolved: dict[str, list[str]] = {}
     failed: list[dict] = []
+    rows_by_id = {
+        int(row["id"]): row
+        for row in await demo_db.get_demos_by_ids(body.demo_ids)
+    }
     for did in body.demo_ids:
-        row = await demo_db.get_demo_by_id(int(did))
+        row = rows_by_id.get(int(did))
         if not row:
             resolved[str(did)] = []
             failed.append(
@@ -414,13 +424,13 @@ async def batch_resolve_players(body: BatchResolvePlayersBody):
     return {"resolved": resolved, "failed": failed}
 
 
-@router.post("/api/demos/batch-summary")
-async def batch_demo_summary(body: BatchSummaryBody):
+@router.post("/api/demos/batch-summary", dependencies=[Depends(replay_request)])
+async def batch_demo_summary(body: BatchSummaryBody) -> dict[str, Any]:
     """批量加载 Demo 元数据 + 玩家列表；坏文件作为逐项失败返回。"""
-    sem = asyncio.Semaphore(5)
+    sem = asyncio.Semaphore(demo_inspect_concurrency())
     rows_by_id = {
         int(row["id"]): row
-        for row in await demo_db.get_demo_list_items(body.ids)
+        for row in await demo_db.get_demo_list_items(body.ids, summary_only=body.summary_only)
     }
 
     async def fetch_one(demo_id: int) -> dict:
@@ -431,7 +441,8 @@ async def batch_demo_summary(body: BatchSummaryBody):
         if row.get("result_error"):
             raise ValueError(str(row["result_error"]))
         # Materialize working cache for legacy rows (no / stale cached_path).
-        await library_working_demo_path(row)
+        async with sem:
+            await library_working_demo_path(row)
         dem_path = str(row.get("path") or "")
         roster_lookup = await get_or_index_demo_roster(
             demo_id,
@@ -579,7 +590,7 @@ class DemoAnalyzeRequest(BaseModel):
     freeze_to_death_rounds: Optional[list[int]] = None
     locale: str = "zh"
 
-@router.get("/api/demos/{demo_id}/players")
+@router.get("/api/demos/{demo_id}/players", dependencies=[Depends(replay_request)])
 async def get_demo_players(demo_id: int):
     row = await demo_db.get_demo_by_id(demo_id)
     if not row:
@@ -603,8 +614,8 @@ async def get_demo_players(demo_id: int):
     }
 
 
-@router.post("/api/demos/{demo_id}/analyze")
-async def analyze_demo_from_library(demo_id: int, req: DemoAnalyzeRequest):
+@router.post("/api/demos/{demo_id}/analyze", dependencies=[Depends(replay_request)])
+async def analyze_demo_from_library(demo_id: int, req: DemoAnalyzeRequest) -> dict[str, Any]:
     row = await demo_db.get_demo_by_id(demo_id)
     if not row:
         raise HTTPException(404, f"Demo not found: {demo_id}")
@@ -643,7 +654,7 @@ async def delete_demo_file(demo_id: int):
     if not demo:
         raise HTTPException(404, f"Demo not found: {demo_id}")
     disk_path = str(demo["path"])
-    cached_path = str(demo.get("cached_path") or "").strip()
+    cached_path = await demo_db.exclusive_demo_cache(demo)
     from ...file_quarantine import quarantine_files
 
     targets = [Path(disk_path), Path(disk_path).with_suffix(".zip")]
@@ -683,14 +694,14 @@ class BatchIngestBody(BaseModel):
     demo_ids: list[int] = Field(..., min_length=1, max_length=200)
 
 
-@router.post("/api/demos/batch-ingest")
+@router.post("/api/demos/batch-ingest", dependencies=[Depends(replay_request)])
 async def batch_ingest_demos(body: BatchIngestBody):
     """批量入库：对每个 pending demo 运行轻量元数据提取，状态改为 loaded。"""
     ingested = 0
     failed: list[dict[str, Any]] = []
     rows_by_id = {
         int(row["id"]): row
-        for row in await demo_db.get_demo_list_items(body.demo_ids)
+        for row in await demo_db.get_demos_by_ids(body.demo_ids)
     }
     candidates: list[tuple[int, dict[str, Any], str]] = []
     for demo_id in body.demo_ids:
@@ -714,8 +725,8 @@ async def batch_ingest_demos(body: BatchIngestBody):
     ) -> tuple[int, dict[str, Any], str, Optional[list[dict]], Optional[dict], Optional[Exception]]:
         demo_id, row, dem_path = candidate
         try:
-            working = await library_working_demo_path(row)
             async with inspect_sem:
+                working = await library_working_demo_path(row)
                 # Finalize the narrowly classified unfinalized-demo shape (and
                 # apply 138/win-panel compatibility patches) before any parser
                 # reads the working copy. Normal demos remain byte-identical.
@@ -770,6 +781,14 @@ async def batch_ingest_demos(body: BatchIngestBody):
 
 class DemoRemarkPatch(BaseModel):
     remark: str = Field(default="", max_length=2000)
+
+
+@router.get("/api/demos/{demo_id}/remark")
+async def get_demo_remark(demo_id: int):
+    row = await demo_db.get_demo_by_id(demo_id)
+    if row is None:
+        raise HTTPException(404, f"Demo not found: {demo_id}")
+    return {"remark": row["remark"] or ""}
 
 
 @router.patch("/api/demos/{demo_id}/remark")

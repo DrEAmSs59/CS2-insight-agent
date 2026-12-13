@@ -87,7 +87,7 @@ def _setup_status_obs_handshake_timeout_sec() -> float:
     return 4.0
 
 
-def _configured_ffmpeg_toolkit_report(raw_path: str) -> dict[str, object]:
+def _configured_ffmpeg_toolkit_report(raw_path: str, *, include_framemeld: bool = True) -> dict[str, object]:
     from ..ffmpeg_compatibility import inspect_ffmpeg_toolkit
     from ..framemeld import probe_framemeld, supports_independent_sharpen
     from ..video_composer import MontageComposerError, resolve_ffmpeg_binary
@@ -117,6 +117,8 @@ def _configured_ffmpeg_toolkit_report(raw_path: str) -> dict[str, object]:
             "framemeld_available": False,
         }
     report = inspect_ffmpeg_toolkit(ffmpeg_bin)
+    if not include_framemeld:
+        return report
     capability = probe_framemeld(ffmpeg_bin) if report.get("ok") else None
     return {
         **report,
@@ -140,7 +142,7 @@ def config_quick_check():
         and Path(obs_path).is_file()
     )
     cs2_path_ok = bool(cfg.cs2_path and Path(cfg.cs2_path).is_file())
-    ffmpeg_ok = bool(_configured_ffmpeg_toolkit_report(cfg.ffmpeg_path).get("ok"))
+    ffmpeg_ok = bool(_configured_ffmpeg_toolkit_report(cfg.ffmpeg_path, include_framemeld=False).get("ok"))
     ai_key_ok = llm_api_key_configured(cfg.llm.api_key) or llm_base_url_is_local_host(
         cfg.llm.base_url
     )

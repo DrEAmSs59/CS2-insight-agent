@@ -2,7 +2,7 @@ import { useT } from "../i18n/useT.js";
 import { aspectHint, SPECTATOR_FLASHBANG_OPACITY_DEFAULT } from "../utils/warmupDefaults";
 import { RECORD_WARMUP_DEFAULT_OPTIONS } from "./recordingQueue/recordingWarmupDefaults.js";
 import { RECORDING_PRESET_SECTIONS } from "../pages/settings/recordingPresetSections.js";
-import { NumberInput, Segmented, SettingsBadge, SettingsGroup, SettingsRow, SettingsSubhead, Switch, TextInput } from "../pages/settings/SettingsControls.jsx";
+import { RangeField, NumberInput, Segmented, SettingsBadge, SettingsGroup, SettingsRow, SettingsSubhead, Switch, TextInput } from "../pages/settings/SettingsControls.jsx";
 import ExperimentalPovSection from "./ExperimentalPovSection";
 import Cs2LaunchConsoleFields from "./Cs2LaunchConsoleFields";
 const SECTION_TITLES = Object.fromEntries(RECORDING_PRESET_SECTIONS.map(section => [section.id, section.labelKey]));
@@ -80,9 +80,11 @@ export default function RecordingSettingsSections({
   setLocalCs2ExtraLaunchArgs,
   localRecordInjectLines,
   setLocalRecordInjectLines,
+  cameraSliders = false, separateSceneEffects = false, compactPovRows = false, includeOutput = true,
   experimentalContent = null
 }) {
   const t = useT();
+  const FovInput = cameraSliders ? RangeField : NumberInput;
   const flashChecked = povEnabled || warmupOpts.apply_spectator_flashbang_opacity;
   const presetGroupProps = id => ({
     id: id.replace("rp-", `${idPrefix}-`),
@@ -91,7 +93,7 @@ export default function RecordingSettingsSections({
   return <>
       <SettingsGroup {...presetGroupProps("rp-camera", t)} badge={null}>
         <SettingsRow label={t("settings.presetFovLabel")} description={t("settings.presetFovDesc")} tooltip={"fov_cs_debug"}>
-          <NumberInput ariaLabel={t("settings.presetFovValue")} min={60} max={120} step={1} unit={t("settings.presetFovDefault")} value={warmupOpts.fov_cs_debug} defaultValue={RECORD_WARMUP_DEFAULT_OPTIONS.fov_cs_debug} disabled={!warmupOpts.apply_fov} onChange={n => {
+          <FovInput ariaLabel={t("settings.presetFovValue")} min={60} max={120} step={1} unit={t("settings.presetFovDefault")} value={warmupOpts.fov_cs_debug} defaultValue={RECORD_WARMUP_DEFAULT_OPTIONS.fov_cs_debug} disabled={!warmupOpts.apply_fov} onChange={n => {
           if (n === "") return;
           patchWarmup({
             fov_cs_debug: Number.isNaN(n) ? 90 : Math.min(120, Math.max(60, Math.round(n)))
@@ -125,7 +127,7 @@ export default function RecordingSettingsSections({
       </SettingsGroup>
 
       <SettingsGroup {...presetGroupProps("rp-experimental", t)} badge={<SettingsBadge tone="amber">{t("record.commonExpBadge")}</SettingsBadge>} description={t("settings.presetExperimentalDesc")} testId={`${idPrefix === "rp" ? "recording-preset" : "recording-session"}-experimental`}>
-        <ExperimentalPovSection embedded omitEyebrow omitDisclaimer layout="rows" visible={visible} experimentalPovEnabled={povEnabled} onExperimentalPovChange={setPovEnabled} checkboxDisabled={batchRecording} povTeamcounterNumeric={warmupOpts.pov_teamcounter_numeric} onPovTeamcounterNumericChange={v => patchWarmup({
+        <ExperimentalPovSection embedded omitEyebrow omitDisclaimer layout="rows" includeSceneEffects={!separateSceneEffects} compactRows={compactPovRows} showSkyboxPreview={!separateSceneEffects} visible={visible} experimentalPovEnabled={povEnabled} onExperimentalPovChange={setPovEnabled} checkboxDisabled={batchRecording} povTeamcounterNumeric={warmupOpts.pov_teamcounter_numeric} onPovTeamcounterNumericChange={v => patchWarmup({
         pov_teamcounter_numeric: v
       })} povVoiceMode={warmupOpts.pov_voice_mode} onPovVoiceModeChange={v => patchWarmup({
         pov_voice_mode: v
@@ -139,11 +141,18 @@ export default function RecordingSettingsSections({
         {experimentalContent}
       </SettingsGroup>
 
+      {separateSceneEffects && <SettingsGroup id={`${idPrefix}-scene`} title={t("settings.preset.scene")}>
+        <ExperimentalPovSection layout="rows" sceneOnly showSkyboxPreview={false} visible={visible} checkboxDisabled={batchRecording}
+          recordingSkybox={skyboxId} onRecordingSkyboxChange={setSkyboxId}
+          recordingMapMaterial={mapMaterialId} onRecordingMapMaterialChange={setMapMaterialId}
+          recordingWeatherEffect={weatherEffectId} onRecordingWeatherEffectChange={setWeatherEffectId} />
+      </SettingsGroup>}
+
       <SettingsGroup {...presetGroupProps("rp-hud", t)} description={t("settings.presetHudDesc")}>
         <SettingsSubhead>{t("settings.presetHudSpectator")}</SettingsSubhead>
         {HUD_ROWS.map(row => {
         const locked = Boolean(row.povLock && povEnabled);
-        return <SettingsRow key={row.key} label={t(row.titleKey)} description={locked ? t("settings.presetHudPovLocked") : t(row.descKey)} tooltip={row.tooltipKey ? t(row.tooltipKey) : row.code} disabled={locked}>
+        return <SettingsRow key={row.key} label={t(row.titleKey)} description={locked ? t("settings.presetHudPovLocked") : t(row.descKey)} tooltip={row.key === "hide_clan_tags" ? t("record.preview.clanTag", { code: row.code }) : row.tooltipKey ? t(row.tooltipKey) : row.code} disabled={locked}>
               <Switch ariaLabel={t(row.titleKey)} checked={!locked && !!warmupOpts[row.key]} disabled={locked} onChange={checked => patchWarmup({
             [row.key]: checked
           })} />
@@ -162,7 +171,7 @@ export default function RecordingSettingsSections({
         </SettingsRow>
       </SettingsGroup>
 
-      {<SettingsGroup {...presetGroupProps("rp-canvas", t)}>
+      {includeOutput && <SettingsGroup {...presetGroupProps("rp-canvas", t)}>
           <SettingsRow label={t("settings.presetAspectLabel")} description={warmupOpts.aspect_ratio ? t(aspectHint(warmupOpts.aspect_ratio)) : t("settings.presetAspectFollowDesc")}>
             <Segmented ariaLabel={t("record.warmupResAspectLabel")} value={warmupOpts.aspect_ratio || ""} onChange={aspect_ratio => patchWarmup({
           aspect_ratio

@@ -150,7 +150,7 @@ def test_delete_demo_clears_custom_skin_plans(tmp_path: Path):
     _run(scenario())
 
 
-def test_invalidate_all_demo_caches_clears_custom_skin_plans(tmp_path: Path):
+def test_invalidate_all_demo_caches_retains_plans_and_resets_applied_state(tmp_path: Path):
     async def scenario():
         db = DemoDB(tmp_path / "skin_plans.sqlite3")
         await db.init_db()
@@ -159,9 +159,11 @@ def test_invalidate_all_demo_caches_clears_custom_skin_plans(tmp_path: Path):
         path = str(dem.resolve())
         await db.add_demo(path, status="done")
         await db.update_cached_path(path, str(tmp_path / "cache" / "x.dem"))
-        await db.upsert_custom_skin_plan(path, "111", {"a": 1})
+        await db.upsert_custom_skin_plan(path, "111", {"a": 1}, output_sha256="old")
         await db.invalidate_all_demo_caches()
-        assert await db.get_custom_skin_plan(path, "111") is None
+        stored = await DemoDB(db.db_path).get_custom_skin_plan(path, "111")
+        assert stored["plan_json"] == {"a": 1}
+        assert stored["output_sha256"] is None
         row = await db.get_demo_by_path(path)
         assert row is not None
         assert not (row.get("cached_path") or "").strip()

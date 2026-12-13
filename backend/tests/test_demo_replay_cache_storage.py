@@ -52,6 +52,57 @@ def _write_round_entry(demo_path: Path) -> str:
     return key
 
 
+def test_effect_tracks_ignore_legacy_pickle_and_only_inflate_overlapping_tracks(tmp_path, monkeypatch):
+    import zipfile
+    monkeypatch.setenv("CS2_INSIGHT_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("CS2_INSIGHT_CONFIG", str(tmp_path / "config.json"))
+    demo = tmp_path / "match.dem"
+    demo.touch()
+    root = replay_cache_storage.replay_cache_namespace_root("effects")
+    key = replay_effects_cache.demo_cache_key(str(demo))
+    legacy = root / f"{key}.pkl"
+    legacy.write_bytes(b"obsolete")
+    assert replay_effects_cache.load_tracks(str(demo)) is None
+    assert legacy.read_bytes() == b"obsolete"
+    tracks = [{"start_tick": t, "end_tick": t + 20, "samples": [{"tick": t, "cells": [[1, 2, 3]]}]}
+              for t in [12, 100]]
+    replay_effects_cache.save_tracks(str(demo), tracks=tracks, capabilities={})
+    assert replay_effects_cache.load_tracks(str(demo))["tracks"] == tracks
+    assert not (root / f"{key}.json").exists()
+    reads = []
+    read = zipfile.ZipFile.read
+    def observe(archive, name):
+        reads.append(name)
+        return read(archive, name)
+    monkeypatch.setattr(zipfile.ZipFile, "read", observe)
+    assert replay_effects_cache.load_tracks(str(demo), start_tick=90, end_tick=100)["tracks"] == tracks[1:]
+    assert reads == ["index.json", "1"]
+    assert replay_effects_cache.load_tracks(str(demo), tick_rate=128) is None
+
+
+def test_effect_archive_prunes_stale_versions_and_invalidates_on_damage(tmp_path, monkeypatch):
+    monkeypatch.setenv("CS2_INSIGHT_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("CS2_INSIGHT_CONFIG", str(tmp_path / "config.json"))
+    demo = tmp_path / "match.dem"
+    demo.write_bytes(b"demo")
+    root = replay_cache_storage.replay_cache_namespace_root("effects")
+    old = root / "obsolete.json"
+    old.write_bytes(b"old cache")
+    (root / "obsolete.meta.json").write_text(json.dumps({"demo_path": str(demo), "version": 8}))
+    keys = [replay_effects_cache.save_tracks(str(demo), tracks=[], capabilities={}, tick_rate=rate)
+            for rate in (64, 128)]
+    assert not old.exists()
+    assert all(replay_effects_cache.track_archive(key) for key in keys)
+    archive = replay_effects_cache.track_archive(keys[0])
+    archive.write_bytes(b"bad archive")
+    assert replay_effects_cache.load_tracks(str(demo)) is None
+    assert not archive.exists()
+    monkeypatch.setattr(replay_effects_cache, "REQUIRED_DEMOPARSER_VERSION", "next")
+    assert replay_effects_cache.load_tracks(str(demo), tick_rate=128) is None
+    replay_effects_cache.save_tracks(str(demo), tracks=[], capabilities={})
+    assert not replay_effects_cache.track_archive(keys[1])
+
+
 def test_replay_assets_are_persistent_managed_and_removed_per_demo(tmp_path, monkeypatch):
     monkeypatch.setenv("CS2_INSIGHT_DATA_DIR", str(tmp_path))
     demo_a = tmp_path / "a.dem"

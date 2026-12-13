@@ -104,6 +104,8 @@ def test_cache_key_changes_with_parser_runtime(monkeypatch, tmp_path):
 def test_materializes_and_reads_parquet_through_rust_extension(monkeypatch, tmp_path):
     import demoparser2
     from app.features.demo_analysis import replay_effects
+    monkeypatch.setenv("CS2_INSIGHT_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("CS2_INSIGHT_CONFIG", str(tmp_path / "config.json"))
 
     demo_path = tmp_path / "match.dem"
     demo_path.write_bytes(b"demo")
@@ -269,6 +271,14 @@ def test_materializes_and_reads_parquet_through_rust_extension(monkeypatch, tmp_
     )
 
     assert result["status"] == "materialized"
+    meta = json.loads((cache_root / (result["cache_key"] + ".meta.json")).read_bytes())
+    assert "effect_tracks" not in meta and "sample_ticks" not in meta["rounds"][0]
+    assert meta["effect_owners"]["smoke:1"]["side"] == "T"
+    from app import demo_parse_isolation
+    monkeypatch.setattr(demo_parse_isolation, "run_parse_worker", lambda *_a, **_k: pytest.fail("warm hit spawned worker"))
+    assert demo_parse_isolation.materialize_match_replay_parquet_isolated(
+        str(demo_path), _workspace(),
+    )["status"] == "parquet_hit"
     assert result["rounds"] == 2
     assert len(write_calls) == 1
     assert "inventory" in write_calls[0]["wanted_props"]

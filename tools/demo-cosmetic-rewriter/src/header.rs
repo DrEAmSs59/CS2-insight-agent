@@ -1,7 +1,7 @@
 use anyhow::{bail, Context, Result};
 use source2_demo::proto::{CDemoFileHeader, Message};
 use std::fs::{File, OpenOptions};
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{BufReader, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 const DEMO_HEADER_LEN: u64 = 16;
@@ -36,9 +36,14 @@ impl DemoLayout {
 }
 
 pub fn scan_demo(path: &Path) -> Result<DemoLayout> {
-    let mut file =
+    scan_frames(path, |_, _| {})
+}
+
+fn scan_frames(path: &Path, mut on_frame: impl FnMut(u32, u32)) -> Result<DemoLayout> {
+    let file =
         File::open(path).with_context(|| format!("failed to open demo {}", path.display()))?;
     let file_len = file.metadata()?.len();
+    let mut file = BufReader::with_capacity(1024 * 1024, file);
     if file_len < DEMO_HEADER_LEN {
         bail!("demo {} is shorter than its 16-byte header", path.display());
     }
@@ -56,14 +61,16 @@ pub fn scan_demo(path: &Path) -> Result<DemoLayout> {
     let mut file_info = None;
     let mut spawn_groups = None;
     let mut metadata = None;
-    while file.stream_position()? < file_len {
-        let frame_start = file.stream_position()?;
-        let raw_command = read_varint(&mut file)?;
+    // Track encoded lengths, including non-minimal varints. Querying the OS
+    // for every frame position defeats buffered reads on Windows.
+    let mut offset = DEMO_HEADER_LEN;
+    while offset < file_len {
+        let frame_start = offset;
+        let raw_command = read_varint_at(&mut file, &mut offset)?;
         let command = raw_command & !COMPRESSED_COMMAND_FLAG;
-        let _tick = read_varint(&mut file)?;
-        let size = u64::from(read_varint(&mut file)?);
-        let payload_start = file.stream_position()?;
-        let payload_end = payload_start
+        let tick = read_varint_at(&mut file, &mut offset)?;
+        let size = u64::from(read_varint_at(&mut file, &mut offset)?);
+        let payload_end = offset
             .checked_add(size)
             .ok_or_else(|| anyhow::anyhow!("demo frame at {frame_start} overflows u64"))?;
         if payload_end > file_len {
@@ -87,7 +94,7 @@ pub fn scan_demo(path: &Path) -> Result<DemoLayout> {
                 server_name: header.server_name,
             });
         } else {
-            file.seek(SeekFrom::Start(payload_end))?;
+            file.seek_relative(size as i64)?;
         }
 
         if command == DEM_FILE_INFO && file_info.is_none() {
@@ -98,10 +105,8 @@ pub fn scan_demo(path: &Path) -> Result<DemoLayout> {
             spawn_groups =
                 Some(u32::try_from(frame_start).context("DEM_SpawnGroups offset exceeds u32")?);
         }
-        file.seek(SeekFrom::Start(payload_end))?;
-    }
-    if file.stream_position()? != file_len {
-        bail!("demo frame scan did not finish exactly at EOF");
+        on_frame(command, tick);
+        offset = payload_end;
     }
 
     Ok(DemoLayout {
@@ -117,7 +122,11 @@ pub fn scan_demo(path: &Path) -> Result<DemoLayout> {
 }
 
 pub fn validate_demo_layout(path: &Path) -> Result<DemoLayout> {
-    let layout = scan_demo(path)?;
+    validate_frames(path, |_, _| {})
+}
+
+pub(crate) fn validate_frames(path: &Path, on_frame: impl FnMut(u32, u32)) -> Result<DemoLayout> {
+    let layout = scan_frames(path, on_frame)?;
     if !layout.header_offsets_are_valid() {
         bail!(
             "demo header offsets are stale: header=({}, {}), actual=({}, {})",
@@ -255,8 +264,12 @@ pub fn patch_and_validate_demo_layout(path: &Path) -> Result<DemoLayout> {
 }
 
 pub(crate) fn read_varint<R: Read>(reader: &mut R) -> Result<u32> {
+    read_varint_at(reader, &mut 0)
+}
+
+fn read_varint_at<R: Read>(reader: &mut R, offset: &mut u64) -> Result<u32> {
     let mut value = 0_u32;
-    for shift in (0..35).step_by(7) {
+    for shift in (0u32..35).step_by(7) {
         let mut byte = [0_u8; 1];
         reader.read_exact(&mut byte)?;
         if shift == 28 && byte[0] & 0xf0 != 0 {
@@ -264,6 +277,7 @@ pub(crate) fn read_varint<R: Read>(reader: &mut R) -> Result<u32> {
         }
         value |= u32::from(byte[0] & 0x7f) << shift;
         if byte[0] & 0x80 == 0 {
+            *offset += 1 + u64::from(shift / 7);
             return Ok(value);
         }
     }
@@ -319,6 +333,12 @@ mod tests {
         let mut bytes = b"PBDEMS2\0".to_vec();
         bytes.extend_from_slice(&[0_u8; 8]);
         frame(DEM_FILE_HEADER, &header.encode_to_vec(), &mut bytes);
+        // Compressed command, non-minimal tick encoding and a payload larger
+        // than the read buffer exercise both paths through seek_relative.
+        write_varint(7 | COMPRESSED_COMMAND_FLAG, &mut bytes);
+        bytes.extend_from_slice(&[0x81, 0]);
+        write_varint(1_100_000, &mut bytes);
+        bytes.resize(bytes.len() + 1_100_000, 0);
         frame(DEM_FILE_INFO, &[1, 2, 3], &mut bytes);
         frame(DEM_SPAWN_GROUPS, &[4, 5], &mut bytes);
         fs_err_write(&path, &bytes)?;
@@ -330,6 +350,12 @@ mod tests {
         assert!(after.header_offsets_are_valid());
         assert_eq!(after.metadata.patch_version, Some(14172));
         assert_eq!(validate_demo_header(&path)?, after);
+        let mut frames = Vec::new();
+        assert_eq!(
+            validate_frames(&path, |cmd, tick| frames.push((cmd, tick)))?,
+            after
+        );
+        assert_eq!(frames, [(1, 0), (7, 1), (2, 0), (15, 0)]);
 
         let mut broken = std::fs::read(&path)?;
         frame(7, &[9, 9, 9], &mut broken);

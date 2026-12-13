@@ -1,3 +1,4 @@
+import { normalizeAnyHudLayout } from "./anyHudLayout.js";
 import { isRecordingSkyboxId } from "./recordingSkybox.js";
 import {
   DEFAULT_RECORDING_MAP_MATERIAL,
@@ -80,7 +81,8 @@ function parseWarmup(value, defaults) {
   for (const [key, defaultValue] of Object.entries(defaults)) {
     if (!Object.hasOwn(value, key)) continue;
     const field = `default_record_warmup.${key}`;
-    if (typeof defaultValue === "boolean") result[key] = requireBoolean(value[key], field);
+    if (key === "anyhud") result[key] = normalizeAnyHudLayout(value[key]);
+    else if (typeof defaultValue === "boolean") result[key] = requireBoolean(value[key], field);
     else if (key === "fov_cs_debug") result[key] = requireNumber(value[key], field, 60, 120);
     else if (key === "spectator_flashbang_opacity") result[key] = requireNumber(value[key], field, 0.2, 1);
     else if (key === "pov_radar_mode") {

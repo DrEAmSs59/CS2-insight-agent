@@ -218,6 +218,14 @@ row stack therefore controls chronology, spacing, the 15.5-second
 cross-source layout negotiation, duplicated text, or native panel recycling
 affecting reconstructed messages.
 
+The reconstructed message host lives under the native `Status` panel, so it
+inherits the message lane's HUD scale and safe-zone layout. Its dimensions
+follow the parent instead of a fixed 560-by-300 box; rows use the stock
+`AlertText` class instead of a fixed 18px font and forced no-wrap. The row stack
+retains its bottom offset and stays outside the engine's recycled alert pool.
+This Free port of Pro commit `c5ee60f` changes only message layout; both Free
+templates are rebuilt from Free sources, retaining their existing HUD modules.
+
 The human-readable injected script is `voice_hud_injection.js`.
 `tools/rebuild_pov_voice_template.py` rebuilds both checked-in templates after
 editing the JS or HUD CSS resources. Both templates contain an empty payload

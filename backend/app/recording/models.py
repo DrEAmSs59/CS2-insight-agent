@@ -21,6 +21,7 @@ class SourceType(str, Enum):
     kill = "kill"
     death = "death"
     round = "round"
+    defuse = "defuse"
 
 
 class Perspective(str, Enum):
@@ -130,7 +131,14 @@ class RecordingOptions(BaseModel):
         return limit_event_preroll_seconds(value)
 
 
+class DefuseWindow(BaseModel):
+    round: int
+    start_tick: int
+    end_tick: int
+
+
 class SourceRef(BaseModel):
+    defuse_window: DefuseWindow | None = None
     original_clip_id: Optional[str] = None
     context_tags: list[str] = []
     timeline_event_id: Optional[str] = None

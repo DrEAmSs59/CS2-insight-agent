@@ -19,6 +19,7 @@ vi.mock("../../api/api", () => ({
   getDemoRadarMapUrl: vi.fn((mapName, layer = "") => `http://127.0.0.1:19871/api/demo/radar-map/${mapName}${layer ? `?layer=${layer}` : ""}`),
   getDemoUtilityMaskUrl: vi.fn((mapName, layer = "") => `http://127.0.0.1:19871/api/demo/utility-mask/${mapName}${layer ? `?layer=${layer}` : ""}`),
   default: {
+    patch: vi.fn(),
     get: vi.fn().mockResolvedValue({ data: { avatars: {} } }),
     post: vi.fn().mockResolvedValue({
       data: {
@@ -217,6 +218,45 @@ describe("DemoAnalysisPage Insight Agent flow", () => {
     sessionStorage.clear();
     localStorage.clear();
     vi.clearAllMocks();
+  });
+
+  test("reads, edits and clears the selected demo's library note from the detail page", async () => {
+    const notes = { "/demos/7/remark": "旧备注", "/demos/12/remark": "另一场" };
+    const refreshDemoLibrary = vi.fn();
+    const shell = buildShell({ refreshDemoLibrary });
+    const openEditor = () => fireEvent.click(screen.getByRole("button", { name: "备注" }));
+    const input = () => screen.findByRole("textbox", { name: "备注" });
+    const save = () => fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await API.get.withImplementation(async (url) => ({
+      data: Object.hasOwn(notes, url) ? { remark: notes[url] } : { avatars: {} },
+    }), async () => {
+      const view = renderPage(shell);
+      openEditor();
+      const field = await input();
+      expect(field.value).toBe("旧备注");
+      fireEvent.change(field, { target: { value: "复盘第六回合" } });
+      API.patch.mockRejectedValueOnce(new Error("write failed"));
+      save();
+      expect((await screen.findByRole("alert")).textContent).toBe("保存失败");
+      expect(field.value).toBe("复盘第六回合");
+      expect(refreshDemoLibrary).not.toHaveBeenCalled();
+      API.patch.mockImplementation(async (url, { remark }) => { notes[url] = remark; });
+      save();
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "备注" })).toBeNull());
+      expect(refreshDemoLibrary).toHaveBeenCalledWith(undefined, { manageLoading: false });
+      openEditor();
+      expect((await input()).value).toBe("复盘第六回合");
+      view.unmount();
+      renderPage({ ...shell, currentMatchIndex: 1 });
+      openEditor();
+      const nextField = await input();
+      expect(nextField.value).toBe("另一场");
+      fireEvent.change(nextField, { target: { value: "" } });
+      save();
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "备注" })).toBeNull());
+      expect(notes).toEqual({ "/demos/7/remark": "复盘第六回合", "/demos/12/remark": "" });
+      API.patch.mockReset();
+    });
   });
 
   test("localizes the six analysis views and cached demo events in English", async () => {
