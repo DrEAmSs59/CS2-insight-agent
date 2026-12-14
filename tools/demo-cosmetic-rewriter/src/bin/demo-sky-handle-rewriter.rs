@@ -279,6 +279,28 @@ impl DemoRewriter for SkyHandleRewriter {
             _ => None,
         }
     }
+
+    fn append_entity_fields(
+        &mut self,
+        ctx: &Context,
+        event: EntityEvents,
+        entity: &Entity,
+    ) -> Vec<(String, FieldValue)> {
+        if event != EntityEvents::Created
+            || !is_suppressible_world_model_class(entity.class().name())
+        {
+            return Vec::new();
+        }
+        // Explicit fields have already been rewritten in the tracked state. Override
+        // a matching inherited model on this entity only, leaving the class baseline intact.
+        let Ok(model) = entity.get_property(MODEL_FIELD) else {
+            return Vec::new();
+        };
+        match self.replace_entity_field(ctx, event, entity, MODEL_FIELD, model) {
+            Some(value) => vec![(MODEL_FIELD.to_owned(), value)],
+            None => Vec::new(),
+        }
+    }
 }
 
 #[derive(Default)]
