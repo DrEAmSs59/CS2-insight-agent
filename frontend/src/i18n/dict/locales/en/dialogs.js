@@ -176,5 +176,5 @@ export default {
   "dialog.ffmpegRequiredTitle": "Montage studio unavailable",
   "dialog.ffmpegRequiredSubtitleDefault": "FFmpeg not ready",
   "dialog.ffmpegRequiredGoSettings": "Go to Settings",
-  "dialog.ffmpegDownloadPage": "Download page",
+  "dialog.ffmpegDownloadPage": "Get FrameMeld FFmpeg V0.1.5 on GitHub",
 };

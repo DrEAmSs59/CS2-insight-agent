@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { useLocaleStore } from "../i18n/localeStore.js";
 import GetProPage from "./GetProPage.jsx";
@@ -84,5 +84,38 @@ describe("GetProPage", () => {
     expect(link.getAttribute("href")).toBe("https://ciacut.cc/");
     fireEvent.click(link);
     expect(openExternal).toHaveBeenCalledWith("https://ciacut.cc/");
+  });
+
+  test("shows international billing and opens each English purchase step", () => {
+    useLocaleStore.setState({ locale: "en", effectiveLocale: "en" });
+    const { container } = render(<GetProPage />);
+    expect(screen.getByRole("heading", { name: "Get Pro" })).toBeTruthy();
+    expect(container.textContent).toContain("$7.99 USD / month");
+    expect(container.textContent).toContain("renews monthly");
+    expect(container.textContent).toContain("verified Patreon email");
+    expect(container.textContent).not.toMatch(/¥|6\.99|30 days|ciacut\.cc|QQ|1078028719|1042360781|Alipay|WeChat|No automatic charge/i);
+    const links = [
+      ["Subscribe on Patreon", "https://www.patreon.com/17293324/join"],
+      ["ciacut.win", "https://ciacut.win/"],
+      ["Get your activation key", "https://ciacut.win/activate"],
+    ];
+    for (const [name, url] of links) {
+      const link = screen.getByRole("link", { name });
+      expect(link.getAttribute("href")).toBe(url);
+      fireEvent.click(link);
+      expect(openExternal).toHaveBeenLastCalledWith(url);
+    }
+  });
+
+  test("switches offers with the effective language and clears QQ feedback", async () => {
+    const { container } = render(<GetProPage />);
+    fireEvent.click(screen.getByRole("button", { name: "复制 QQ 群号 1078028719" }));
+    await screen.findByText("已复制群号 1078028719");
+    act(() => useLocaleStore.setState({ locale: "auto", effectiveLocale: "en" }));
+    expect(screen.getByRole("link", { name: "Subscribe on Patreon" })).toBeTruthy();
+    expect(container.textContent).not.toMatch(/复制|1078028719|支付宝|微信|ciacut\.cc/);
+    act(() => useLocaleStore.setState({ effectiveLocale: "zh" }));
+    expect(screen.getByRole("link", { name: "ciacut.cc" })).toBeTruthy();
+    expect(container.textContent).not.toMatch(/已复制|Patreon|ciacut\.win|7\.99/);
   });
 });
