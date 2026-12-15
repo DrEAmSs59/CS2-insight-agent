@@ -333,7 +333,7 @@ def test_bundled_mirage_rain_profile_uses_continuous_clientside_hosts() -> None:
 
 def test_bundled_cache_rain_profile_uses_refined_exposed_columns() -> None:
     project_root = Path(__file__).resolve().parents[2]
-    region = json.loads((project_root / "pov/weather_effects/rain_particles/de_cache_regions.json").read_text(encoding="utf-8"))
+    region = json.loads((authoring_assets() / "weather_effects/rain_particles/de_cache_regions.json").read_text(encoding="utf-8"))
     manifest = json.loads(
         (authoring_assets() / "weather_effects" / "rain" / "manifest.json").read_text(
             encoding="utf-8"
