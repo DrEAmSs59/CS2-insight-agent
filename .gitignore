@@ -129,3 +129,10 @@ backups/
 # Agent / local worktrees
 .worktrees/
 .superpowers/
+
+# MapFX payloads are delivered by Steam Workshop.
+/pov/chroma_main_maps/
+/pov/chroma_skybox_children/
+/pov/map_materials/
+/pov/weather_effects/
+/data/mapfx/

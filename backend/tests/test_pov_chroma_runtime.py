@@ -7,6 +7,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from mapfx_test_assets import workshop_assets
+
 from app import pov_hud_manager
 from app.chroma_skybox_child import ChromaChildVpkBuild
 from app.demo_voice_hud import (
@@ -52,6 +54,7 @@ def _manager_fixture(
     pov_dir.mkdir()
     manager = PovHudManager(SimpleNamespace(cs2_path=str(cs2)))
     monkeypatch.setattr(manager, "get_project_pov_dir", lambda: pov_dir)
+    monkeypatch.setattr(manager, "_mapfx_root", lambda: pov_dir)
     return manager, pov_dir, csgo, gameinfo
 
 
@@ -159,8 +162,8 @@ def test_visual_option_matrix_and_next_session_are_isolated(
     # All-off routing is tested in test_recording_vpk_switch: it must not install.
     manager, pov_dir, csgo, gameinfo = _manager_fixture(monkeypatch, tmp_path)
     original_info = gameinfo.read_bytes()
-    assets = Path(__file__).resolve().parents[2] / "pov"
-    monkeypatch.setattr(manager, "get_skybox_assets_dir", lambda: assets / "skyboxes")
+    assets = workshop_assets()
+    monkeypatch.setattr(manager, "get_skybox_assets_dir", lambda: Path(__file__).resolve().parents[2] / "pov" / "skyboxes")
     monkeypatch.setattr(manager, "get_map_material_assets_dir", lambda: assets / "map_materials")
     monkeypatch.setattr(manager, "get_weather_effect_assets_dir", lambda effect: assets / "weather_effects" / effect)
     _write_chroma_assets(pov_dir, skybox_id if skybox_id.startswith("chroma_") else "chroma_blue")
@@ -247,7 +250,7 @@ def test_visual_option_matrix_and_next_session_are_isolated(
 def test_bundled_main_catalog_marks_all_validated_maps_child_only() -> None:
     project_root = Path(__file__).resolve().parents[2]
     manifest = json.loads(
-        (project_root / "pov" / "chroma_main_maps" / "manifest.json").read_text(
+        (workshop_assets() / "chroma_main_maps" / "manifest.json").read_text(
             encoding="utf-8"
         )
     )

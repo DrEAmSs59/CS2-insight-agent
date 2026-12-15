@@ -59,7 +59,7 @@ export default {
   "playDemo.mapMaterialTitle": "Map material",
   "playDemo.appearanceSection": "Appearance",
   "playDemo.sessionOnly": "This playback session only",
-  "playDemo.mapMaterialHint": "Choose the map material or rain effect for this advanced playback session. Recording presets are unchanged.",
+  "playDemo.mapMaterialHint": "Combine materials and weather for this playback session.",
   "playDemo.mapMaterialSelectLabel": "Advanced playback map material",
   "playDemo.weatherEffectTitle": "Weather effect",
   "playDemo.weatherEffectHint": "Rain uses Train's overcast sky, Train's environment post-process, and a half-strength compiled sun (shadows remain) by default. Skybox remains independently selectable.",

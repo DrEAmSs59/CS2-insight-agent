@@ -33,6 +33,9 @@ class _FakePovManager:
             "original_gameinfo_sha256": "a" * 64 if self.needs_restore else None,
         }
 
+    def get_weather_effect_assets_dir(self, weather):
+        return Path(weather)
+
     def install(
         self,
         *,
@@ -332,6 +335,9 @@ def test_alias_copy_is_used_for_playback_and_vpk_then_removed(monkeypatch, tmp_p
 
 
 def test_pov_playback_installs_cfg_and_restores_after_exit(monkeypatch, tmp_path: Path):
+    snow_copies = []
+    monkeypatch.setattr(playback, "apply_snow_demo_footsteps",
+                        lambda path, *, assets_dir: snow_copies.append((path, assets_dir)))
     cfg, demo, _game_root = _paths(tmp_path)
     process = _FakeProcess()
     calls = []
@@ -375,6 +381,7 @@ def test_pov_playback_installs_cfg_and_restores_after_exit(monkeypatch, tmp_path
     assert result["input_audio_enabled"] is False
     assert result["input_audio_volume_percent"] == 50
     assert manager.weather_effect_ids == ["snow"]
+    assert len(snow_copies) == 1 and snow_copies[0][1] == Path("snow")
     assert result["weather_effect_id"] == "snow"
     assert session is not None and session.copied_cfg is not None
     cfg_text = session.copied_cfg.read_text(encoding="ascii")
@@ -489,8 +496,9 @@ def test_chroma_pov_playback_redirects_only_the_disposable_demo_copy(
     assert session.copied_demo.read_bytes() == b"redirected-handle-demo"
     assert len(calls) == 1
     source, destination, kwargs = calls[0]
-    assert source == demo
-    assert destination == session.copied_demo
+    assert source == session.copied_demo and source != demo
+    assert destination != source and destination.parent == source.parent
+    assert not destination.exists()
     assert kwargs == {"map_name": "de_ancient"}
 
     session.started_at_monotonic = time.monotonic() - 4

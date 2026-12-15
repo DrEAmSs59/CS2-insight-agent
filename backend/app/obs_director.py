@@ -27,7 +27,9 @@ from obswebsocket.core import RecvThread, ReconnectThread
 
 from .demo_parse_isolation import IsolatedParseError, get_demo_match_summary_isolated
 from .chroma_demo_copy import ChromaDemoCopyReport, prepare_chroma_demo_copy
+from .demo_cache import copy_writable_demo
 from .demo_baseline_compat import repair_recording_baseline
+from .snow_demo_footsteps import apply_snow_demo_footsteps
 from .demo_parser import (
     BUFFER_SECONDS_AFTER,
     BUFFER_SECONDS_BEFORE,
@@ -92,6 +94,7 @@ def _prepare_recording_playback_demo_copy(
     destination: Path,
     *,
     chroma_demo_map_name: Optional[str] = None,
+    snow_assets: Path | None = None,
 ) -> ChromaDemoCopyReport | None:
     """Create only the disposable Demo that CS2 will play for recording."""
 
@@ -107,9 +110,11 @@ def _prepare_recording_playback_demo_copy(
             map_name=chroma_demo_map_name,
         )
     else:
-        shutil.copy2(source, destination)
+        copy_writable_demo(source, destination)
     try:
         repair_recording_baseline(destination)
+        if snow_assets is not None:
+            apply_snow_demo_footsteps(destination, chroma_demo_map_name, assets_dir=snow_assets)
     except Exception:
         destination.unlink(missing_ok=True)
         raise
@@ -2454,10 +2459,15 @@ class OBSDirector:
         csgo_dir = game_root / "csgo"
         dest_name = f"_insight_{uuid.uuid4().hex}.dem"
         dest = csgo_dir / dest_name
+        snow_assets = None
+        if getattr(warmup, "weather_effect_id", "default") in {"snow", "blizzard"}:
+            from .pov_hud_manager import PovHudManager
+            snow_assets = PovHudManager(self).get_weather_effect_assets_dir("snow")
         chroma_report = _prepare_recording_playback_demo_copy(
             demo_abs,
             dest,
             chroma_demo_map_name=chroma_demo_map_name,
+            snow_assets=snow_assets,
         )
         if chroma_report is not None:
             logger.info(

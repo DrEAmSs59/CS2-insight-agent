@@ -17,7 +17,7 @@ from .executor.obs_fade_controller import OBSFadeController, FadeConfig
 from .services.result_writer import write_result
 from ..montage_db import MontageDB
 from ..api_errors import error_detail
-from ..demo_compat_service import ensure_demo_compatible
+from ..demo_compat_service import compatible_demo_for_read
 from ..demo_paths import resolve_working_demo_path
 from ..databases import demo_db
 from ..runtime_session import runtime_session_dependency
@@ -599,6 +599,7 @@ async def execute_recording_queue(
             if Path(dto.demo.demo_path).is_file()
         )
     )
+    playback_paths: dict[str, str] = {}
     for demo_path in unique_demo_paths:
         # Alias sessions repair only the generated recording copy, never the source demo.
         if any(
@@ -608,7 +609,9 @@ async def execute_recording_queue(
         ):
             continue
         try:
-            compat = await asyncio.to_thread(ensure_demo_compatible, demo_path)
+            playable, compat = await asyncio.to_thread(compatible_demo_for_read, Path(demo_path))
+            if str(playable) != demo_path:
+                playback_paths[demo_path] = str(playable)
         except Exception as exc:
             logger.exception("[RecordingV3] demo compatibility preflight failed: %s", demo_path)
             raise HTTPException(422, f"Demo compatibility repair failed: {exc}") from exc
@@ -777,12 +780,6 @@ async def execute_recording_queue(
         recording_weather_effect_id = RAIN_WEATHER_EFFECT_ID
 
     if (
-        recording_map_material_id != DEFAULT_MAP_MATERIAL_ID
-        and recording_weather_effect_id != DEFAULT_WEATHER_EFFECT_ID
-    ):
-        raise HTTPException(422, "打蜡与天气效果不能同时启用。")
-
-    if (
         warmup_extras is not None
         or recording_map_material_id != DEFAULT_MAP_MATERIAL_ID
         or recording_weather_effect_id != DEFAULT_WEATHER_EFFECT_ID
@@ -838,6 +835,11 @@ async def execute_recording_queue(
             playback_requests = await asyncio.to_thread(
                 prepare_recording_aliases, resolved_requests, Path(alias_dir)
             )
+            for index, dto in enumerate(playback_requests):
+                playable = playback_paths.get(dto.demo.demo_path)
+                if playable is not None:
+                    demo = dto.demo.model_copy(update={"demo_path": playable})
+                    playback_requests[index] = dto.model_copy(update={"demo": demo})
             results = await director.execute_plan_queue(
                 playback_requests,
                 warmup=warmup_extras,

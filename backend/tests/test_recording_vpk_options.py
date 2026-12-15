@@ -69,16 +69,17 @@ def test_explicit_session_options_override_saved_and_warmup_values(queue_api, po
     assert warmup.weather_effect_id == weather
 
 
-def test_rain_keeps_explicit_skybox_and_rejects_waxed_overlap(queue_api):
+def test_rain_keeps_explicit_skybox_and_supports_waxed_overlap(queue_api):
     warmup = queue_api(
         pov_hud={"enabled": False, "voice_mode": "mute", "input_hud_enabled": False},
         skybox={"id": "cartoon4"}, map_material={"id": "default"}, weather={"id": "rain"},
     )
     assert warmup.skybox_id == "cartoon4"
     assert not warmup.recording_hud_enabled
-    with pytest.raises(HTTPException) as exc:
-        queue_api(map_material={"id": "waxed_reflection"}, weather={"id": "rain"})
-    assert exc.value.status_code == 422
+    for effect in ("rain", "snow", "night_storm", "downpour", "thunderstorm", "sleet", "blizzard", "thundersnow"):
+        layers = queue_api(map_material={"id": "waxed_reflection_strong"}, weather={"id": effect})
+        assert layers.map_material_id == "waxed_reflection_strong"
+        assert layers.weather_effect_id == effect
 
 
 def test_anyhud_reaches_free_obs_without_enabling_pov_or_other_overlays(queue_api):

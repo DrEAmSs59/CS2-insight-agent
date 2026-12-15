@@ -1,4 +1,5 @@
 import { Fragment, useState } from "react";
+import MapFxStatus from "./MapFxStatus.jsx";
 import { AlertTriangle, CheckCircle2, XCircle } from "lucide-react";
 import {
   Segmented, SelectInput, SettingsButton, SettingsNote, SettingsRow, SettingsSubhead, Switch,
@@ -6,16 +7,11 @@ import {
 import RecordingSkyboxControl from "./RecordingSkyboxControl.jsx";
 import { normalizePovVoiceMode, POV_VOICE_MODES } from "../utils/povVoiceMode.js";
 import { INPUT_HUD_PLACEMENTS, inputHudStateFromPlacement } from "../utils/inputHudPlacement.js";
-import {
-  DEFAULT_RECORDING_MAP_APPEARANCE,
-  RAIN_RECORDING_MAP_APPEARANCE,
-  WAXED_RECORDING_MAP_APPEARANCE,
-  applyRecordingMapAppearanceSelection,
-} from "../utils/recordingMapAppearance.js";
+import MapAppearanceControls from "./MapAppearanceControls.jsx";
 
 /** Pro's row presentation, restricted to existing Free controls. */
 export default function ExperimentalPovRows({
-  t, sceneOnly = false, includeSceneEffects = true, compactRows = false, showSkyboxPreview = true,
+  t, visible, sceneOnly = false, includeSceneEffects = true, compactRows = false, showSkyboxPreview = true,
   experimentalPovEnabled,
   onExperimentalPovChange,
   checkboxDisabled,
@@ -28,7 +24,8 @@ export default function ExperimentalPovRows({
   onInputHudDisplayModeChange,
   onInputHudPositionChange,
   canChangeMapAppearance,
-  selectedMapAppearance,
+  selectedMapMaterial,
+  selectedWeatherEffect,
   waxedSelected,
   rainSelected,
   onRecordingMapMaterialChange,
@@ -192,23 +189,17 @@ export default function ExperimentalPovRows({
           testId="experimental-map-material-card"
           label={t("record.mapMaterialTitle")}
           description={t("settings.presetMapMaterialDesc")}
+          status={visible && <MapFxStatus />}
           tooltip={t("record.mapMaterialSubtitle")}
           footer={mapAppearanceFooter}
         >
-          <SelectInput
-            ariaLabel={t("record.mapMaterialSelectLabel")}
-            value={selectedMapAppearance}
+          <MapAppearanceControls
+            material={selectedMapMaterial}
+            weather={selectedWeatherEffect}
+            onMaterialChange={onRecordingMapMaterialChange}
+            onWeatherChange={onRecordingWeatherEffectChange}
+            onSkyboxChange={onRecordingSkyboxChange}
             disabled={checkboxDisabled}
-            onChange={(value) => applyRecordingMapAppearanceSelection(value, {
-              onRecordingMapMaterialChange,
-              onRecordingWeatherEffectChange,
-              onRecordingSkyboxChange,
-            })}
-            options={[
-              { value: DEFAULT_RECORDING_MAP_APPEARANCE, label: t("record.mapMaterialDefault") },
-              { value: WAXED_RECORDING_MAP_APPEARANCE, label: t("record.mapMaterialWaxedReflection") },
-              { value: RAIN_RECORDING_MAP_APPEARANCE, label: t("record.weatherEffectRain") },
-            ]}
           />
         </SettingsRow>
       ) : null}

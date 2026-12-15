@@ -19,6 +19,7 @@ RAIN_PUDDLES_MAP_MATERIAL_ID = "rain_puddles"
 MAP_MATERIAL_IDS = (
     DEFAULT_MAP_MATERIAL_ID,
     WAXED_REFLECTION_MAP_MATERIAL_ID,
+    "waxed_reflection_strong",
     SNOW_GROUND_MAP_MATERIAL_ID,
     RAIN_PUDDLES_MAP_MATERIAL_ID,
 )
@@ -44,7 +45,7 @@ def normalize_map_material_id(value: object) -> str:
 
 def map_material_console_commands(value: object) -> tuple[str, ...]:
     material_id = normalize_map_material_id(value)
-    if material_id == WAXED_REFLECTION_MAP_MATERIAL_ID:
+    if material_id in (WAXED_REFLECTION_MAP_MATERIAL_ID, "waxed_reflection_strong"):
         return WAXED_REFLECTION_LIGHTING_COMMANDS
     return ()
 
@@ -133,6 +134,11 @@ def compose_recording_map_material_vpk(
             )
         return base_vpk_bytes
 
+    if selected == "waxed_reflection_strong":
+        base_vpk_bytes = compose_recording_map_material_vpk(
+            assets_dir=assets_dir, material_id=WAXED_REFLECTION_MAP_MATERIAL_ID,
+            map_name=map_name, base_vpk_bytes=base_vpk_bytes,
+        )
     manifest, _catalog_path, catalog_bytes = _load_profile(assets_dir, selected)
     normalized_map = normalize_skybox_map_name(map_name)
     maps = manifest.get("maps")

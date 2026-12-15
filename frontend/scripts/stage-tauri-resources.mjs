@@ -4,7 +4,6 @@ import { gzipSync } from "node:zlib";
 import { spawnSync } from "node:child_process";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { collectRainRuntimePaths } from "./rain-runtime-paths.mjs";
 
 const frontendRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 verifyRecordingPreviewAssets();
@@ -12,15 +11,6 @@ const repoRoot = join(frontendRoot, "..");
 const destination = join(frontendRoot, "src-tauri", "bundle-resources");
 const packageVersion = JSON.parse(readFileSync(join(frontendRoot, "package.json"), "utf8")).version;
 const appVersion = process.env.CS2_INSIGHT_APP_VERSION?.trim() || packageVersion;
-const finalRainMaps = [
-  "de_dust2",
-  "de_mirage",
-  "de_cache",
-  "de_inferno",
-  "de_anubis",
-  "de_ancient",
-  "de_nuke",
-];
 
 if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(appVersion)) {
   throw new Error(`Invalid desktop resource version: ${appVersion}`);
@@ -48,57 +38,10 @@ function copyFiltered(name, filter) {
   });
 }
 
-function readFinalRainRuntime() {
-  const weatherManifestPath = join(repoRoot, "pov", "weather_effects", "rain", "manifest.json");
-  const materialManifestPath = join(repoRoot, "pov", "map_materials", "rain_puddles", "manifest.json");
-  const weatherManifest = JSON.parse(readFileSync(weatherManifestPath, "utf8"));
-  const materialManifest = JSON.parse(readFileSync(materialManifestPath, "utf8"));
-  const expected = finalRainMaps.slice().sort().join("\n");
-  const weatherMaps = Object.keys(weatherManifest?.maps || {}).sort().join("\n");
-  const materialMaps = Object.keys(materialManifest?.maps || {}).sort().join("\n");
-  if (weatherMaps !== expected || materialMaps !== expected) {
-    throw new Error("Rain runtime must contain exactly the seven finalized map profiles");
-  }
-
-  const nukeWeather = weatherManifest.maps.de_nuke;
-  const nukeMaterial = materialManifest.map_sources?.de_nuke;
-  if (
-    nukeWeather?.spatial_puddles?.mode !== "rain_only_no_ground_wetness"
-    || Number(nukeWeather?.spatial_puddles?.wet_model_count) !== 0
-    || Number(nukeWeather?.spatial_puddles?.puddle_count) !== 0
-    || nukeMaterial?.ground_mode !== "nuke_rain_only_no_ground_wetness"
-    || Number(nukeMaterial?.ground_transform?.material_count) !== 0
-  ) {
-    throw new Error("Final Nuke profile must remain rain-only with no wet ground or puddles");
-  }
-
-  return collectRainRuntimePaths(
-    weatherManifest.maps,
-    join(repoRoot, "pov", "weather_effects", "rain"),
-  );
-}
-
-const finalRainRuntimePaths = readFinalRainRuntime();
-
+// MapFX files are verified and installed from Steam Workshop by the backend.
+const workshopRoots = new Set(["map_materials", "weather_effects", "chroma_main_maps", "chroma_skybox_children"]);
 function copyFinalPovResource(rel) {
-  const path = rel.replaceAll("\\", "/").toLowerCase();
-  if (path === "weather_effects/regions" || path.startsWith("weather_effects/regions/")) {
-    return false;
-  }
-  if (
-    path === "map_materials/rain_puddles/generated"
-    || path.startsWith("map_materials/rain_puddles/generated/")
-  ) {
-    return false;
-  }
-  const rainRoot = "weather_effects/rain";
-  if (path === rainRoot) return true;
-  if (path.startsWith(`${rainRoot}/`)) {
-    const withinRain = path.slice(rainRoot.length + 1);
-    return finalRainRuntimePaths.has(withinRain)
-      || [...finalRainRuntimePaths].some((kept) => kept.startsWith(`${withinRain}/`));
-  }
-  return true;
+  return !workshopRoots.has(rel.split(/[\\/]/, 1)[0].toLowerCase());
 }
 
 rmSync(destination, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
@@ -145,24 +88,17 @@ const requiredPovResources = [
   "kill_awards.js",
   "radar_carrier.js",
   "chroma_demo_references/manifest.json",
-  "chroma_main_maps/manifest.json",
-  "chroma_skybox_children/manifest.json",
-  "chroma_skybox_children/payloads.zip",
   "skyboxes/chroma_blue/chroma_blue.vmat_c",
   "skyboxes/chroma_blue/chroma_blue.vtex_c",
   "skyboxes/chroma_green/chroma_green.vmat_c",
   "skyboxes/chroma_green/chroma_green.vtex_c",
-  "map_materials/rain_puddles/manifest.json",
-  "map_materials/rain_puddles/catalog.vpk",
-  "weather_effects/rain/manifest.json",
 ];
 for (const rel of requiredPovResources) {
   const resource = join(destination, "pov", ...rel.split("/"));
   if (!existsSync(resource)) throw new Error(`Missing staged POV resource: ${resource}`);
 }
-for (const rel of finalRainRuntimePaths) {
-  const resource = join(destination, "pov", "weather_effects", "rain", ...rel.split("/"));
-  if (!existsSync(resource)) throw new Error(`Missing staged final rain resource: ${resource}`);
+for (const name of workshopRoots) {
+  if (existsSync(join(destination, "pov", name))) throw new Error("Unexpected bundled MapFX folder: " + name);
 }
 const bundledDataFiles = new Set([
   "basic.ini",

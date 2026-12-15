@@ -5,6 +5,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from mapfx_test_assets import authoring_assets, workshop_assets
+
 from app.chroma_skybox_child import ChromaChildVpkBuild
 from app.demo_voice_hud import read_inline_vpk, write_inline_vpk
 from app import pov_hud_manager
@@ -101,6 +103,7 @@ def _manager_for_tmp_game(monkeypatch, tmp_path: Path) -> tuple[PovHudManager, P
     pov_dir.mkdir()
     manager = PovHudManager(SimpleNamespace(cs2_path=str(cs2)))
     monkeypatch.setattr(manager, "get_project_pov_dir", lambda: pov_dir)
+    monkeypatch.setattr(manager, "_mapfx_root", lambda: pov_dir)
     return manager, pov_dir, csgo
 
 
@@ -108,6 +111,7 @@ def test_map_material_ids_and_lighting_commands() -> None:
     assert MAP_MATERIAL_IDS == (
         "default",
         "waxed_reflection",
+        "waxed_reflection_strong",
         "snow_ground",
         "rain_puddles",
     )
@@ -236,7 +240,7 @@ def test_rain_uses_train_overcast_for_default_but_allows_a_skybox_override(
 ) -> None:
     project_root = Path(__file__).resolve().parents[2]
     rain_package = compose_recording_map_material_vpk(
-        assets_dir=project_root / "pov" / "map_materials",
+        assets_dir=workshop_assets() / "map_materials",
         material_id=RAIN_PUDDLES_MAP_MATERIAL_ID,
         map_name="de_anubis",
     )
@@ -373,7 +377,7 @@ def test_manager_merges_waxed_material_chroma_and_verified_child_into_one_vpk(
 )
 def test_bundled_waxed_catalog_composes_each_supported_map(map_name: str) -> None:
     project_root = Path(__file__).resolve().parents[2]
-    assets = project_root / "pov" / "map_materials"
+    assets = workshop_assets() / "map_materials"
     manifest = json.loads(
         (assets / "waxed_reflection" / "manifest.json").read_text(encoding="utf-8")
     )
@@ -395,7 +399,7 @@ def test_bundled_waxed_catalog_composes_each_supported_map(map_name: str) -> Non
 
 def test_bundled_snow_ground_catalog_is_dust2_only_and_excludes_indoor_surfaces() -> None:
     project_root = Path(__file__).resolve().parents[2]
-    assets = project_root / "pov" / "map_materials"
+    assets = authoring_assets() / "map_materials"
     manifest = json.loads(
         (assets / SNOW_GROUND_MAP_MATERIAL_ID / "manifest.json").read_text(
             encoding="utf-8"
@@ -423,7 +427,7 @@ def test_bundled_snow_ground_catalog_is_dust2_only_and_excludes_indoor_surfaces(
 
 def test_bundled_rain_puddles_catalog_preserves_18_native_dust2_ground_materials() -> None:
     project_root = Path(__file__).resolve().parents[2]
-    assets = project_root / "pov" / "map_materials"
+    assets = authoring_assets() / "map_materials"
     manifest = json.loads(
         (assets / RAIN_PUDDLES_MAP_MATERIAL_ID / "manifest.json").read_text(
             encoding="utf-8"
@@ -516,7 +520,7 @@ def test_bundled_rain_puddles_catalog_preserves_18_native_dust2_ground_materials
 
 def test_bundled_rain_puddles_catalog_includes_mirage_outdoor_adapter() -> None:
     project_root = Path(__file__).resolve().parents[2]
-    assets = project_root / "pov" / "map_materials"
+    assets = authoring_assets() / "map_materials"
     manifest = json.loads(
         (assets / RAIN_PUDDLES_MAP_MATERIAL_ID / "manifest.json").read_text(
             encoding="utf-8"
@@ -601,7 +605,7 @@ def test_bundled_rain_puddles_catalog_includes_mirage_outdoor_adapter() -> None:
 
 def test_bundled_rain_puddles_catalog_includes_strict_cache_outdoor_materials() -> None:
     project_root = Path(__file__).resolve().parents[2]
-    assets = project_root / "pov" / "map_materials"
+    assets = authoring_assets() / "map_materials"
     manifest = json.loads(
         (assets / RAIN_PUDDLES_MAP_MATERIAL_ID / "manifest.json").read_text(
             encoding="utf-8"
@@ -663,7 +667,7 @@ def test_bundled_rain_puddles_catalog_includes_strict_cache_outdoor_materials() 
 
 def test_bundled_rain_puddles_catalog_includes_strict_inferno_outdoor_materials() -> None:
     project_root = Path(__file__).resolve().parents[2]
-    assets = project_root / "pov" / "map_materials"
+    assets = authoring_assets() / "map_materials"
     manifest = json.loads(
         (assets / RAIN_PUDDLES_MAP_MATERIAL_ID / "manifest.json").read_text(
             encoding="utf-8"
@@ -714,7 +718,7 @@ def test_bundled_rain_puddles_catalog_includes_strict_inferno_outdoor_materials(
 
 def test_bundled_rain_puddles_catalog_preserves_ancient_native_wetness() -> None:
     project_root = Path(__file__).resolve().parents[2]
-    assets = project_root / "pov" / "map_materials"
+    assets = authoring_assets() / "map_materials"
     manifest = json.loads(
         (assets / RAIN_PUDDLES_MAP_MATERIAL_ID / "manifest.json").read_text(
             encoding="utf-8"
@@ -762,7 +766,7 @@ def test_bundled_rain_puddles_catalog_preserves_ancient_native_wetness() -> None
 
 def test_bundled_rain_puddles_catalog_keeps_nuke_rain_only() -> None:
     project_root = Path(__file__).resolve().parents[2]
-    assets = project_root / "pov" / "map_materials"
+    assets = authoring_assets() / "map_materials"
     manifest = json.loads(
         (assets / RAIN_PUDDLES_MAP_MATERIAL_ID / "manifest.json").read_text(
             encoding="utf-8"
@@ -797,7 +801,7 @@ def test_bundled_rain_puddles_catalog_keeps_nuke_rain_only() -> None:
 
 def test_bundled_rain_puddles_catalog_includes_strict_anubis_ground_materials() -> None:
     project_root = Path(__file__).resolve().parents[2]
-    assets = project_root / "pov" / "map_materials"
+    assets = authoring_assets() / "map_materials"
     manifest = json.loads(
         (assets / RAIN_PUDDLES_MAP_MATERIAL_ID / "manifest.json").read_text(
             encoding="utf-8"

@@ -235,6 +235,7 @@ def test_normal_recording_install_is_sky_only_without_pov_panorama(
 
     manager = PovHudManager(SimpleNamespace(cs2_path=str(cs2)))
     monkeypatch.setattr(manager, "get_project_pov_dir", lambda: pov_dir)
+    monkeypatch.setattr(manager, "_mapfx_root", lambda: pov_dir)
     manager.install(map_name="de_cache", skybox_id="cartoon3")
 
     installed = read_inline_vpk((csgo / "pov.vpk").read_bytes())
@@ -298,6 +299,7 @@ def test_chroma_install_swaps_verified_official_child_and_records_audit_metadata
     monkeypatch.setattr(pov_hud_manager, "build_chroma_child_vpk", fake_build)
     manager = PovHudManager(SimpleNamespace(cs2_path=str(cs2)))
     monkeypatch.setattr(manager, "get_project_pov_dir", lambda: pov_dir)
+    monkeypatch.setattr(manager, "_mapfx_root", lambda: pov_dir)
 
     manager.install(map_name="de_ancient", skybox_id="chroma_green")
 
@@ -352,6 +354,7 @@ def test_chroma_catalog_failure_is_closed_before_any_game_file_is_changed(
     monkeypatch.setattr(pov_hud_manager, "build_chroma_child_vpk", reject_build)
     manager = PovHudManager(SimpleNamespace(cs2_path=str(cs2)))
     monkeypatch.setattr(manager, "get_project_pov_dir", lambda: pov_dir)
+    monkeypatch.setattr(manager, "_mapfx_root", lambda: pov_dir)
 
     with pytest.raises(PovHudError, match="SHA-256 changed"):
         manager.install(map_name="de_ancient", skybox_id="chroma_blue")
@@ -408,6 +411,7 @@ def test_advanced_playback_uses_overpass_map_detected_from_demo(
     )
     manager = PovHudManager(SimpleNamespace(cs2_path=str(cs2)))
     monkeypatch.setattr(manager, "get_project_pov_dir", lambda: pov_dir)
+    monkeypatch.setattr(manager, "_mapfx_root", lambda: pov_dir)
 
     manager.install(
         demo_path=demo,
@@ -502,6 +506,7 @@ def test_advanced_playback_keeps_hud_and_swaps_detected_map_chroma_child(
     monkeypatch.setattr(pov_hud_manager, "build_chroma_child_vpk", fake_build)
     manager = PovHudManager(SimpleNamespace(cs2_path=str(cs2)))
     monkeypatch.setattr(manager, "get_project_pov_dir", lambda: pov_dir)
+    monkeypatch.setattr(manager, "_mapfx_root", lambda: pov_dir)
 
     manager.install(
         demo_path=demo,

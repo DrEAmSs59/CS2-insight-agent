@@ -7,6 +7,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from mapfx_test_assets import workshop_assets
+
 from app import pov_hud_manager
 from app.demo_voice_hud import read_inline_vpk, write_inline_vpk
 from app.pov_hud_manager import PovHudError, PovHudManager
@@ -16,8 +18,10 @@ from app.weather_particle_vpk import (
     compose_rain_particle_override_vpk,
 )
 
-ROOT = Path(__file__).resolve().parents[2]
-ASSETS = ROOT / "pov/weather_effects/rain_particles"
+def _rain_assets():
+    return workshop_assets() / "weather_effects/rain_particles"
+
+
 PARTICLE = "particles/rain_fx/rain_single_128.vpcf_c"
 # These stand for the normal project's existing layers, including user sky selection.
 BASE = {
@@ -32,7 +36,7 @@ BASE = {
 @pytest.mark.parametrize("map_name", sorted(RAIN_PARTICLE_MAP_PATHS))
 def test_rain_composition_changes_only_the_accepted_particle(map_name):
     result = compose_rain_particle_override_vpk(
-        assets_dir=ASSETS, map_name=map_name, base_vpk_bytes=write_inline_vpk(BASE),
+        assets_dir=_rain_assets(), map_name=map_name, base_vpk_bytes=write_inline_vpk(BASE),
     )
     entries = read_inline_vpk(result.vpk_bytes)
     payload = entries.pop(PARTICLE)
@@ -41,14 +45,14 @@ def test_rain_composition_changes_only_the_accepted_particle(map_name):
     assert result.metadata["target_particle"] == PARTICLE
     # Re-composition is idempotent; no additional resources can leak in.
     assert compose_rain_particle_override_vpk(
-        assets_dir=ASSETS, map_name=map_name, base_vpk_bytes=result.vpk_bytes,
+        assets_dir=_rain_assets(), map_name=map_name, base_vpk_bytes=result.vpk_bytes,
     ).vpk_bytes == result.vpk_bytes
 
 
 @pytest.mark.parametrize("failure", ["missing", "tampered", "conflict", "unsupported"])
 def test_rain_rejects_invalid_assets_or_conflicting_overrides(tmp_path, failure):
     assets = tmp_path / "particles"
-    shutil.copytree(ASSETS, assets)
+    shutil.copytree(_rain_assets(), assets)
     particle = assets / Path(PARTICLE).name
     base = write_inline_vpk(BASE)
     map_name = "de_cache"
@@ -83,9 +87,10 @@ def _manager(monkeypatch, tmp_path, map_name):
     (assets / "weather_effects/rain").mkdir(parents=True)
     (assets / "weather_effects/rain/manifest.json").write_text('{"maps": {}}', encoding="utf-8")
     (assets / "pov_default.vpk").write_bytes(write_inline_vpk(BASE))
-    shutil.copytree(ASSETS, assets / "weather_effects/rain_particles")
+    shutil.copytree(_rain_assets(), assets / "weather_effects/rain_particles")
     manager = PovHudManager(SimpleNamespace(cs2_path=str(cs2)))
     monkeypatch.setattr(manager, "get_project_pov_dir", lambda: assets)
+    monkeypatch.setattr(manager, "_mapfx_root", lambda: assets)
     monkeypatch.setattr(pov_hud_manager, "compose_recording_map_material_vpk", lambda **_: write_inline_vpk(BASE))
 
     def unchanged_layer(**kwargs):
@@ -112,7 +117,7 @@ def test_manager_installs_only_rain_delta_and_restores(monkeypatch, tmp_path, ma
     manager, csgo, _, original_info, original_map = _manager(monkeypatch, tmp_path, map_name)
     manager.install(map_name=map_name, weather_effect_id="rain")
     entries = read_inline_vpk((csgo / "pov.vpk").read_bytes())
-    assert entries.pop(PARTICLE) == (ASSETS / Path(PARTICLE).name).read_bytes()
+    assert entries.pop(PARTICLE) == (_rain_assets() / Path(PARTICLE).name).read_bytes()
     assert entries == BASE
     manifest = manager._read_manifest()
     assert manifest["weather_particle_override"]["effect_id"] == "rain"

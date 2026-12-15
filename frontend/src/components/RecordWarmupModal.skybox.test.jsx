@@ -24,7 +24,7 @@ describe("RecordWarmupModal skybox override", () => {
   )))("submits independent final choices after toggling controls: %j", ({ pov, appearance, skybox }) => {
     const onConfirm = vi.fn();
     render(<RecordWarmupModal open onClose={() => {}} onConfirm={onConfirm} experimentalPovEnabled={!pov} />);
-    fireEvent.change(screen.getByRole("combobox", { name: "录制地图材质" }), { target: { value: appearance } });
+    fireEvent.change(screen.getByRole("combobox", { name: appearance === "rain" ? "录制天气效果" : "录制地图材质" }), { target: { value: appearance } });
     fireEvent.change(screen.getByRole("combobox", { name: "录制天空盒" }), { target: { value: skybox } });
     fireEvent.click(within(screen.getByRole("radiogroup", { name: "语音控制" })).getByRole("radio", { name: "全部关闭" }));
     fireEvent.change(screen.getByRole("combobox", { name: "按键显示方式" }), { target: { value: "hidden" } });
@@ -77,9 +77,9 @@ describe("RecordWarmupModal skybox override", () => {
     }))).toEqual([
       { value: "default", label: "原始地图材质（不替换）" },
       { value: "waxed_reflection", label: "打蜡反光倒影" },
-      { value: "rain", label: "下雨（武器带水滴）" },
+      { value: "waxed_reflection_strong", label: "加强打蜡反光" },
     ]);
-    expect(screen.queryByRole("combobox", { name: "录制天气效果" })).toBeNull();
+    expect(screen.getByRole("combobox", { name: "录制天气效果" }).options).toHaveLength(9);
     expect(screen.getByTestId("recording-session-experimental").contains(selector)).toBe(true);
     expect(screen.getByTestId("recording-session-experimental").contains(inputModeSelector)).toBe(true);
     expect(screen.getByTestId("player-aliases-section")).toBeTruthy();
@@ -126,7 +126,7 @@ describe("RecordWarmupModal skybox override", () => {
       />,
     );
 
-    fireEvent.change(screen.getByRole("combobox", { name: "录制地图材质" }), {
+    fireEvent.change(screen.getByRole("combobox", { name: "录制天气效果" }), {
       target: { value: "rain" },
     });
     expect(screen.getByRole("combobox", { name: "录制天空盒" }).value).toBe("default");
@@ -135,7 +135,7 @@ describe("RecordWarmupModal skybox override", () => {
     expect(onConfirm).toHaveBeenCalledWith(
       expect.objectContaining({
         recording_skybox: "default",
-        recording_map_material: "default",
+        recording_map_material: "waxed_reflection",
         recording_weather_effect: "rain",
       }),
     );
@@ -147,7 +147,7 @@ describe("RecordWarmupModal skybox override", () => {
     expect(onConfirm).toHaveBeenLastCalledWith(
       expect.objectContaining({
         recording_skybox: "cartoon3",
-        recording_map_material: "default",
+        recording_map_material: "waxed_reflection",
         recording_weather_effect: "rain",
       }),
     );

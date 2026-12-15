@@ -1,0 +1,108 @@
+"""Check the fixed CS2 Workshop item against the manifest issued to SteamCMD."""
+from __future__ import annotations
+
+import hashlib
+import re
+import struct
+from pathlib import Path
+
+from .mapfx_workshop import ITEM_ID
+
+
+def _varint(data: bytes, pos: int) -> tuple[int, int]:
+    value = 0
+    for shift in range(0, 70, 7):
+        if pos == len(data):
+            break
+        byte = data[pos]
+        pos += 1
+        value |= (byte & 127) << shift
+        if byte < 128:
+            return value, pos
+    raise ValueError("Invalid Steam manifest integer")
+
+
+def _fields(data: bytes):
+    """Read only Valve's unencrypted protobuf file mappings and metadata."""
+    pos = 0
+    while pos < len(data):
+        tag, pos = _varint(data, pos)
+        wire = tag & 7
+        if wire == 0:
+            value, pos = _varint(data, pos)
+        else:
+            if wire == 2:
+                size, pos = _varint(data, pos)
+            elif wire in (1, 5):
+                size = 8 if wire == 1 else 4
+            else:
+                raise ValueError("Unexpected Steam manifest field")
+            if pos + size > len(data):
+                raise ValueError("Truncated Steam manifest field")
+            value = data[pos:pos + size]
+            pos += size
+        yield tag >> 3, value
+
+
+def _section(data: bytes, pos: int, magic: int) -> tuple[bytes, int]:
+    if len(data) < pos + 8:
+        raise ValueError("Missing Steam manifest section")
+    kind, size = struct.unpack_from("<II", data, pos)
+    end = pos + 8 + size
+    if kind != magic or end > len(data):
+        raise ValueError("Unexpected Steam manifest section")
+    return data[pos + 8:end], end
+
+
+def _file_list(data: bytes, version: str):
+    payload, end = _section(data, 0, 0x71F617D0)
+    metadata, _ = _section(data, end, 0x1F4812BE)
+    meta = dict(_fields(metadata))
+    if meta.get(1) != 730 or str(meta.get(2)) != version or meta.get(4):
+        raise ValueError("Wrong Workshop depot or version")
+    files = {}
+    for field, body in _fields(payload):
+        if field != 1 or not isinstance(body, bytes):
+            raise ValueError("Invalid file mapping")
+        row = dict(_fields(body))
+        name = row[1].decode("ascii")
+        if (name in files or not re.fullmatch(rf"(?:{ITEM_ID}_(?:dir|\d{{3}})\.vpk|publish_data\.txt)", name)
+                or not isinstance(row[2], int) or not isinstance(row[5], bytes) or len(row[5]) != 20):
+            raise ValueError("Unexpected Workshop file")
+        files[name] = (row[2], row[5])
+    if f"{ITEM_ID}_dir.vpk" not in files or sum(size for size, _ in files.values()) != meta.get(5):
+        raise ValueError("Incomplete Workshop manifest")
+    return files
+
+
+def verify_download(client: Path, expected: str | None, progress) -> tuple[Path, str]:
+    workshop = client / "steamapps/workshop"
+    acf = (workshop / "appworkshop_730.acf").read_text(encoding="utf-8")
+    match = re.search(
+        rf'"WorkshopItemsInstalled"\s*\{{\s*"{ITEM_ID}"\s*\{{[^}}]*"manifest"\s*"([1-9]\d{{0,19}})"', acf
+    )
+    if not match or (expected and expected != match[1]):
+        raise ValueError("Steam did not install the requested version")
+    version = match[1]
+    manifest = client / "depotcache" / f"730_{version}.manifest"
+    if manifest.stat().st_size > 8 * 1024**2:
+        raise ValueError("Oversized Steam manifest")
+    files = _file_list(manifest.read_bytes(), version)
+    folder = workshop / "content/730" / ITEM_ID
+    if {p.name for p in folder.iterdir()} != files.keys():
+        raise ValueError("Unexpected Workshop contents")
+    total = sum(size for size, _ in files.values())
+    done = 0
+    for name, (size, expected_hash) in files.items():
+        path = folder / name
+        if not path.is_file() or path.is_symlink() or path.stat().st_size != size:
+            raise ValueError("Incomplete Workshop file")
+        digest = hashlib.sha1()
+        with path.open("rb") as stream:
+            while chunk := stream.read(1024**2):
+                digest.update(chunk)
+                done += len(chunk)
+                progress("verifying", int(100 * done / max(1, total)))
+        if digest.digest() != expected_hash:
+            raise ValueError("Workshop file checksum mismatch")
+    return folder / f"{ITEM_ID}_dir.vpk", version
