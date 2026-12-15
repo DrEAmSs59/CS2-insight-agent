@@ -57,8 +57,26 @@ def remote_version(force=False):
         return _version
 
 
+def _steamcmd_path(path: Path) -> Path:
+    """SteamCMD's self-update can fail to relaunch from a verbatim Windows path."""
+    raw = str(path)
+    if os.name != "nt" or not raw.startswith("\\\\?\\"):
+        return path
+    if raw[:8].upper() == "\\\\?\\UNC\\":
+        normal = Path("\\\\" + raw[8:])
+    elif re.match(r"[A-Za-z]:\\", raw[4:]):
+        normal = Path(raw[4:])
+    else:
+        return path
+    # A verbatim name with trailing dots/spaces can resolve to a different folder.
+    if not normal.samefile(path):
+        raise OSError("SteamCMD path resolves to a different directory")
+    return normal
+
+
 @contextmanager
 def _ascii_path(client: Path):
+    client = _steamcmd_path(client)
     if str(client).isascii():
         yield client
         return
@@ -68,7 +86,7 @@ def _ascii_path(client: Path):
         if not str(parent).isascii():
             continue
         try:
-            base = Path(tempfile.mkdtemp(prefix="mapfx-", dir=parent))
+            base = Path(tempfile.mkdtemp(prefix="mapfx-", dir=_steamcmd_path(parent)))
         except OSError:
             continue
         link = base / "client"
@@ -107,7 +125,7 @@ def _fetch_bootstrap() -> bytes:
 
 
 def _bootstrap(client: Path) -> None:
-    cache = assets.storage() / "bootstrap.bin"
+    cache = client.parent / "bootstrap.bin"
     exe = cache.read_bytes() if cache.is_file() and cache.stat().st_size < 16 * 1024**2 else b""
     if hashlib.sha256(exe).hexdigest() != _BOOTSTRAP_SHA256:
         for attempt in range(3):
@@ -153,13 +171,20 @@ def _download(client: Path, progress) -> None:
                 time.sleep(0.5)
     # A self-updating bootstrapper can return 7 even after a successful download.
     if f"Download item {workshop.ITEM_ID} result : OK".encode() not in _tail(client / "logs/workshop_log.txt"):
-        raise RuntimeError(f"SteamCMD download failed (exit {proc.returncode})")
+        if _tail(client / "logs/workshop_log.txt"):
+            phase = "workshop"
+        elif _tail(client / "logs/console_log.txt"):
+            phase = "login"
+        elif b"Update complete, launching" in _tail(client / "logs/bootstrap_log.txt"):
+            phase = "self-update restart"
+        else:
+            phase = "bootstrap"
+        raise RuntimeError(f"SteamCMD download failed (exit {proc.returncode}, stage {phase})")
 
 
 def run_install(progress):
     progress("preparing")
     store = assets.storage()
-    store.mkdir(parents=True, exist_ok=True)
     if shutil.disk_usage(store).free < 1150 * 1024**2:
         raise OSError(28, "Not enough space for MapFX")
     expected = remote_version(force=True)
@@ -170,7 +195,7 @@ def run_install(progress):
             _download(alias, progress)
         progress("verifying", 0)
         directory, version = verify_download(client, expected, progress)
-        assets.install(directory, version, progress)
+        assets.install(directory, version, progress, store=store)
         logger.info("MapFX Workshop item %s installed, manifest %s", workshop.ITEM_ID, version)
 
 

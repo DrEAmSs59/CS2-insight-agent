@@ -1,8 +1,10 @@
 """Verified, versioned MapFX resources shared by recording and advanced playback."""
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
+import os
 import re
 import shutil
 import tempfile
@@ -14,7 +16,7 @@ from pathlib import Path, PurePosixPath
 
 from . import chroma_skybox_child as vpk
 from . import mapfx_workshop as fx
-from .env_utils import get_data_dir
+from .env_utils import get_bundle_data_dir, get_data_dir
 
 BASE_VERSION = "962468980372363211"
 ROOTS = {"chroma_main_maps", "chroma_skybox_children", "map_materials", "weather_effects"}
@@ -27,8 +29,35 @@ class MapFxError(RuntimeError):
     pass
 
 
+def _check_writable(root: Path) -> None:
+    # Test real directory and file operations. os.access cannot check Windows ACLs.
+    pointer = root / "active.json"
+    if pointer.exists() and not os.access(pointer, os.W_OK):
+        raise PermissionError(f"Read-only MapFX pointer: {pointer}")
+    # A single mkdir avoids tempfile retrying denied names on Windows.
+    probe = root / ("probe-" + uuid.uuid4().hex)
+    probe.mkdir(parents=True)
+    try:
+        test = probe / "test"
+        test.write_bytes(b"ok")
+        # The pending active.json must also be writable directly in root.
+        test.replace(probe.with_suffix(".tmp")).unlink()
+    finally:
+        shutil.rmtree(probe)
+
+
 def storage() -> Path:
-    return get_data_dir() / "mapfx"
+    """Pick a writable destination once per download, before starting SteamCMD."""
+    preferred = get_bundle_data_dir() / "mapfx"
+    try:
+        _check_writable(preferred)
+        return preferred
+    except OSError as exc:
+        fallback = get_data_dir() / "mapfx"
+        if preferred == fallback or exc.errno == errno.ENOSPC:
+            raise
+        _check_writable(fallback)
+        return fallback
 
 
 def _asset_path(root: Path, key: str) -> Path:
@@ -122,33 +151,50 @@ def _verify(root: Path, checksum: str) -> None:
                 raise MapFxError("MapFX resource checksum mismatch")
 
 
-def installed(*, force=False) -> tuple[Path, str] | None:
+def _read_install(pointer: Path, force: bool) -> tuple[Path, str]:
     global _checked
+    raw = pointer.read_bytes()
+    data = json.loads(raw)
+    if not re.fullmatch(r"pack-[0-9a-f]{32}", data["directory"]) or not re.fullmatch(
+            r"[1-9]\d{0,19}", data["manifest"]):
+        raise MapFxError("Invalid MapFX version")
+    root = pointer.parent / data["directory"]
+    if not root.is_dir() or root.is_symlink() or root.is_junction():
+        raise MapFxError("Missing MapFX directory")
+    if force or not _checked or _checked[:2] != (root, raw) or time.monotonic() > _checked[2]:
+        _checked = None
+        _verify(root, data["index_sha256"])
+        _checked = root, raw, time.monotonic() + 60
+    return root, data["manifest"]
+
+
+def installed(*, force=False) -> tuple[Path, str] | None:
+    # Reads must work offline and on read-only installs. A successful update can
+    # switch drives in either direction, so use the last published valid pointer.
     with _lock:
-        pointer = storage() / "active.json"
-        try:
-            if not pointer.exists():
-                return None
-            raw = pointer.read_bytes()
-            data = json.loads(raw)
-            if not re.fullmatch(r"pack-[0-9a-f]{32}", data["directory"]) or not re.fullmatch(
-                    r"[1-9]\d{0,19}", data["manifest"]):
-                raise MapFxError("Invalid MapFX version")
-            root = pointer.parent / data["directory"]
-            if not root.is_dir() or root.is_symlink() or root.is_junction():
-                raise MapFxError("Missing MapFX directory")
-            if force or not _checked or _checked[:2] != (root, raw) or time.monotonic() > _checked[2]:
-                _checked = None
-                _verify(root, data["index_sha256"])
-                _checked = root, raw, time.monotonic() + 60
-            return root, data["manifest"]
-        except (OSError, ValueError, KeyError, TypeError, MapFxError) as exc:
-            raise MapFxError("MapFX 工坊资源包损坏，请在地图材质设置中修复。") from exc
+        candidates = []
+        error = None
+        for data_dir in dict.fromkeys((get_bundle_data_dir(), get_data_dir())):
+            pointer = data_dir / "mapfx" / "active.json"
+            try:
+                candidates.append((pointer.stat().st_mtime_ns, pointer))
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+            except OSError as exc:
+                error = exc
+        for _, pointer in sorted(candidates, key=lambda item: item[0], reverse=True):
+            try:
+                return _read_install(pointer, force)
+            except (OSError, ValueError, KeyError, TypeError, MapFxError) as exc:
+                error = exc
+        if error is not None:
+            raise MapFxError("MapFX 工坊资源包损坏，请在地图材质设置中修复。") from error
+        return None
 
 
-def install(directory: Path, version: str, progress) -> None:
+def install(directory: Path, version: str, progress, *, store: Path | None = None) -> None:
     """Publish one pointer only after all files pass. Active sessions keep their old paths."""
-    parent = storage()
+    parent = store if store is not None else storage()
     parent.mkdir(parents=True, exist_ok=True)
     name = "pack-" + uuid.uuid4().hex
     stage = parent / name
@@ -178,7 +224,6 @@ def resource_root(cs2_path: str) -> Path:
         folder = fx._workshop_folder(cs2_path)
         if folder and fx.mapfx_status(cs2_path) == "ready":
             if _steam_session is None or _steam_session[0] != folder:
-                storage().mkdir(parents=True, exist_ok=True)
                 temp = tempfile.TemporaryDirectory(dir=storage(), prefix="subscribed-")
                 try:
                     _unpack(folder / f"{fx.ITEM_ID}_dir.vpk", Path(temp.name), BASE_VERSION, lambda *_: None)

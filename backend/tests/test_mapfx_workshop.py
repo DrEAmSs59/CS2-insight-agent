@@ -51,6 +51,8 @@ def expected_pack(monkeypatch):
 
 
 def test_endpoint_tracks_saved_path_only(tmp_path, monkeypatch):
+    monkeypatch.setenv("CS2_INSIGHT_DATA_DIR", str(tmp_path / "appdata"))
+    monkeypatch.delenv("CS2_INSIGHT_BUNDLE_DATA_DIR", raising=False)
     exe, folder = make_library(tmp_path / "Steam 主库")
     other_exe, other_folder = make_library(tmp_path / "other")
     write_outer(other_folder)
