@@ -220,7 +220,7 @@ describe("ExperimentalPovSection POV recovery", () => {
     expect(screen.getByRole("combobox", { name: "录制天空盒" }).value).toBe(customId);
   });
 
-  it("allows a recording skybox override while rain defaults to Train overcast", () => {
+  it("allows a recording skybox override while rain defaults to the bundled weather sky", () => {
     API.get.mockReturnValue(new Promise(() => {}));
     const onSkyboxChange = vi.fn();
     const onMapMaterialChange = vi.fn();
@@ -245,7 +245,7 @@ describe("ExperimentalPovSection POV recovery", () => {
     expect(screen.getAllByText(/默认使用 Train 阴天天空/).length).toBeGreaterThan(0);
 
     const materialSelect = screen.getByRole("combobox", { name: "录制地图材质" });
-    expect(materialSelect.value).toBe("rain");
+    expect(materialSelect.value).toBe("default");
     expect(materialSelect.disabled).toBe(false);
     expect(Array.from(materialSelect.options).map(({ value, textContent }) => ({
       value,
@@ -253,20 +253,25 @@ describe("ExperimentalPovSection POV recovery", () => {
     }))).toEqual([
       { value: "default", label: "原始地图材质（不替换）" },
       { value: "waxed_reflection", label: "打蜡反光倒影" },
-      { value: "rain", label: "下雨（武器带水滴）" },
+      { value: "waxed_reflection_strong", label: "加强打蜡反光" },
     ]);
-    expect(screen.queryByRole("combobox", { name: "录制天气效果" })).toBeNull();
+    const weatherSelect = screen.getByRole("combobox", { name: "录制天气效果" });
+    expect(weatherSelect.value).toBe("rain");
+    expect(weatherSelect.disabled).toBe(false);
+    expect(Array.from(weatherSelect.options, option => option.value)).toEqual([
+      "default", "rain", "snow", "night_storm", "downpour", "thunderstorm", "sleet", "blizzard", "thundersnow",
+    ]);
     expect(onSkyboxChange).not.toHaveBeenCalled();
     expect(onWeatherEffectChange).not.toHaveBeenCalled();
     expect(onMapMaterialChange).not.toHaveBeenCalled();
 
     fireEvent.change(materialSelect, { target: { value: "waxed_reflection" } });
     expect(onMapMaterialChange).toHaveBeenCalledWith("waxed_reflection");
-    expect(onWeatherEffectChange).toHaveBeenCalledWith("default");
+    expect(onWeatherEffectChange).not.toHaveBeenCalled();
     expect(onSkyboxChange).not.toHaveBeenCalled();
   });
 
-  it("selecting rain switches the skybox to Train overcast and still allows a manual override", () => {
+  it.each(["rain", "snow", "night_storm"])("selecting %s switches the skybox to the bundled weather sky and still allows a manual override", (weather) => {
     API.get.mockReturnValue(new Promise(() => {}));
     const onSkyboxChange = vi.fn();
     const onMapMaterialChange = vi.fn();
@@ -285,10 +290,10 @@ describe("ExperimentalPovSection POV recovery", () => {
       />,
     );
 
-    const materialSelect = screen.getByRole("combobox", { name: "录制地图材质" });
-    fireEvent.change(materialSelect, { target: { value: "rain" } });
-    expect(onMapMaterialChange).toHaveBeenCalledWith("default");
-    expect(onWeatherEffectChange).toHaveBeenCalledWith("rain");
+    const weatherSelect = screen.getByRole("combobox", { name: "录制天气效果" });
+    fireEvent.change(weatherSelect, { target: { value: weather } });
+    expect(onMapMaterialChange).not.toHaveBeenCalled();
+    expect(onWeatherEffectChange).toHaveBeenCalledWith(weather);
     expect(onSkyboxChange).toHaveBeenCalledWith("default");
 
     const skyboxSelect = screen.getByRole("combobox", { name: "录制天空盒" });

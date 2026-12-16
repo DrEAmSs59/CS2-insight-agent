@@ -1,4 +1,4 @@
-"""Check the fixed CS2 Workshop item against the manifest issued to SteamCMD."""
+"""Check the fixed CS2 Workshop item against the manifest issued to Steam or SteamCMD."""
 from __future__ import annotations
 
 import hashlib
@@ -75,16 +75,35 @@ def _file_list(data: bytes, version: str):
     return files
 
 
-def verify_download(client: Path, expected: str | None, progress) -> tuple[Path, str]:
+def _installed_version(acf: str) -> str:
+    # The desktop library can contain many items. A matching WorkshopItemDetails
+    # (the latest known version) does not prove that version was installed.
+    section = re.search(r'"WorkshopItemsInstalled"\s*\{', acf)
+    if section:
+        row = re.compile(r'\s*"(\d+)"\s*\{([^{}]*)\}')
+        item = row.match(acf, section.end())
+        while item:
+            if item[1] == ITEM_ID:
+                version = re.search(r'"manifest"\s*"([1-9]\d{0,19})"', item[2])
+                if version:
+                    return version[1]
+                break
+            item = row.match(acf, item.end())
+    raise ValueError("Steam did not install this Workshop item")
+
+
+def verify_download(client: Path, expected: str | None, progress, *, steam_root: Path | None = None) -> tuple[Path, str]:
     workshop = client / "steamapps/workshop"
-    acf = (workshop / "appworkshop_730.acf").read_text(encoding="utf-8")
-    match = re.search(
-        rf'"WorkshopItemsInstalled"\s*\{{\s*"{ITEM_ID}"\s*\{{[^}}]*"manifest"\s*"([1-9]\d{{0,19}})"', acf
-    )
-    if not match or (expected and expected != match[1]):
+    acf = workshop / "appworkshop_730.acf"
+    if acf.stat().st_size > 8 * 1024**2:
+        raise ValueError("Oversized Workshop library index")
+    version = _installed_version(acf.read_text(encoding="utf-8"))
+    if expected and expected != version:
         raise ValueError("Steam did not install the requested version")
-    version = match[1]
-    manifest = client / "depotcache" / f"730_{version}.manifest"
+    relative = Path("depotcache") / f"730_{version}.manifest"
+    manifest = (steam_root or client) / relative
+    if steam_root and not manifest.is_file():
+        manifest = client / relative
     if manifest.stat().st_size > 8 * 1024**2:
         raise ValueError("Oversized Steam manifest")
     files = _file_list(manifest.read_bytes(), version)

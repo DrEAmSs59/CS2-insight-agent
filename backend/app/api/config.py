@@ -8,7 +8,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -107,8 +107,12 @@ def get_mapfx_status(check_updates: bool = False):
 
 
 @router.post("/api/config/mapfx/download", status_code=202)
-def download_mapfx():
-    return mapfx_download.start()
+def download_mapfx(locale: Literal["zh", "en"] | None = None):
+    from ..env_utils import resolve_effective_locale
+
+    # The web UI resolves "auto" against its own display language.
+    config = load_config()
+    return mapfx_download.start(config.cs2_path, locale or resolve_effective_locale(config.locale))
 
 
 @router.get("/api/app/update-info")
