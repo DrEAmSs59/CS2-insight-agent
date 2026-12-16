@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
+from .mapfx_scene import parse_scene
 from .map_material_vpk import map_material_console_commands
 
 
@@ -27,14 +28,17 @@ class WeatherEffectError(ValueError):
 
 def normalize_weather_effect_id(value: object) -> str:
     effect_id = str(value or DEFAULT_WEATHER_EFFECT_ID).strip().lower()
-    if effect_id not in WEATHER_EFFECT_IDS:
+    if effect_id == "fx2.day.dry.000":
+        return DEFAULT_WEATHER_EFFECT_ID
+    if effect_id not in WEATHER_EFFECT_IDS and not parse_scene(effect_id):
         raise WeatherEffectError(f"unsupported weather effect: {effect_id}")
     return effect_id
 
 
 def weather_effect_console_commands(value: object) -> tuple[str, ...]:
     selected = normalize_weather_effect_id(value)
-    if WEATHER_BASE.get(selected, selected) == NIGHT_STORM_WEATHER_EFFECT_ID:
+    scene = parse_scene(selected)
+    if (scene.light if scene else WEATHER_BASE.get(selected, selected)) == NIGHT_STORM_WEATHER_EFFECT_ID:
         # Same render settings as the seven manual previews, without development
         # logging, teleport aliases, or a dependency on their exec files.
         return ("sv_cheats 1", "mat_fullbright 0", "r_directlighting 1",

@@ -72,6 +72,7 @@ from .skybox_vpk import (
     normalize_skybox_id,
     normalize_skybox_map_name,
 )
+from .mapfx_scene import compose_scene, parse_scene, scene_profile
 from .weather_effects import (
     WEATHER_BASE,
     DEFAULT_WEATHER_EFFECT_ID,
@@ -1099,6 +1100,7 @@ class PovHudManager:
             # independent weather category.
             selected_map_material = DEFAULT_MAP_MATERIAL_ID
             selected_weather = RAIN_WEATHER_EFFECT_ID
+        scene = parse_scene(selected_weather)
         weather_preset = selected_weather
         selected_weather = WEATHER_BASE.get(weather_preset, weather_preset)
         selected_input_hud_position = normalize_input_hud_position(input_hud_position)
@@ -1286,6 +1288,18 @@ class PovHudManager:
             if pov_src is None:
                 raise PovHudError("未找到 POV HUD 资源文件，请确认 pov 目录下资源完整。")
             package_bytes = pov_src.read_bytes()
+        winter_root = None
+        if scene:
+            try:
+                weather_root = self.get_weather_effect_assets_dir("scene_v2").parent
+                if scene.ground == "snow":
+                    winter_root = staging_stack.enter_context(
+                        snow_payload_root(weather_root / "snow", effective_map_name)
+                    )
+                package_bytes = compose_scene(weather_root, scene, effective_map_name, package_bytes,
+                                              winter_root=winter_root)
+            except (OSError, ValueError, KeyError, WeatherParticleVpkError, MapMaterialVpkError) as exc:
+                raise PovHudError(f"MapFX 场景合成失败: {exc}") from exc
         if selected_weather == RAIN_WEATHER_EFFECT_ID:
             map_material_assets_dir = self.get_map_material_assets_dir()
             if not map_material_assets_dir.is_dir():
@@ -1360,6 +1374,7 @@ class PovHudManager:
             and (
                 selected_skybox != DEFAULT_SKYBOX_ID
                 or selected_weather == RAIN_WEATHER_EFFECT_ID
+                or (scene is not None and scene.light == "rain")
             )
         )
         if suppress_map_visual_sun:
@@ -1373,7 +1388,7 @@ class PovHudManager:
                 map_sun_suppression_metadata = sun_build.metadata
             except (OSError, ValueError, TypeError, MapSunVpkError) as exc:
                 raise PovHudError(f"地图可见太阳移除 VPK 生成失败：{exc}") from exc
-        if selected_weather == RAIN_WEATHER_EFFECT_ID:
+        if selected_weather == RAIN_WEATHER_EFFECT_ID or (scene and scene.light == "rain"):
             try:
                 post_build = compose_train_environment_postprocess_vpk(
                     csgo_dir=self.get_csgo_dir(),
@@ -1519,15 +1534,20 @@ class PovHudManager:
                 except (OSError, ValueError, TypeError, WeatherParticleVpkError) as exc:
                     raise PovHudError(f"Train 雨转雪粒子 VPK 生成失败：{exc}") from exc
             else:
-                weather_assets_dir = self.get_weather_effect_assets_dir(selected_weather)
-                weather_manifest_path = weather_assets_dir / "manifest.json"
-                if not weather_manifest_path.is_file():
-                    raise PovHudError(f"未找到天气效果资源目录：{weather_assets_dir}")
+                weather_assets_dir = self.get_weather_effect_assets_dir("scene_v2" if scene else selected_weather)
                 try:
-                    weather_manifest = _read_json_manifest(
-                        weather_manifest_path,
-                        label="天气效果目录",
-                    )
+                    if scene:
+                        weather_payload_root, weather_manifest = staging_stack.enter_context(
+                            scene_profile(weather_assets_dir.parent, scene, effective_map_name, winter_root=winter_root)
+                        )
+                        weather_particle_metadata = {"route": "scene_v2", "effect_id": weather_preset,
+                                                     "map_name": effective_map_name, **vars(scene)}
+                    else:
+                        weather_payload_root = weather_assets_dir
+                        weather_manifest_path = weather_assets_dir / "manifest.json"
+                        if not weather_manifest_path.is_file():
+                            raise PovHudError(f"未找到天气效果资源目录：{weather_assets_dir}")
+                        weather_manifest = _read_json_manifest(weather_manifest_path, label="天气效果目录")
                     staging_dir = _enter_chroma_staging_dir(
                         staging_stack,
                         csgo_dir=self.get_csgo_dir(),
@@ -1536,7 +1556,6 @@ class PovHudManager:
                         staging_dir / "runtime" / "maps" / f"{effective_map_name}.vpk"
                     )
                     staged_weather_path.parent.mkdir(parents=True, exist_ok=True)
-                    weather_payload_root = weather_assets_dir
                     if selected_weather == SNOW_WEATHER_EFFECT_ID:
                         weather_payload_root = staging_stack.enter_context(
                             snow_payload_root(weather_assets_dir, effective_map_name)
@@ -1589,7 +1608,7 @@ class PovHudManager:
                         "original_map_runtime": True,
                         "workshop_map_required": False,
                         "official_visual_resources_only": (
-                            not has_custom_visual_geometry
+                            scene is None and not has_custom_visual_geometry
                             and selected_weather != NIGHT_STORM_WEATHER_EFFECT_ID
                         ),
                     }
@@ -1598,6 +1617,7 @@ class PovHudManager:
                     ValueError,
                     TypeError,
                     ChromaMainMapError,
+                    KeyError,
                 ) as exc:
                     raise PovHudError(f"天气效果运行 VPK 生成失败：{exc}") from exc
 

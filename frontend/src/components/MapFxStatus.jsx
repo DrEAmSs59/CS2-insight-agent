@@ -62,6 +62,10 @@ const problems = {
 
 const MapFxContext = createContext(null);
 
+export function useLegacyMapFxPack() {
+  return useContext(MapFxContext)?.state?.scene_layers === false;
+}
+
 // The settings panel and playback dialog share a single job and a single polling timer.
 // Keep the provider mounted above the page so changing or unmounting a panel cannot release the lock.
 export function MapFxProvider({ children }) {
@@ -208,6 +212,7 @@ function MapFxRow() {
           {t("record.mapFxOpenWorkshop")}
         </a>
       )}
+      {state.scene_layers === false && <span className="text-cs2-amber-on-surface">{t("record.scene.oldPack")}</span>}
       {state.offline && <span>{t("record.mapFxOffline")}</span>}
       {state.previous_ready && <span>{t("record.mapFxRetained")}</span>}
     </div>

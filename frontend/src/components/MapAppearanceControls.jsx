@@ -1,34 +1,53 @@
+import { CloudRain, Snowflake, Zap, Layers, Sparkles, Sun, Check } from "lucide-react";
 import { useT } from "../i18n/useT.js";
 import { SelectInput } from "../pages/settings/SettingsControls.jsx";
-import { DEFAULT_RECORDING_SKYBOX } from "../utils/recordingSkybox.js";
-import { RECORDING_WEATHER_EFFECT_OPTIONS } from "../utils/recordingWeatherEffect.js";
+import { readScene, writeScene } from "../utils/recordingMapAppearance.js";
+import { useLegacyMapFxPack } from "./MapFxStatus.jsx";
+import "./MapAppearanceControls.css";
 
-const weatherLabels = {
-  default: "Default", rain: "Rain", snow: "Snow", night_storm: "NightStorm", downpour: "Downpour",
-  thunderstorm: "Thunderstorm", sleet: "Sleet", blizzard: "Blizzard", thundersnow: "Thundersnow",
-};
-
+const levels = ["0", "1", "2"];
+const groups = [
+  ["light", Sun, ["day", "rain", "night_storm"]],
+  ["ground", Layers, ["dry", "wet", "snow"]],
+  ["finish", Sparkles, ["default", "waxed_reflection", "waxed_reflection_strong"]],
+  ["rain", CloudRain, levels], ["snow", Snowflake, levels], ["bolt", Zap, levels],
+];
 export default function MapAppearanceControls({ material, weather, onMaterialChange, onWeatherChange,
-  onSkyboxChange, disabled, playback = false }) {
+  disabled, visual = false }) {
   const t = useT();
-  return (
-    <div className="flex flex-wrap items-center gap-2">
-      <SelectInput ariaLabel={t(playback ? "playDemo.mapMaterialSelectLabel" : "record.mapMaterialSelectLabel")}
-        value={material} disabled={disabled || !onMaterialChange} onChange={onMaterialChange}>
-        <option value="default">{t("record.mapMaterialDefault")}</option>
-        <option value="waxed_reflection">{t("record.mapMaterialWaxedReflection")}</option>
-        <option value="waxed_reflection_strong">{t("record.mapMaterialWaxedStrong")}</option>
-      </SelectInput>
-      <SelectInput ariaLabel={t(playback ? "playDemo.weatherEffectSelectLabel" : "record.weatherEffectSelectLabel")}
-        value={weather} disabled={disabled || !onWeatherChange}
-        onChange={value => {
-          onWeatherChange(value);
-          if (value !== "default") onSkyboxChange?.(DEFAULT_RECORDING_SKYBOX);
-        }}>
-        {RECORDING_WEATHER_EFFECT_OPTIONS.map(value => (
-          <option key={value} value={value}>{t(`record.weatherEffect${weatherLabels[value]}`)}</option>
-        ))}
-      </SelectInput>
+  const legacyPack = useLegacyMapFxPack();
+  const scene = readScene(weather);
+  // Keep saved winter lighting intact when editing another layer.
+  const selected = { ...scene, light: scene.light === "snow" ? "rain" : scene.light, finish: material };
+  return <div className={"mapfx-editor " + (visual ? "mapfx-visual" : "mapfx-list")}>
+    <div className="mapfx-fields">
+      {groups.map(([key, Icon, values]) => {
+        const label = t("record.scene." + key);
+        const value = selected[key];
+        const locked = disabled || !(key === "finish" ? onMaterialChange : onWeatherChange);
+        const update = next => {
+          if (next === value || locked) return;
+          if (key === "finish") onMaterialChange(next);
+          else onWeatherChange(writeScene({ ...scene, [key]: next }, legacyPack));
+        };
+        const options = values.map(id => ({ value: id, label: t("record.scene." +
+          (values === levels ? "level" : key) + "." + id) }));
+        return <div className={"mapfx-field mapfx-" + key} key={key}>
+          <span className="mapfx-label"><Icon size={15} aria-hidden />{label}</span>
+          {visual ? <div className="mapfx-strip" role="group" aria-label={label}>
+            {options.map(option => {
+              const thumb = key === "light" && (option.value === "day" ? "default" : option.value);
+              const active = value === option.value;
+              return <button key={option.value} type="button" disabled={locked} aria-pressed={active}
+                onClick={() => update(option.value)}
+                style={thumb ? { backgroundImage: "linear-gradient(transparent 15%, #0009 65%, #000d),url(/recording-preview/game-reference/" + thumb + "-world.webp)" } : undefined}>
+                {option.label}{thumb && active && <Check size={15} aria-hidden />}
+              </button>;
+            })}
+          </div> : <SelectInput ariaLabel={label} className="w-full" value={value} disabled={locked}
+            onChange={update} options={options} />}
+        </div>;
+      })}
     </div>
-  );
+  </div>;
 }

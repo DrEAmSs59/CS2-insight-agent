@@ -94,7 +94,7 @@ class _PayloadReader:
         return data
 
 
-def read_pack(directory: Path, stage: Path | None = None, progress=None) -> str:
+def read_pack(directory: Path, stage: Path | None = None, progress=None, *, members=None) -> str:
     """Use identical validation for detection, temporary playback and permanent installs."""
     with directory.open("rb") as stream:
         if vpk._read_header(stream, file_size=directory.stat().st_size).tree_size > 4 * 1024**2:
@@ -143,6 +143,8 @@ def read_pack(directory: Path, stage: Path | None = None, progress=None) -> str:
                 progress("extracting", int(100 * i / len(files)))
     if stage is not None:
         (stage / "index.json").write_bytes(raw)
+    if members is not None:
+        members.update(files)
     return hashlib.sha256(raw).hexdigest()
 
 
@@ -168,9 +170,22 @@ def _verify_copy(copy: WorkshopCopy):
     # Cache only successful checks, including the identity of every volume and the manifest.
     folder = copy.index.parent
     verify_download(folder.parents[4], copy.version, lambda *_: None, steam_root=copy.steam_root)
-    read_pack(copy.index)
+    members = set()
+    read_pack(copy.index, members=members)
     if _snapshot(folder, copy.steam_root) != copy:
         raise MapFxError("Workshop files changed during verification")
+    return frozenset(members)
+
+
+def scene_members():
+    from .snow_vpk import SNOW_MAPS
+    yield "weather_effects/scene_v2/off.vpcf_c"
+    for name in SNOW_MAPS:
+        yield f"weather_effects/scene_v2/{name}.json"
+
+
+def supports_scene_layers(copy: WorkshopCopy) -> bool:
+    return _verify_copy(copy).issuperset(scene_members())
 
 
 def inspect_workshop(cs2_path: str) -> tuple[str, WorkshopCopy | None]:

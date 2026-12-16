@@ -1,4 +1,5 @@
 import { Fragment, useState } from "react";
+import { weatherEnvironment } from "../utils/recordingMapAppearance.js";
 import MapFxStatus from "./MapFxStatus.jsx";
 import { AlertTriangle, CheckCircle2, XCircle } from "lucide-react";
 import {
@@ -48,15 +49,6 @@ export default function ExperimentalPovRows({
   const [disclaimerOpen, setDisclaimerOpen] = useState(false);
   const FeatureContainer = compactRows ? 'div' : Fragment;
   const povOn = !!experimentalPovEnabled;
-  const mapAppearanceFooter = waxedSelected ? (
-    <p className="text-xs text-cs2-text-muted" title={t("record.mapMaterialOutcome")}>
-      {t("record.mapMaterialSupportedMaps")} {t("settings.presetWaxedTip")}
-    </p>
-  ) : rainSelected ? (
-    <p className="text-xs text-cs2-text-muted" title={t("record.weatherEffectRainOutcome")}>
-      {t("record.weatherEffectRainSupportedMaps")}
-    </p>
-  ) : null;
 
   return (
     <>
@@ -187,13 +179,12 @@ export default function ExperimentalPovRows({
       {canChangeMapAppearance ? (
         <SettingsRow
           testId="experimental-map-material-card"
-          label={t("record.mapMaterialTitle")}
-          description={t("settings.presetMapMaterialDesc")}
-          status={visible && <MapFxStatus />}
-          tooltip={t("record.mapMaterialSubtitle")}
-          footer={mapAppearanceFooter}
+          stacked
+          label={t("record.scene.title")}
+          description={t("record.scene.hint")}
+          aside={visible && <MapFxStatus />}
         >
-          <MapAppearanceControls
+          <MapAppearanceControls visual={sceneOnly}
             material={selectedMapMaterial}
             weather={selectedWeatherEffect}
             onMaterialChange={onRecordingMapMaterialChange}
@@ -212,6 +203,8 @@ export default function ExperimentalPovRows({
           onRecordingSkyboxChange={onRecordingSkyboxChange}
           checkboxDisabled={checkboxDisabled}
           rainSelected={rainSelected}
+          snowSelected={weatherEnvironment(selectedWeatherEffect) === "snow"}
+          nightStormSelected={weatherEnvironment(selectedWeatherEffect) === "night_storm"}
         />
       ) : null}
       </>}

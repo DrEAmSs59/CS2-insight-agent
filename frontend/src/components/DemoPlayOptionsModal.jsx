@@ -1,3 +1,4 @@
+import { weatherEnvironment } from "../utils/recordingMapAppearance.js";
 import { AlertTriangle, ChevronLeft, ChevronRight, Crosshair, Eye, Loader2, Package, Play, RefreshCw, ShieldAlert, Skull, Volume2, X } from "lucide-react";
 import MapFxStatus from "./MapFxStatus.jsx";
 
@@ -57,7 +58,7 @@ export default function DemoPlayOptionsModal({
   const selectedSkybox = normalizeRecordingSkyboxId(recordingSkybox);
   const selectedMapMaterial = normalizeRecordingMapMaterialId(recordingMapMaterial);
   const selectedWeatherEffect = normalizeRecordingWeatherEffectId(recordingWeatherEffect);
-  const rainSelected = selectedWeatherEffect === "rain";
+  const rainSelected = weatherEnvironment(selectedWeatherEffect) === "rain";
   const canChangeMapAppearance = Boolean(
     onRecordingMapMaterialChange || onRecordingWeatherEffectChange,
   );
@@ -278,10 +279,10 @@ export default function DemoPlayOptionsModal({
               actions={<span className="text-xs text-cs2-text-muted">{t("playDemo.sessionOnly")}</span>}
             >
               <SettingsRow
-                testId="demo-play-map-material-option"
-                label={t("playDemo.mapMaterialTitle")}
+                testId="demo-play-map-material-option" stacked
+                label={t("record.scene.title")}
                 status={open && <MapFxStatus />}
-                tooltip={t("playDemo.mapMaterialHint")}
+                tooltip={t("record.scene.hint")}
               >
                 <MapAppearanceControls
                   material={selectedMapMaterial}
@@ -323,7 +324,7 @@ export default function DemoPlayOptionsModal({
                   onChange={(value) => onRecordingSkyboxChange?.(value)}
                 >
                   <option value={DEFAULT_RECORDING_SKYBOX}>
-                    {t(rainSelected ? "record.skyboxRainDefault" : "record.skyboxDefault")}
+                    {t(weatherEnvironment(selectedWeatherEffect) === "night_storm" ? "record.skyboxNightStormDefault" : weatherEnvironment(selectedWeatherEffect) === "snow" ? "record.skyboxSnowDefault" : rainSelected ? "record.skyboxRainDefault" : "record.skyboxDefault")}
                   </option>
                   <optgroup label={t("record.skyboxSolidColorOptions")}>
                     {solidColorSkyboxes.map((item) => (

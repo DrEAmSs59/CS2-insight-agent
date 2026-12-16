@@ -1,0 +1,40 @@
+.mapfx-editor { container-type: inline-size; width: 100%; min-width: 0; }
+.mapfx-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px 24px; width: 100%; }
+.mapfx-field { display: grid; align-items: center; grid-template-columns: 86px minmax(0,1fr); gap: 8px; }
+.mapfx-label { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--cs2-text-secondary); }
+.mapfx-label svg { flex-shrink: 0; color: var(--cs2-text-muted); }
+.mapfx-visual .mapfx-light { grid-column: 1 / -1; }
+.mapfx-strip { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0,1fr); padding: 3px; gap: 3px; border-radius: 6px; border: 1px solid var(--cs2-border); background: var(--cs2-bg-input); }
+.mapfx-strip button { min-height: 26px; font-size: 12px; line-height: 1.25; color: var(--cs2-text-secondary); border-radius: 4px; padding: 4px; overflow-wrap: anywhere; }
+.mapfx-field:not(.mapfx-light) .mapfx-strip button[aria-pressed=false]:enabled:hover {
+  background-color: var(--cs2-bg-active);
+  color: var(--cs2-text-primary);
+}
+.mapfx-strip button[aria-pressed=true] {
+  background-color: var(--cs2-accent-soft);
+  color: color-mix(in srgb, var(--cs2-accent) 82%, var(--cs2-text-primary));
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px var(--cs2-accent);
+}
+.mapfx-strip button:disabled { opacity: .55; cursor: not-allowed; }
+.mapfx-light .mapfx-strip { padding: 0; gap: 8px; background: none; border: 0; }
+.mapfx-light .mapfx-strip button { background-size: cover; background-position: center; display:flex; align-items: end; justify-content: space-between; min-height: 66px; border-radius: 6px; padding: 8px 10px; color: white; text-shadow: 0 1px 3px #000; }
+/* The photo caption always sits on a dark gradient, even in light mode. */
+.mapfx-light .mapfx-strip button[aria-pressed=true] {
+  color: white;
+  box-shadow: inset 0 0 0 2px var(--cs2-accent);
+}
+.mapfx-light .mapfx-strip button[aria-pressed=true] svg { color: #ffca77; }
+.mapfx-light .mapfx-strip button[aria-pressed=false]:enabled:hover { box-shadow: inset 0 0 0 1px #fffc; }
+.mapfx-visual .mapfx-fields { grid-template-columns: repeat(6,minmax(0,1fr)); gap: 13px 18px; }
+.mapfx-visual .mapfx-field:not(.mapfx-light) { grid-column: span 2; grid-template-columns: 1fr; gap: 6px; }
+.mapfx-visual .mapfx-field:is(.mapfx-ground,.mapfx-finish) { grid-column: span 3; grid-template-columns: 86px minmax(0,1fr); }
+@container (max-width: 740px) {
+  .mapfx-visual .mapfx-field:is(.mapfx-ground,.mapfx-finish), .mapfx-visual .mapfx-light { grid-template-columns: minmax(0,1fr); }
+  .mapfx-visual .mapfx-fields { gap: 10px; }
+  .mapfx-light .mapfx-strip button { padding: 6px; }
+}
+@container (max-width: 560px) {
+  .mapfx-editor .mapfx-fields { grid-template-columns: minmax(0,1fr); gap: 9px; }
+  .mapfx-editor .mapfx-fields .mapfx-field:not(.mapfx-light) { grid-column: auto; grid-template-columns: 76px minmax(0,1fr); }
+}

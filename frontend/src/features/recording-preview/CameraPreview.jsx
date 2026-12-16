@@ -1,10 +1,11 @@
+import { SceneSurface, SceneWeather } from "./SceneWeather.jsx";
 import React, { useEffect, useRef, useState } from 'react';
 import { useT } from '../../i18n/useT.js';
 import { cameraProjection } from './cameraProjection.js';
 import { sceneReference, REFERENCE_ASSETS } from './sceneReferences.js';
 import { previewViewport, REFERENCE_WIDTH } from './previewViewport.js';
 
-export default function CameraPreview({ recording, viewportScale, xray = false }) {
+export default function CameraPreview({ recording, viewportScale, xray = false, weatherPaused = false }) {
   const t = useT();
   const canvas = useRef(null);
   const renderer = useRef(null);
@@ -59,8 +60,10 @@ export default function CameraPreview({ recording, viewportScale, xray = false }
       hidden={name !== mode} draggable="false" style={worldStyle}
       onLoad={() => setBackgrounds(value => ({ ...value, [sceneReference(recording, name === 'shoulder').background]: 'ready' }))}
       onError={() => setBackgrounds(value => ({ ...value, [sceneReference(recording, name === 'shoulder').background]: 'failed' }))} />)}
+    <SceneSurface recording={recording} reference={reference} worldStyle={worldStyle} />
     {reference.sky && <img className="camera-world camera-sky" src={reference.sky} alt={t('record.preview.sky')}
       style={{ ...worldStyle, maskImage: `url(${reference.mask})`, WebkitMaskImage: `url(${reference.mask})` }} />}
+    <SceneWeather recording={recording} reference={reference} worldStyle={worldStyle} paused={weatherPaused} />
     {xray && <img className="camera-world camera-xray" src={`${REFERENCE_ASSETS}xray-${mode}.webp`}
       alt={t('record.preview.outline')} style={worldStyle} />}
     {reference.unsupportedSky && <div className="camera-reference-note">{t('record.preview.noSky')}</div>}

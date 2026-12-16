@@ -735,6 +735,8 @@ def status(cs2_path: str, *, check_updates=False):
         return {"status": local}
     version = active[1] if active else subscription.version
     latest = remote_version()
-    return {"status": "update" if latest and latest != version else "ready",
+    layered = (all((active[0] / key).is_file() for key in workshop.scene_members())
+               if active else workshop.supports_scene_layers(subscription))
+    return {"scene_layers": layered, "status": "update" if latest and latest != version else "ready",
             "source": "cache" if active else "steam", "manifest": version,
             "offline": latest is None}

@@ -412,3 +412,11 @@
 /* Keep the ordinary topbar inside its native AnyHUD bounds. */
 .recording-preview-app .demo-topbar .player-money { margin-top: 4px; }
 .recording-preview-app .demo-topbar .player-utilities { height: 18px; }
+
+.recording-preview-app .mapfx-tools { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; margin-right: auto; }
+@keyframes mapfx-bolt { 0%, 4% { opacity: .95; } 12%, 100% { opacity: 0; } }
+
+@media (max-width: 820px) {
+  .recording-preview-app:not(.recording-preview-embedded) .page-header .header-primary { flex-basis: 100%; flex-wrap: wrap; }
+  .recording-preview-app:not(.recording-preview-embedded) .header-secondary { width: 100%; flex-wrap: wrap; }
+}

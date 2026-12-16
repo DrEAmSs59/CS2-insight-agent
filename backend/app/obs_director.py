@@ -2462,7 +2462,8 @@ class OBSDirector:
         from .mapfx_assets import resource_session
         with resource_session():
             snow_assets = None
-            if getattr(warmup, "weather_effect_id", "default") in {"snow", "blizzard"}:
+            from .mapfx_scene import snow_footsteps
+            if snow_footsteps(getattr(warmup, "weather_effect_id", "default")):
                 from .pov_hud_manager import PovHudManager
                 snow_assets = PovHudManager(self).get_weather_effect_assets_dir("snow")
             chroma_report = _prepare_recording_playback_demo_copy(

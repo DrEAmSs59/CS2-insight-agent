@@ -17,6 +17,13 @@ const preset = {
 };
 
 describe("recording preset share JSON", () => {
+  test("keeps all scene layers and the explicit sky when sharing a preset", () => {
+    const layered = { ...preset, recording_weather_effect: "fx2.night_storm.snow.212",
+      recording_map_material: "waxed_reflection_strong" };
+    const file = buildRecordingPresetFile(layered);
+    expect(parseRecordingPresetFile(file, RECORD_WARMUP_DEFAULT_OPTIONS)).toEqual(layered);
+  });
+
   test("caps the old 20-second pre-roll while retaining the other imported parameters", () => {
     const file = buildRecordingPresetFile({ ...preset, recording_global_pacing: {
       pre_first_sec: 20, post_last_sec: 10, max_gap_sec: 2,

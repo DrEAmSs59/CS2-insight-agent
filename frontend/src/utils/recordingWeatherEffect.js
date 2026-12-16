@@ -1,3 +1,5 @@
+import { isLayeredScene } from "./recordingMapAppearance.js";
+
 export const DEFAULT_RECORDING_WEATHER_EFFECT = "default";
 export const SNOW_RECORDING_WEATHER_EFFECT = "snow";
 export const RAIN_RECORDING_WEATHER_EFFECT = "rain";
@@ -14,7 +16,7 @@ export const RECORDING_WEATHER_EFFECT_OPTIONS = Object.freeze([
 const RECORDING_WEATHER_EFFECT_SET = new Set(RECORDING_WEATHER_EFFECT_OPTIONS);
 
 export function isRecordingWeatherEffectId(value) {
-  return typeof value === "string" && RECORDING_WEATHER_EFFECT_SET.has(value);
+  return typeof value === "string" && (RECORDING_WEATHER_EFFECT_SET.has(value) || isLayeredScene(value));
 }
 
 export function normalizeRecordingWeatherEffectId(value) {

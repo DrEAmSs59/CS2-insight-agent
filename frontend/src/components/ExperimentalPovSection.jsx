@@ -1,3 +1,4 @@
+import { weatherEnvironment } from "../utils/recordingMapAppearance.js";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import MapFxStatus from "./MapFxStatus.jsx";
 import API from "../api/api";
@@ -94,7 +95,7 @@ export default function ExperimentalPovSection({
   const selectedMapMaterial = normalizeRecordingMapMaterialId(recordingMapMaterial);
   const selectedWeatherEffect = normalizeRecordingWeatherEffectId(recordingWeatherEffect);
   const inputHudSelection = inputHudPlacementFromState(inputHudEnabled, inputHudPosition);
-  const rainSelected = selectedWeatherEffect === "rain";
+  const rainSelected = weatherEnvironment(selectedWeatherEffect) === "rain";
   const waxedSelected = selectedMapMaterial !== DEFAULT_RECORDING_MAP_MATERIAL;
   const canChangeMapAppearance = Boolean(
     onRecordingMapMaterialChange || onRecordingWeatherEffectChange,
@@ -458,7 +459,7 @@ export default function ExperimentalPovSection({
               className="mt-2 w-full rounded border border-cs2-border bg-cs2-bg-input px-2 py-1.5 text-xs text-cs2-text-primary outline-none focus:border-cs2-accent/50 disabled:opacity-40"
             >
               <option value={DEFAULT_RECORDING_SKYBOX}>
-                {t(rainSelected ? "record.skyboxRainDefault" : "record.skyboxDefault")}
+                {t(weatherEnvironment(selectedWeatherEffect) === "night_storm" ? "record.skyboxNightStormDefault" : weatherEnvironment(selectedWeatherEffect) === "snow" ? "record.skyboxSnowDefault" : rainSelected ? "record.skyboxRainDefault" : "record.skyboxDefault")}
               </option>
               <optgroup label={t("record.skyboxSolidColorOptions")}>
                 {solidColorSkyboxOptions.map((item) => (

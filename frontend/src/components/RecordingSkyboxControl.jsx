@@ -17,7 +17,7 @@ export default function RecordingSkyboxControl({
   recordingSkybox = "default",
   onRecordingSkyboxChange,
   checkboxDisabled = false,
-  rainSelected = false,
+  rainSelected = false, snowSelected = false, nightStormSelected = false,
   showPreview = true,
   resources = [],
   resourcesError = "",
@@ -53,7 +53,7 @@ export default function RecordingSkyboxControl({
     <SettingsRow
       testId="experimental-skybox-card"
       label={t("record.skyboxTitle")}
-      description={t(rainSelected ? "record.skyboxRainSelectable" : "settings.presetSkyboxDesc")}
+      description={t(nightStormSelected ? "record.skyboxNightStormSelectable" : snowSelected ? "record.skyboxSnowSelectable" : rainSelected ? "record.skyboxRainSelectable" : "settings.presetSkyboxDesc")}
       tooltip={t("record.skyboxSubtitle")}
       footer={selectedSkyboxPreview || resourcesError || custom ? (
         <div className="space-y-2">
@@ -81,7 +81,7 @@ export default function RecordingSkyboxControl({
         onChange={onRecordingSkyboxChange}
       >
         <option value={DEFAULT_RECORDING_SKYBOX}>
-          {t(rainSelected ? "record.skyboxRainDefault" : "record.skyboxDefault")}
+          {t(nightStormSelected ? "record.skyboxNightStormDefault" : snowSelected ? "record.skyboxSnowDefault" : rainSelected ? "record.skyboxRainDefault" : "record.skyboxDefault")}
         </option>
         <optgroup label={t("record.skyboxSolidColorOptions")}>
           {solidColor.map((item) => (

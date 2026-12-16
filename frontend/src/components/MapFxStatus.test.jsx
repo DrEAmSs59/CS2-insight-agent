@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import API from "../api/api.js";
 import { useLocaleStore } from "../i18n/localeStore.js";
+import MapAppearanceControls from "./MapAppearanceControls.jsx";
 import MapFxStatus, { MapFxProvider } from "./MapFxStatus.jsx";
 
 vi.mock("../api/api.js", () => ({ default: { get: vi.fn(), post: vi.fn() } }));
@@ -21,6 +22,17 @@ describe("Workshop pack detection", () => {
   afterEach(() => {
     vi.useRealTimers();
     useLocaleStore.getState().hydrate("zh");
+  });
+
+  it.each([false, true])("edits an old recipe with the installed pack (layered=%s)", async layered => {
+    API.get.mockResolvedValue({ data: { status: "ready", scene_layers: layered } });
+    const onWeatherChange = vi.fn();
+    render(<><MapFxStatus /><MapAppearanceControls weather="fx2.rain.wet.000" material="default"
+      onWeatherChange={onWeatherChange} /></>);
+    await screen.findByText("MapFX 工坊资源包已安装");
+    expect(!!screen.queryByText(/自由组合需更新工坊资源包/)).toBe(!layered);
+    fireEvent.change(screen.getByRole("combobox", { name: "降雨" }), { target: { value: "1" } });
+    expect(onWeatherChange).toHaveBeenCalledWith(layered ? "fx2.rain.wet.100" : "rain");
   });
 
   it("reports the local files without guessing subscription state, then rechecks on focus", async () => {

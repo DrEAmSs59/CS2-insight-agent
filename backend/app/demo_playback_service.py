@@ -390,7 +390,8 @@ class DemoPlaybackService:
                 # Apply the shared late-baseline fix to the final disposable
                 # playback copy, after alias/chroma rewrites and before launch.
                 repair_recording_baseline(copied_demo)
-                if options.enabled and options.weather_effect_id in {"snow", "blizzard"}:
+                from .mapfx_scene import snow_footsteps
+                if options.enabled and snow_footsteps(options.weather_effect_id):
                     from .mapfx_assets import resource_session
                     with resource_session():
                         apply_snow_demo_footsteps(

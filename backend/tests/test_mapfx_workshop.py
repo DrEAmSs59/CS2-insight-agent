@@ -177,7 +177,7 @@ def test_changed_subscription_and_remote_version(tmp_path, monkeypatch):
     def status():
         return dl.status(str(exe), check_updates=True)
 
-    assert status() == dict(status="ready", source="steam", manifest="111", offline=False)
+    assert status() == dict(status="ready", scene_layers=False, source="steam", manifest="111", offline=False)
     assert not (tmp_path / "appdata").exists()
     old = assets.resource_root(str(exe))
     assert (old / "weather_effects/example.bin").read_bytes() == b"payload"
@@ -187,12 +187,12 @@ def test_changed_subscription_and_remote_version(tmp_path, monkeypatch):
         assert assets.resource_root(str(exe)) == old
         write_outer(folder, body=inner_pack(b"updated data"))
         publish(folder, version=222)
-        assert status() == dict(status="ready", source="steam", manifest="222", offline=False)
+        assert status() == dict(status="ready", scene_layers=False, source="steam", manifest="222", offline=False)
         assert assets.resource_root(str(exe)) == old
     new = assets.resource_root(str(exe))
     assert new != old and (new / "weather_effects/example.bin").read_bytes() == b"updated data"
     remote = None
-    assert status() == dict(status="ready", source="steam", manifest="222", offline=True)
+    assert status() == dict(status="ready", scene_layers=False, source="steam", manifest="222", offline=True)
     assert not (tmp_path / "appdata/mapfx/active.json").exists()
 
 
