@@ -2015,6 +2015,7 @@ _OBSERVE_ALL_FORCECAMERA_COMMAND = "mp_forcecamera 0"
 def _filter_post_spec_console_lines(lines) -> list[str]:
     """从本次实际 warmup 命令中挑出需在 spec_player 后补注入的白名单项。"""
     out: list[str] = []
+    hide_radar = False
     for ln in lines:
         s = str(ln).strip()
         if not s:
@@ -2022,8 +2023,14 @@ def _filter_post_spec_console_lines(lines) -> list[str]:
         # Allow a conventional trailing semicolon on no-argument commands such
         # as `switchhandsleft;` while retaining the original command text.
         command_name = s.split(maxsplit=1)[0].rstrip(";").lower()
+        if command_name == "cl_drawhud_force_radar":
+            # Replay only the final hide, never a stale force-show or a
+            # simplified HUD setting superseded by the POV tail.
+            hide_radar = s.rstrip(";").lower().split() == ["cl_drawhud_force_radar", "-1"]
         if command_name in _POST_SPEC_COMMAND_NAMES:
             out.append(s)
+    if hide_radar:
+        out.append("cl_drawhud_force_radar -1")
     return out
 
 
@@ -2056,13 +2063,11 @@ def _apply_recording_forcecamera_policy(lines) -> list[str]:
     return [*_without_forcecamera_console_lines(lines), _OBSERVE_ALL_FORCECAMERA_COMMAND]
 
 
-def _apply_recording_xray_overhead_policy(lines) -> list[str]:
-    """Mirror the final recording X-ray/HUD settings onto native player IDs.
+def _apply_recording_hud_policy(lines) -> list[str]:
+    """Resolve player IDs and radar after saved batches and user overrides.
 
-    Ordinary recording does not run the advanced-playback overhead loop.
-    Resolve after saved batches and user warmup so stale force=1 cannot leave
-    enemy markers visible with X-ray off. POV appends its own forced commands
-    afterward and retains its teammate-only presentation.
+    Ordinary recording does not run the advanced-playback HUD loop.
+    POV appends its own radar and teammate marker settings afterward.
     """
     commands = list(lines)
     settings = {"spec_show_xray": False, "cl_draw_only_deathnotices": False}
@@ -2082,7 +2087,12 @@ def _apply_recording_xray_overhead_policy(lines) -> list[str]:
             except ValueError:
                 continue
         settings[parts[0].lower()] = enabled
-    visible = settings["spec_show_xray"] and not settings["cl_draw_only_deathnotices"]
+    simplified = settings["cl_draw_only_deathnotices"]
+    if simplified:
+        # A forced radar survives deathnotices-only mode. Normal HUD keeps
+        # the user's radar setting, and POV applies its own final override.
+        commands.append("cl_drawhud_force_radar -1")
+    visible = settings["spec_show_xray"] and not simplified
     return [*commands, f"cl_drawhud_force_teamid_overhead {1 if visible else -1}"]
 
 
@@ -3621,7 +3631,7 @@ class OBSDirector:
             lines = self._append_config_warmup_console_lines(
                 [*_RECORDING_KEYBIND_RESET_LINES, *cmds, *crosshair_commands(w.anyhud)]
             )
-            lines = _apply_recording_xray_overhead_policy(lines)
+            lines = _apply_recording_hud_policy(lines)
             return _apply_recording_forcecamera_policy(
                 _apply_recording_voice_policy(
                     lines,
@@ -3683,7 +3693,7 @@ class OBSDirector:
             lines.append("sv_grenade_trajectory_time_spectator 0")
         lines.extend(crosshair_commands(w.anyhud))
         lines = self._append_config_warmup_console_lines(lines)
-        lines = _apply_recording_xray_overhead_policy(lines)
+        lines = _apply_recording_hud_policy(lines)
         return _apply_recording_forcecamera_policy(
             _apply_recording_voice_policy(
                 lines,

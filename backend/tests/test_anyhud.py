@@ -172,6 +172,74 @@ assert.equal(cards.style.height,'300px');assert.equal(context.cardsSize[1],204);
     assert result.returncode==0,result.stderr.decode()
 
 
+def test_hidden_spectator_plate_survives_native_refresh_and_releases_its_styles():
+    script = r'''
+const vm=require('vm'), fs=require('fs'), assert=require('assert');
+const context={assert,anyConfig:{layout:{enabled:true,defaultVisible:true,
+    components:{spectator:{visible:false}}}}, $:{Schedule(){}}};
+vm.createContext(context);
+for(const file of ['geometry','components','panorama']){
+    vm.runInContext(fs.readFileSync('backend/app/anyhud_'+file+'.js','utf8'),context);
+}
+vm.runInContext(`
+function panel(id,parent,type="Panel"){
+    const p={id,paneltype:type,style:{},children:[],IsValid:()=>true,GetParent:()=>parent,
+        Children(){return this.children;},hittest:true,hittestchildren:true,
+        FindChildTraverse(key){
+            for(const child of this.children){
+                const hit=child.id===key ? child : child.FindChildTraverse(key);
+                if(hit)return hit;
+            }
+        },
+        ClearPropertyFromCode(k){delete this.style[k];},
+        actuallayoutwidth:460,actuallayoutheight:72,actualuiscale_x:1,actualuiscale_y:1,
+        GetPositionWithinWindow:()=>({x:730,y:992})};
+    if(parent)parent.children.push(p);
+    return p;
+}
+root=panel("root");root.actuallayoutwidth=1920;root.actuallayoutheight=1080;
+const center=panel("jsHudHealthArmorAmmoMore",panel("Hud",root),"CSGOHudHealthAmmoCenter");
+const plate=panel("jsHudSpecplayer__Bg",center);
+const weaponName=panel("WeaponName",plate);
+const ammo=panel("",center);panel("hud-WPN-main",ammo);
+refresh();arrange();
+assert.equal(plate.style.visibility,"collapse");
+assert.equal(weaponName.style.visibility,"collapse");
+assert.equal(ammo.style.visibility,undefined);
+assert.equal(center.style.visibility,undefined);
+plate.style.visibility="visible";
+plate.style.opacity="1";
+arrange();
+assert.equal(plate.style.visibility,"collapse");
+layout.components.spectator.visible=true;
+arrange();
+assert.equal(plate.style.visibility,undefined);
+assert.equal(weaponName.style.visibility,undefined);
+assert.equal(plate.hittest,true);
+layout.components={spectator:{visible:false},health:{visible:false},ammo:{visible:false},
+                   'bottom-decoration':{visible:false}};
+arrange();
+assert.equal(center.style.visibility,"collapse");
+layout.components.ammo.visible=true;
+arrange();
+assert.equal(center.style.visibility,undefined);
+assert.equal(ammo.style.opacity,undefined);
+assert.equal(plate.style.visibility,"collapse");
+layout.components={};layout.defaultVisible=false;
+arrange();
+assert.equal(plate.style.visibility,"collapse");
+assert.equal(center.style.visibility,"collapse");
+layout.components["spectator/WeaponName"]={visible:true};
+refresh();arrange();
+assert.equal(center.style.visibility,undefined);
+assert.equal(plate.style.visibility,undefined);
+assert.equal(weaponName.style.visibility,undefined);
+`,context);
+'''
+    result = subprocess.run(['node', '-e', script], cwd=ROOT, capture_output=True)
+    assert result.returncode == 0, result.stderr.decode()
+
+
 def test_bottom_group_translates_and_hides_cards_lines_and_emblem():
     script = r'''
 const vm=require('vm'),fs=require('fs'),assert=require('assert');
