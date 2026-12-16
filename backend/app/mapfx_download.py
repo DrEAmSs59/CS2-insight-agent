@@ -724,7 +724,7 @@ def status(cs2_path: str, *, check_updates=False):
         return job
     try:
         active = assets.installed()
-        local = "ready" if active else workshop.mapfx_status(cs2_path)
+        local, subscription = ("ready", None) if active else workshop.inspect_workshop(cs2_path)
     except assets.MapFxError:
         active, local = None, "unrecognized"
     # A newly completed real Steam subscription can recover a failed
@@ -733,7 +733,7 @@ def status(cs2_path: str, *, check_updates=False):
         return {**job, "previous_ready": local == "ready"}
     if local != "ready" or not check_updates:
         return {"status": local}
-    version = active[1] if active else assets.BASE_VERSION
+    version = active[1] if active else subscription.version
     latest = remote_version()
     return {"status": "update" if latest and latest != version else "ready",
             "source": "cache" if active else "steam", "manifest": version,

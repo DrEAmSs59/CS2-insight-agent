@@ -318,10 +318,10 @@ def test_steam_login_phase_reported_and_real_subscription_recovers(monkeypatch):
 
     monkeypatch.setattr(dl, "run_install", offline)
     monkeypatch.setattr(assets, "installed", lambda: None)
-    monkeypatch.setattr(dl.workshop, "mapfx_status", lambda _: "missing")
+    monkeypatch.setattr(dl.workshop, "inspect_workshop", lambda _: ("missing", None))
     dl._worker()
     assert dl.status("") == {"status": "failed", "reason": "signin", "previous_ready": False}
-    monkeypatch.setattr(dl.workshop, "mapfx_status", lambda _: "ready")
+    monkeypatch.setattr(dl.workshop, "inspect_workshop", lambda _: ("ready", SimpleNamespace(version="111")))
     assert dl.status("") == {"status": "ready"}
 
 
@@ -617,3 +617,134 @@ def test_mainland_rejects_unconfirmed_or_switched_host(tmp_path):
     (logs / "content_log.txt").write_text(selected + selected.replace(host, "other.example.org"))
     with pytest.raises(dl._SteamFailure, match="unexpected content server"):
         dl._check_content_host(tmp_path, host)
+
+
+def test_update_retires_only_unreferenced_app_packs(tmp_path, monkeypatch):
+    monkeypatch.setattr(assets, "_unpack", fake_extract)
+    assets.install(tmp_path, "111", lambda *_: None)
+    old, _ = assets.installed()
+    store = old.parent
+    for name in ["steam-partial", "subscribed-123", "pack-user", "pack-" + "a" * 32]:
+        other = store / name
+        other.mkdir()
+        (other / "keep.txt").write_text("user")
+    # The active version still serves as a rollback point if publication fails.
+    replace = Path.replace
+    with monkeypatch.context() as ctx:
+        def reject_pointer(path, dest):
+            if dest == store / "active.json":
+                raise PermissionError("pointer is locked")
+            return replace(path, dest)
+        ctx.setattr(Path, "replace", reject_pointer)
+        with pytest.raises(PermissionError):
+            assets.install(tmp_path, "222", lambda *_: None, store=store)
+    assert assets.installed(force=True) == (old, "111")
+    assert not list(store.glob("staging-*")) and not list(store.glob("pack-*.json"))
+    assets.install(tmp_path, "222", lambda *_: None, store=store)
+    assert not old.exists()
+    assert assets.installed(force=True)[1] == "222"
+    assert len(list(store.glob("*/keep.txt"))) == 4
+
+
+def test_active_reader_pins_version_across_update_and_startup_retries(tmp_path, monkeypatch):
+    monkeypatch.setattr(assets, "_unpack", fake_extract)
+    assets.install(tmp_path, "111", lambda *_: None)
+    with assets.resource_session():
+        old = assets.resource_root("")
+        assets.install(tmp_path, "222", lambda *_: None)
+        assert assets.installed(force=True)[1] == "222"
+        with assets.resource_session():
+            assert assets.resource_root("") == old
+            assert (old / "weather_effects/example.vpk").read_bytes() == b"data"
+        assets.cleanup_obsolete()
+        assert (old / "index.json").is_file()
+    current = assets.resource_root("")
+    assert current != old
+    assets.cleanup_obsolete()
+    assert not old.exists()
+    assert assets.installed(force=True) == (current, "222")
+
+
+def test_cleanup_recovers_from_locked_file_and_never_uses_bad_pointer(tmp_path, monkeypatch):
+    monkeypatch.setattr(assets, "_unpack", fake_extract)
+    assets.install(tmp_path, "111", lambda *_: None)
+    old = assets.resource_root("")
+    unlink = Path.unlink
+    with monkeypatch.context() as ctx:
+        def lock_file(path, *args, **kwargs):
+            if path == old / "weather_effects/example.vpk":
+                raise PermissionError("busy")
+            return unlink(path, *args, **kwargs)
+        ctx.setattr(Path, "unlink", lock_file)
+        assets.install(tmp_path, "222", lambda *_: None)
+    current, version = assets.installed(force=True)
+    assert version == "222" and (old / ".retired-index.json").exists()
+    pointer = current.parent / "active.json"
+    good = pointer.read_bytes()
+    pointer.write_bytes(b"broken")
+    assets.cleanup_obsolete()
+    assert old.is_dir() and current.is_dir()
+    pointer.write_bytes(good)
+    assets.cleanup_obsolete()
+    assert not old.exists() and assets.installed(force=True) == (current, "222")
+
+
+def test_cleanup_does_not_remove_packs_with_foreign_data_or_pending_publication(tmp_path, monkeypatch):
+    monkeypatch.setattr(assets, "_unpack", fake_extract)
+    assets.install(tmp_path, "111", lambda *_: None)
+    old = assets.resource_root("")
+    (old / "extra.txt").write_text("keep")
+    (old / "personal").mkdir()
+    assets.install(tmp_path, "222", lambda *_: None)
+    pending = assets.resource_root("")
+    pending.with_suffix(".json").write_text("in progress")
+    assets.install(tmp_path, "333", lambda *_: None)
+    assert assets.installed(force=True)[1] == "333"
+    assert (old / "extra.txt").read_text() == "keep"
+    (old / "extra.txt").unlink()
+    assets.cleanup_obsolete()
+    assert (old / "personal").is_dir()
+    for pack in (old, pending):
+        assert (pack / "index.json").is_file()
+        assert (pack / "weather_effects/example.vpk").is_file()
+
+
+def test_corrupt_active_payload_defers_cleanup_until_reverified(tmp_path, monkeypatch):
+    monkeypatch.setattr(assets, "_unpack", fake_extract)
+    assets.install(tmp_path, "111", lambda *_: None)
+    with assets.resource_session():
+        old = assets.resource_root("")
+        assets.install(tmp_path, "222", lambda *_: None)
+    current, _ = assets.installed()
+    damaged = current / "weather_effects/example.vpk"
+    damaged.write_bytes(b"oops")
+    assets.cleanup_obsolete()
+    assert (old / "index.json").is_file()
+    damaged.write_bytes(b"data")
+    assets.cleanup_obsolete()
+    assert not old.exists()
+    assert assets.installed(force=True) == (current, "222")
+
+
+def test_cleanup_does_not_follow_linked_pack(tmp_path, monkeypatch):
+    monkeypatch.setattr(assets, "_unpack", fake_extract)
+    assets.install(tmp_path, "111", lambda *_: None)
+    current, _ = assets.installed()
+    outside = tmp_path / "other"
+    outside.mkdir()
+    fake_extract(tmp_path, outside, "111", None)
+    link = current.parent / ("pack-" + "a" * 32)
+    if os.name == "nt":
+        import _winapi
+        _winapi.CreateJunction(str(outside), str(link))
+    else:
+        link.symlink_to(outside, target_is_directory=True)
+    try:
+        assets.cleanup_obsolete()
+        assert (outside / "index.json").is_file()
+        assert (link / "weather_effects/example.vpk").read_bytes() == b"data"
+    finally:
+        if link.is_junction():
+            link.rmdir()
+        else:
+            link.unlink()

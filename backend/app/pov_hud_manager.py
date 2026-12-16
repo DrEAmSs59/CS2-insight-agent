@@ -1000,7 +1000,9 @@ class PovHudManager:
         weather_effect_id: str = DEFAULT_WEATHER_EFFECT_ID,
         anyhud_layout: Optional[dict] = None,
     ) -> Optional[DemoVoiceHudBuild]:
-        with ExitStack() as staging_stack:
+        from .mapfx_assets import resource_session
+
+        with resource_session(), ExitStack() as staging_stack:
             return self._install_impl(
                 map_name,
                 demo_path=demo_path,

@@ -2459,16 +2459,18 @@ class OBSDirector:
         csgo_dir = game_root / "csgo"
         dest_name = f"_insight_{uuid.uuid4().hex}.dem"
         dest = csgo_dir / dest_name
-        snow_assets = None
-        if getattr(warmup, "weather_effect_id", "default") in {"snow", "blizzard"}:
-            from .pov_hud_manager import PovHudManager
-            snow_assets = PovHudManager(self).get_weather_effect_assets_dir("snow")
-        chroma_report = _prepare_recording_playback_demo_copy(
-            demo_abs,
-            dest,
-            chroma_demo_map_name=chroma_demo_map_name,
-            snow_assets=snow_assets,
-        )
+        from .mapfx_assets import resource_session
+        with resource_session():
+            snow_assets = None
+            if getattr(warmup, "weather_effect_id", "default") in {"snow", "blizzard"}:
+                from .pov_hud_manager import PovHudManager
+                snow_assets = PovHudManager(self).get_weather_effect_assets_dir("snow")
+            chroma_report = _prepare_recording_playback_demo_copy(
+                demo_abs,
+                dest,
+                chroma_demo_map_name=chroma_demo_map_name,
+                snow_assets=snow_assets,
+            )
         if chroma_report is not None:
             logger.info(
                 "[RecordingV3][CHROMA] disposable Demo ready: map=%s "

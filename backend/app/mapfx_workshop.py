@@ -1,18 +1,24 @@
-"""Read-only MapFX detection in the Steam library of the configured CS2 executable."""
-
+"""Read-only detection and validation of the MapFX item in the configured Steam library."""
 from __future__ import annotations
 
 import hashlib
+import json
+import re
+import zlib
+from dataclasses import dataclass
 from functools import lru_cache
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from . import chroma_skybox_child as vpk
+from .env_utils import _steam_install_from_registry
+from .mapfx_manifest import ITEM_ID, IncompleteWorkshop, installed_manifest, verify_download
 
-ITEM_ID = "3856473030"
 PACK_ENTRY = "materials/map_visual_effects.vpk"
-# Identity of the inner pack, independent of how Steam splits the outer VPK.
-PACK_BYTES = 287_171_795
-PACK_SHA256 = "5f1a93b60a4a1a024b8a08bf7ce8adc9cb3468209262beac08ebc028d4bf7aee"
+ROOTS = {"chroma_main_maps", "chroma_skybox_children", "map_materials", "weather_effects"}
+
+
+class MapFxError(RuntimeError):
+    pass
 
 
 def _workshop_folder(cs2_path: str) -> Path | None:
@@ -31,59 +37,161 @@ def _identity(path: Path) -> tuple[int, int, int, int]:
     return stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
 
 
+def _asset_path(root: Path, key: str) -> Path:
+    rel = PurePosixPath(key)
+    if (not re.fullmatch(r"[a-z0-9_./-]+", key) or rel.as_posix() != key
+            or len(rel.parts) < 2 or rel.parts[0] not in ROOTS
+            or any(part.endswith(".") or Path(part).is_reserved() for part in rel.parts)
+            or rel.suffix not in {".json", ".vpk", ".zip", ".xz", ".bin", ".vtex_c", ".vpcf_c",
+                                  ".vmdl_c", ".vents_c", ".vmat_c", ".vpost_c", ".delta"}):
+        raise MapFxError("Invalid MapFX resource path")
+    return root.joinpath(*rel.parts)
+
+
+def _catalog(raw: bytes) -> dict:
+    index = json.loads(raw)
+    if (not isinstance(index, dict) or str(index["app_id"]) != "730" or index["resource_root"] != "mapfx"
+            or str(index["schema_version"]) != "1" or not isinstance(index["files"], dict)
+            or not 1 <= len(index["files"]) <= 10000):
+        raise MapFxError("Unsupported MapFX index")
+    files = index["files"]
+    if {name.split("/")[0] for name in files} != ROOTS:
+        raise MapFxError("Incomplete MapFX index")
+    if any(not isinstance(spec, dict) or type(spec.get("bytes")) is not int or spec["bytes"] < 0
+           or not isinstance(spec.get("sha256"), str) or not re.fullmatch("[0-9a-f]{64}", spec["sha256"])
+           for spec in files.values()):
+        raise MapFxError("Invalid MapFX file metadata")
+    if sum(spec["bytes"] for spec in files.values()) > 1024**3:
+        raise MapFxError("MapFX resources are too large")
+    return files
+
+
+class _PayloadReader:
+    """Read the inner VPK in place, including any prefix held in the outer tree."""
+
+    def __init__(self, stream, offset, entry):
+        self.stream = stream
+        self.offset = offset
+        self.prefix = entry.preload
+        self.size = len(self.prefix) + entry.length
+        self.pos = 0
+
+    def seek(self, pos):
+        if not 0 <= pos <= self.size:
+            raise MapFxError("Invalid MapFX offset")
+        self.pos = pos
+
+    def read(self, size):
+        if self.pos + size > self.size:
+            raise MapFxError("Truncated MapFX payload")
+        data = self.prefix[self.pos:self.pos + size]
+        if len(data) < size:
+            self.stream.seek(self.offset + self.pos + len(data) - len(self.prefix))
+            data += self.stream.read(size - len(data))
+            if len(data) != size:
+                raise MapFxError("Incomplete MapFX volume")
+        self.pos += size
+        return data
+
+
+def read_pack(directory: Path, stage: Path | None = None, progress=None) -> str:
+    """Use identical validation for detection, temporary playback and permanent installs."""
+    with directory.open("rb") as stream:
+        if vpk._read_header(stream, file_size=directory.stat().st_size).tree_size > 4 * 1024**2:
+            raise MapFxError("Oversized Workshop directory")
+    header, _, outer = vpk._open_package(directory)
+    entry = outer[PACK_ENTRY]
+    inline = entry.archive_index == vpk._INLINE_ARCHIVE_INDEX
+    source = directory if inline else directory.with_name(f"{ITEM_ID}_{entry.archive_index:03d}.vpk")
+    with source.open("rb") as stream:
+        reader = _PayloadReader(stream, entry.offset + (header.data_start if inline else 0), entry)
+        if reader.size > 1024**3:
+            raise MapFxError("MapFX package is too large")
+        crc = 0
+        while reader.pos < reader.size:
+            crc = zlib.crc32(reader.read(min(1024**2, reader.size - reader.pos)), crc)
+        if crc != entry.crc32:
+            raise MapFxError("MapFX payload checksum mismatch")
+        reader.seek(0)
+        header = vpk._read_header(reader, file_size=reader.size)
+        if header.tree_size > 4 * 1024**2:
+            raise MapFxError("Oversized MapFX directory")
+        entries = vpk._parse_tree(reader.read(header.tree_size))
+        if any(e.archive_index != vpk._INLINE_ARCHIVE_INDEX or e.offset + e.length > header.data_size
+               for e in entries.values()):
+            raise MapFxError("Invalid MapFX data extent")
+        index_entry = entries["mapfx/index.json"]
+        if index_entry.length > 8 * 1024**2:
+            raise MapFxError("Oversized MapFX index")
+        raw = vpk._read_inline_entry(reader, header, index_entry)
+        files = _catalog(raw)
+        if set(entries) != {"addoninfo.txt", "mapfx/index.json"} | {"mapfx/" + k for k in files}:
+            raise MapFxError("MapFX index mismatch")
+        for i, (key, spec) in enumerate(files.items(), 1):
+            path = _asset_path(stage if stage is not None else Path(), key)
+            item = entries["mapfx/" + key]
+            if item.length + item.preload_size != spec["bytes"] or item.length > 256 * 1024**2:
+                raise MapFxError("Invalid MapFX resource size")
+            data = vpk._read_inline_entry(reader, header, item)
+            if hashlib.sha256(data).hexdigest() != spec["sha256"]:
+                raise MapFxError("MapFX resource checksum mismatch")
+            if stage is not None:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with path.open("xb") as out:
+                    out.write(data)
+            if progress:
+                progress("extracting", int(100 * i / len(files)))
+    if stage is not None:
+        (stage / "index.json").write_bytes(raw)
+    return hashlib.sha256(raw).hexdigest()
+
+
+@dataclass(frozen=True)
+class WorkshopCopy:
+    index: Path
+    version: str
+    steam_root: Path | None
+    signature: tuple
+
+
+def _snapshot(folder: Path, steam_root: Path | None) -> WorkshopCopy:
+    version, manifest = installed_manifest(folder.parents[4], steam_root)
+    files = sorted(folder.iterdir())
+    if len(files) > 1002:
+        raise MapFxError("Too many Workshop files")
+    signature = tuple((path, _identity(path)) for path in [manifest, *files])
+    return WorkshopCopy(folder / f"{ITEM_ID}_dir.vpk", version, steam_root, signature)
+
+
 @lru_cache(maxsize=4)
-def _pack_digest(
-    path: Path, identity: tuple[int, int, int, int], offset: int, length: int, preload: bytes
-) -> str:
-    """Cache only completed reads, never the status of a directory or a partial download."""
-    digest = hashlib.sha256(preload)
-    with path.open("rb") as stream:
-        stream.seek(offset)
-        while length:
-            block = stream.read(min(length, 1024 * 1024))
-            if not block:
-                raise EOFError
-            digest.update(block)
-            length -= len(block)
-    if _identity(path) != identity:
-        raise EOFError
-    return digest.hexdigest()
+def _verify_copy(copy: WorkshopCopy):
+    # Cache only successful checks, including the identity of every volume and the manifest.
+    folder = copy.index.parent
+    verify_download(folder.parents[4], copy.version, lambda *_: None, steam_root=copy.steam_root)
+    read_pack(copy.index)
+    if _snapshot(folder, copy.steam_root) != copy:
+        raise MapFxError("Workshop files changed during verification")
 
 
-def mapfx_status(cs2_path: str) -> str:
-    """Reports local file state only. No Steam login, subscription or game launch."""
+def inspect_workshop(cs2_path: str) -> tuple[str, WorkshopCopy | None]:
     try:
         folder = _workshop_folder(cs2_path)
         if folder is None:
-            return "invalid_path"
-        index = folder / f"{ITEM_ID}_dir.vpk"
-        if not index.exists():
-            return "incomplete" if folder.is_dir() else "missing"
-
-        before = _identity(index)
-        # Bound index parsing, not the data section of a single-file package.
-        if before[1] > 4 * 1024 * 1024:
-            with index.open("rb") as stream:
-                if vpk._read_header(stream, file_size=before[1]).tree_size > 4 * 1024 * 1024:
-                    return "unrecognized"
-        header, _, entries = vpk._open_package(index)
-        entry = entries.get(PACK_ENTRY)
-        if entry is None or entry.preload_size + entry.length != PACK_BYTES:
-            return "unrecognized"
-        if entry.archive_index == vpk._INLINE_ARCHIVE_INDEX:
-            volume = index
-            offset = header.data_start + entry.offset
-        else:
-            volume = folder / f"{ITEM_ID}_{entry.archive_index:03d}.vpk"
-            offset = entry.offset
-        identity = _identity(volume)
-        if offset + entry.length > identity[1]:
-            return "incomplete"
-        digest = _pack_digest(volume, identity, offset, entry.length, entry.preload)
-        if _identity(index) != before:
-            return "incomplete"
-        return "ready" if digest == PACK_SHA256 else "unrecognized"
-    except (FileNotFoundError, EOFError, vpk.ChromaSkyboxChildError):
-        return "incomplete"
+            return "invalid_path", None
+        if not folder.is_dir():
+            return "missing", None
+        if not (folder / f"{ITEM_ID}_dir.vpk").is_file():
+            return "incomplete", None
+        copy = _snapshot(folder, _steam_install_from_registry())
+        _verify_copy(copy)
+        return "ready", copy
+    except (IncompleteWorkshop, FileNotFoundError, NotADirectoryError, EOFError, vpk.ChromaSkyboxChildError):
+        return "incomplete", None
+    except (ValueError, KeyError, TypeError, RecursionError, MapFxError):
+        return "unrecognized", None
     except OSError:
-        return "error"
+        return "error", None
+
+
+def mapfx_status(cs2_path: str) -> str:
+    return inspect_workshop(cs2_path)[0]

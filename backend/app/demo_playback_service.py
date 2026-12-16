@@ -391,9 +391,11 @@ class DemoPlaybackService:
                 # playback copy, after alias/chroma rewrites and before launch.
                 repair_recording_baseline(copied_demo)
                 if options.enabled and options.weather_effect_id in {"snow", "blizzard"}:
-                    apply_snow_demo_footsteps(
-                        copied_demo, assets_dir=pov_manager.get_weather_effect_assets_dir("snow")
-                    )
+                    from .mapfx_assets import resource_session
+                    with resource_session():
+                        apply_snow_demo_footsteps(
+                            copied_demo, assets_dir=pov_manager.get_weather_effect_assets_dir("snow")
+                        )
                 logger.info(
                     "Direct playback compatibility ready: cached=%s outcome=%s "
                     "removed_type138=%d removed_win_panel=%d "

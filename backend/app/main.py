@@ -163,6 +163,8 @@ async def lifespan(_: FastAPI):
     for _msg in try_restore_stale_pov_on_startup(cfg):
         if _msg:
             logger.info("POV startup: %s", _msg)
+    from .mapfx_assets import cleanup_obsolete
+    await asyncio.to_thread(cleanup_obsolete)
     try:
         yield
     finally:

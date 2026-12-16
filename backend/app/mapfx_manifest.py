@@ -6,7 +6,11 @@ import re
 import struct
 from pathlib import Path
 
-from .mapfx_workshop import ITEM_ID
+ITEM_ID = "3856473030"
+
+
+class IncompleteWorkshop(ValueError):
+    """Files are missing or not yet at the sizes declared by Steam."""
 
 
 def _varint(data: bytes, pos: int) -> tuple[int, int]:
@@ -65,6 +69,8 @@ def _file_list(data: bytes, version: str):
         if field != 1 or not isinstance(body, bytes):
             raise ValueError("Invalid file mapping")
         row = dict(_fields(body))
+        if not isinstance(row.get(1), bytes):
+            raise ValueError("Invalid manifest filename")
         name = row[1].decode("ascii")
         if (name in files or not re.fullmatch(rf"(?:{ITEM_ID}_(?:dir|\d{{3}})\.vpk|publish_data\.txt)", name)
                 or not isinstance(row[2], int) or not isinstance(row[5], bytes) or len(row[5]) != 20):
@@ -92,30 +98,43 @@ def _installed_version(acf: str) -> str:
     raise ValueError("Steam did not install this Workshop item")
 
 
-def verify_download(client: Path, expected: str | None, progress, *, steam_root: Path | None = None) -> tuple[Path, str]:
+def installed_manifest(client: Path, steam_root: Path | None) -> tuple[str, Path]:
     workshop = client / "steamapps/workshop"
     acf = workshop / "appworkshop_730.acf"
     if acf.stat().st_size > 8 * 1024**2:
         raise ValueError("Oversized Workshop library index")
     version = _installed_version(acf.read_text(encoding="utf-8"))
-    if expected and expected != version:
-        raise ValueError("Steam did not install the requested version")
     relative = Path("depotcache") / f"730_{version}.manifest"
     manifest = (steam_root or client) / relative
     if steam_root and not manifest.is_file():
         manifest = client / relative
     if manifest.stat().st_size > 8 * 1024**2:
         raise ValueError("Oversized Steam manifest")
+    return version, manifest
+
+
+def verify_download(client: Path, expected: str | None, progress, *, steam_root: Path | None = None) -> tuple[Path, str]:
+    version, manifest = installed_manifest(client, steam_root)
+    if expected and expected != version:
+        raise ValueError("Steam did not install the requested version")
     files = _file_list(manifest.read_bytes(), version)
+    workshop = client / "steamapps/workshop"
     folder = workshop / "content/730" / ITEM_ID
-    if {p.name for p in folder.iterdir()} != files.keys():
+    present = {p.name for p in folder.iterdir()}
+    if present < files.keys():
+        raise IncompleteWorkshop("Missing Workshop file")
+    if present != files.keys():
         raise ValueError("Unexpected Workshop contents")
     total = sum(size for size, _ in files.values())
-    done = 0
-    for name, (size, expected_hash) in files.items():
+    if not total or total > 2 * 1024**3:
+        raise ValueError("Invalid Workshop download size")
+    for name, (size, _) in files.items():
         path = folder / name
         if not path.is_file() or path.is_symlink() or path.stat().st_size != size:
-            raise ValueError("Incomplete Workshop file")
+            raise IncompleteWorkshop("Incomplete Workshop file")
+    done = 0
+    for name, (_, expected_hash) in files.items():
+        path = folder / name
         digest = hashlib.sha1()
         with path.open("rb") as stream:
             while chunk := stream.read(1024**2):

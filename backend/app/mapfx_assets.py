@@ -4,6 +4,7 @@ from __future__ import annotations
 import errno
 import hashlib
 import json
+import logging
 import os
 import re
 import shutil
@@ -11,22 +12,19 @@ import tempfile
 import threading
 import time
 import uuid
-import zlib
-from pathlib import Path, PurePosixPath
+from contextlib import contextmanager
+from pathlib import Path
 
-from . import chroma_skybox_child as vpk
 from . import mapfx_workshop as fx
 from .env_utils import get_bundle_data_dir, get_data_dir
+from .mapfx_workshop import MapFxError, ROOTS, _asset_path, _catalog
 
-BASE_VERSION = "962468980372363211"
-ROOTS = {"chroma_main_maps", "chroma_skybox_children", "map_materials", "weather_effects"}
+logger = logging.getLogger(__name__)
 _lock = threading.RLock()
 _checked = None
 _steam_session = None
-
-
-class MapFxError(RuntimeError):
-    pass
+_readers = threading.local()
+_PACK = re.compile(r"pack-[0-9a-f]{32}")
 
 
 def _check_writable(root: Path) -> None:
@@ -60,82 +58,10 @@ def storage() -> Path:
         return fallback
 
 
-def _asset_path(root: Path, key: str) -> Path:
-    rel = PurePosixPath(key)
-    if (not re.fullmatch(r"[a-z0-9_./-]+", key) or rel.as_posix() != key
-            or len(rel.parts) < 2 or rel.parts[0] not in ROOTS
-            or any(part.endswith(".") or Path(part).is_reserved() for part in rel.parts)
-            or rel.suffix not in {".json", ".vpk", ".zip", ".xz", ".bin", ".vtex_c", ".vpcf_c",
-                                  ".vmdl_c", ".vents_c", ".vmat_c", ".vpost_c", ".delta"}):
-        raise MapFxError("Invalid MapFX resource path")
-    return root.joinpath(*rel.parts)
-
-
-def _catalog(raw: bytes) -> dict:
-    index = json.loads(raw)
-    if (str(index["app_id"]) != "730" or index["resource_root"] != "mapfx"
-            or str(index["schema_version"]) != "1" or not isinstance(index["files"], dict)
-            or not 1 <= len(index["files"]) <= 10000):
-        raise MapFxError("Unsupported MapFX index")
-    files = index["files"]
-    if {name.split("/")[0] for name in files} != ROOTS:
-        raise MapFxError("Incomplete MapFX index")
-    if sum(spec["bytes"] for spec in files.values()) > 1024**3:
-        raise MapFxError("MapFX resources are too large")
-    return files
-
-
 def _unpack(directory: Path, stage: Path, version: str, progress) -> str:
-    """The outer volume is streamed. Only verified inline resources may be created."""
-    header, _, entries = vpk._open_package(directory)
-    entry = entries[fx.PACK_ENTRY]
-    inline = entry.archive_index == vpk._INLINE_ARCHIVE_INDEX
-    source = directory if inline else directory.with_name(f"{fx.ITEM_ID}_{entry.archive_index:03d}.vpk")
-    if entry.length + entry.preload_size > 1024**3:
-        raise MapFxError("MapFX package is too large")
-    inner = stage / "mapfx.vpk"
-    digest = hashlib.sha256(entry.preload)
-    crc = zlib.crc32(entry.preload)
-    with source.open("rb") as reader, inner.open("xb") as writer:
-        reader.seek(entry.offset + (header.data_start if inline else 0))
-        writer.write(entry.preload)
-        remaining = entry.length
-        while remaining:
-            chunk = reader.read(min(remaining, 1024**2))
-            if not chunk:
-                raise MapFxError("Incomplete MapFX volume")
-            digest.update(chunk)
-            crc = zlib.crc32(chunk, crc)
-            writer.write(chunk)
-            remaining -= len(chunk)
-    if crc != entry.crc32 or (version == BASE_VERSION and digest.hexdigest() != fx.PACK_SHA256):
-        raise MapFxError("MapFX payload checksum mismatch")
-    with inner.open("rb") as reader:
-        if vpk._read_header(reader, file_size=inner.stat().st_size).tree_size > 4 * 1024**2:
-            raise MapFxError("Oversized MapFX directory")
-        header, _, entries = vpk._open_package(inner)
-        index_entry = entries["mapfx/index.json"]
-        if index_entry.length > 8 * 1024**2:
-            raise MapFxError("Oversized MapFX index")
-        raw = vpk._read_inline_entry(reader, header, index_entry)
-        files = _catalog(raw)
-        if set(entries) != {"addoninfo.txt", "mapfx/index.json"} | {"mapfx/" + k for k in files}:
-            raise MapFxError("MapFX index mismatch")
-        for i, (key, spec) in enumerate(files.items(), 1):
-            path = _asset_path(stage, key)
-            item = entries["mapfx/" + key]
-            if item.length + item.preload_size != spec["bytes"] or item.length > 256 * 1024**2:
-                raise MapFxError("Invalid MapFX resource size")
-            data = vpk._read_inline_entry(reader, header, item)
-            if hashlib.sha256(data).hexdigest() != spec["sha256"]:
-                raise MapFxError("MapFX resource checksum mismatch")
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with path.open("xb") as out:
-                out.write(data)
-            progress("extracting", int(100 * i / len(files)))
-    inner.unlink()
-    (stage / "index.json").write_bytes(raw)
-    return hashlib.sha256(raw).hexdigest()
+    if not re.fullmatch(r"[1-9]\d{0,19}", version):
+        raise MapFxError("Invalid MapFX manifest")
+    return fx.read_pack(directory, stage, progress)
 
 
 def _verify(root: Path, checksum: str) -> None:
@@ -155,7 +81,7 @@ def _read_install(pointer: Path, force: bool) -> tuple[Path, str]:
     global _checked
     raw = pointer.read_bytes()
     data = json.loads(raw)
-    if not re.fullmatch(r"pack-[0-9a-f]{32}", data["directory"]) or not re.fullmatch(
+    if not _PACK.fullmatch(data["directory"]) or not re.fullmatch(
             r"[1-9]\d{0,19}", data["manifest"]):
         raise MapFxError("Invalid MapFX version")
     root = pointer.parent / data["directory"]
@@ -185,19 +111,127 @@ def installed(*, force=False) -> tuple[Path, str] | None:
         for _, pointer in sorted(candidates, key=lambda item: item[0], reverse=True):
             try:
                 return _read_install(pointer, force)
-            except (OSError, ValueError, KeyError, TypeError, MapFxError) as exc:
+            except (OSError, ValueError, KeyError, TypeError, RecursionError, MapFxError) as exc:
                 error = exc
         if error is not None:
             raise MapFxError("MapFX 工坊资源包损坏，请在地图材质设置中修复。") from error
         return None
 
 
+@contextmanager
+def resource_session():
+    """Keep one version available for the whole synchronous resource-consuming operation."""
+    if getattr(_readers, "current", None) is not None:
+        yield
+        return
+    session = _readers.current = {}
+    try:
+        yield
+    finally:
+        del _readers.current
+        if "index" in session:
+            session["index"].close()
+
+
+def _pin(root: Path):
+    # Windows readers open without FILE_SHARE_DELETE. Renaming the index to
+    # retire the pack therefore fails until all readers (including other processes) exit.
+    handle = (root / "index.json").open("rb")
+    if os.name != "nt":
+        import fcntl
+        try:
+            fcntl.flock(handle, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except OSError:
+            handle.close()
+            raise
+    return handle
+
+
+def _retire(index: Path, marker: Path) -> None:
+    if os.name == "nt":
+        index.rename(marker)
+    else:
+        import fcntl
+        with index.open("rb") as guard:
+            fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            index.rename(marker)
+
+
+def _remove_obsolete(root: Path) -> None:
+    """Remove only catalogued files from an app-created pack. Never follow user links."""
+    if root.is_symlink() or root.is_junction() or not root.is_dir():
+        return
+    index = root / "index.json"
+    marker = root / ".retired-index.json"
+    catalog = marker if marker.exists() else index
+    if catalog.is_symlink() or not catalog.is_file() or catalog.stat().st_size > 8 * 1024**2:
+        return
+    files = _catalog(catalog.read_bytes())
+    expected = {_asset_path(root, name) for name in files}
+    # Leave unexpected files, links and their enclosing packs completely alone.
+    allowed_dirs = {parent for item in expected for parent in item.relative_to(root).parents}
+    paths = []
+    directories = []
+    for base, dirs, names in root.walk(on_error=_raise_walk_error):
+        for name in dirs:
+            child = base / name
+            if child.relative_to(root) not in allowed_dirs or child.is_symlink() or child.is_junction():
+                return
+            directories.append(child)
+        for name in names:
+            child = base / name
+            if child == catalog:
+                continue
+            if child not in expected or child.is_symlink() or not child.is_file():
+                return
+            paths.append(child)
+    if catalog == index:
+        _retire(index, marker)
+    # Leave the marker in place on a sharing violation so the next startup can retry.
+    for path in paths:
+        path.unlink()
+    for directory in reversed(directories):
+        directory.rmdir()
+    marker.unlink()
+    root.rmdir()
+
+
+def _raise_walk_error(error):
+    raise error
+
+
+def cleanup_obsolete(store: Path | None = None) -> None:
+    """Best effort only. A shared fallback store may have a separate active version."""
+    stores = [store] if store is not None else {get_bundle_data_dir() / "mapfx", get_data_dir() / "mapfx"}
+    for parent in stores:
+        try:
+            pointer = parent / "active.json"
+            if parent.is_symlink() or parent.is_junction() or pointer.is_symlink() or not pointer.is_file():
+                continue
+            with _lock:
+                # New pack names are unique. Ignore a writer between staging rename and publication.
+                candidates = [p for p in parent.iterdir() if _PACK.fullmatch(p.name)
+                              and not p.with_suffix(".json").exists()]
+                if len(candidates) < 2:
+                    continue
+                active, _ = _read_install(pointer, force=True)
+                for path in candidates:
+                    if path != active:
+                        try:
+                            _remove_obsolete(path)
+                        except (OSError, ValueError, TypeError, KeyError, RecursionError, MapFxError) as exc:
+                            logger.info("Deferred obsolete MapFX cleanup for %s: %s", path.name, exc)
+        except (OSError, ValueError, TypeError, KeyError, RecursionError, MapFxError) as exc:
+            logger.info("Skipping MapFX cleanup without verified active pack: %s", exc)
+
+
 def install(directory: Path, version: str, progress, *, store: Path | None = None) -> None:
     """Publish one pointer only after all files pass. Active sessions keep their old paths."""
+    global _steam_session
     parent = store if store is not None else storage()
     parent.mkdir(parents=True, exist_ok=True)
     name = "pack-" + uuid.uuid4().hex
-    stage = parent / name
+    stage = parent / ("staging-" + name)
     stage.mkdir()
     pending = parent / (name + ".json")
     try:
@@ -207,29 +241,49 @@ def install(directory: Path, version: str, progress, *, store: Path | None = Non
         pending.write_text(json.dumps({"directory": name, "manifest": version, "index_sha256": checksum}),
                            encoding="utf-8")
         with _lock:
+            stage = stage.rename(parent / name)
             pending.replace(parent / "active.json")
+            # Readers keep their own reference until the current operation finishes.
+            _steam_session = None
     except BaseException:
-        pending.unlink(missing_ok=True)
         shutil.rmtree(stage, ignore_errors=True)
+        pending.unlink(missing_ok=True)
         raise
+    cleanup_obsolete(parent)
 
 
 def resource_root(cs2_path: str) -> Path:
     """A subscribed retail copy is read-only. Never extract into the game directory."""
     global _steam_session
+    session = getattr(_readers, "current", None)
+    if session is not None and "root" in session:
+        return session["root"]
     with _lock:
         active = installed()
         if active:
-            return active[0]
-        folder = fx._workshop_folder(cs2_path)
-        if folder and fx.mapfx_status(cs2_path) == "ready":
-            if _steam_session is None or _steam_session[0] != folder:
-                temp = tempfile.TemporaryDirectory(dir=storage(), prefix="subscribed-")
+            root = active[0]
+            if session is not None:
                 try:
-                    _unpack(folder / f"{fx.ITEM_ID}_dir.vpk", Path(temp.name), BASE_VERSION, lambda *_: None)
+                    session["index"] = _pin(root)
+                except OSError as exc:
+                    raise MapFxError("地图特效资源正在更新，请重试。") from exc
+        else:
+            _, copy = fx.inspect_workshop(cs2_path)
+            if copy is None:
+                raise MapFxError("请先在地图材质设置中下载或修复 MapFX 工坊资源包。")
+            if _steam_session is None or _steam_session[0] != copy:
+                temp = tempfile.TemporaryDirectory(dir=storage(), prefix="subscribed-", ignore_cleanup_errors=True)
+                try:
+                    fx.read_pack(copy.index, Path(temp.name))
+                    if fx.inspect_workshop(cs2_path)[1] != copy:
+                        raise MapFxError("Workshop changed during extraction")
                 except Exception as exc:
                     temp.cleanup()
                     raise MapFxError("MapFX 工坊资源包解压失败，请重新下载。") from exc
-                _steam_session = folder, temp
-            return Path(_steam_session[1].name)
-        raise MapFxError("请先在地图材质设置中下载 MapFX 工坊资源包。")
+                _steam_session = copy, temp
+            if session is not None:
+                session["subscription"] = _steam_session
+            root = Path(_steam_session[1].name)
+        if session is not None:
+            session["root"] = root
+        return root
