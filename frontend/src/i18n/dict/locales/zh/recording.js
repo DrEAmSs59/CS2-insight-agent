@@ -128,6 +128,7 @@ export default {
   "record.preview.preparing": "正在准备镜头预览…",
   "record.preview.retry": "重试",
   "record.preview.skyTitle": "天空盒预览 · {name}",
+  "record.preview.inGameSky": "{name} 天空盒的 CS2 第一人称实机截图",
   "record.preview.panorama": "{name} 天空盒全景预览",
   "record.preview.viewSky": "查看天空盒",
   "record.preview.closeSky": "关闭天空盒预览",

@@ -128,6 +128,7 @@ export default {
   "record.preview.preparing": "Preparing camera preview…",
   "record.preview.retry": "Retry",
   "record.preview.skyTitle": "Skybox preview · {name}",
+  "record.preview.inGameSky": "First-person CS2 screenshot of {name}",
   "record.preview.panorama": "Panoramic preview of {name}",
   "record.preview.viewSky": "Preview skybox",
   "record.preview.closeSky": "Close skybox preview",

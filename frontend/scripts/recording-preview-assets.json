@@ -288,6 +288,58 @@
     "radar.jpg": {
       "bytes": 498201,
       "sha256": "b557a67f08a1aea4fcb32d0fb0d93493bf7f4c1cf5cda3547392130f18b97f89"
+    },
+    "skyboxes/cartoon.jpg": {
+      "bytes": 201988,
+      "sha256": "cc2f76a0e4e9586d7ca4da92531e175487a48066763044c810b87caca49ca398"
+    },
+    "skyboxes/cartoon1.jpg": {
+      "bytes": 169580,
+      "sha256": "76ccf7a4517f3e0c274d630ac79ce719c242919d4e12614f1b441284bce80c42"
+    },
+    "skyboxes/cartoon10.jpg": {
+      "bytes": 154331,
+      "sha256": "742230b526727f6115fab9a7aa7391080db9f4eb43638b843a1d27488b3769de"
+    },
+    "skyboxes/cartoon2.jpg": {
+      "bytes": 159289,
+      "sha256": "18a0708e2e1ff7ca7ae96c274eb8cccebff50c9fcfc38b5f7527d168157393ee"
+    },
+    "skyboxes/cartoon3.jpg": {
+      "bytes": 164306,
+      "sha256": "aa7e9cceeed08f515d37b69551b2da9254b00bd13b2856e792409095f5235fc3"
+    },
+    "skyboxes/cartoon4.jpg": {
+      "bytes": 214682,
+      "sha256": "f5036159fa9d0e64c060cd96e7b1abf39846309a05e539db37e4a618b4919761"
+    },
+    "skyboxes/cartoon5.jpg": {
+      "bytes": 152493,
+      "sha256": "03d42a69c75a2b1afa6b843db5de55bcd675f87dd2b976ff10d4826eb8f314b6"
+    },
+    "skyboxes/cartoon6.jpg": {
+      "bytes": 188292,
+      "sha256": "fa56a04b9dc470cc11690b8adaff35de52346bf0746a93fb57041863ff6c6ff4"
+    },
+    "skyboxes/cartoon7.jpg": {
+      "bytes": 139978,
+      "sha256": "f6f918203214da80920a1ee43297cdc799bc64ba27862ac78e7fba15ff60c051"
+    },
+    "skyboxes/cartoon8.jpg": {
+      "bytes": 166739,
+      "sha256": "5bc44bde52a689fd8844d10e942f0bd48679734ea3ecdb0980968a2c26114c42"
+    },
+    "skyboxes/cartoon9.jpg": {
+      "bytes": 199054,
+      "sha256": "4628aba4d6904bc19fadd2b69740b7cb0367e97e768288c501c549d389ab91f6"
+    },
+    "skyboxes/chroma_blue.jpg": {
+      "bytes": 117589,
+      "sha256": "65aff0345dd4082b22492b2d493a158073730f8f48db0a5f27aac881c9c63382"
+    },
+    "skyboxes/chroma_green.jpg": {
+      "bytes": 119980,
+      "sha256": "2edd385812efb9cab5142bcd1d7f2fefd1540a9a44616180ada0fc3ad5933495"
     }
   }
 }
