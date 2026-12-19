@@ -1,3 +1,4 @@
+import { useMapFxRecordingGuard } from "./MapFxRecordingGuard.jsx";
 import RecordingSettingsView from "./RecordingSettingsView.jsx";
 import RecordingSettingsViewToggle from "./RecordingSettingsViewToggle.jsx";
 import { useRecordingSettingsViewStore } from "../stores/recordingSettingsViewStore.js";
@@ -73,6 +74,7 @@ export default function RecordWarmupModal({
   initObsTransDurationMs = 200
 }) {
   const t = useT();
+  const mapFx = useMapFxRecordingGuard(open);
   const settingsView = useRecordingSettingsViewStore(state => state.view);
   const [opts, setOpts] = useState(RECORD_WARMUP_DEFAULT_OPTIONS);
   const [resolutionError, setResolutionError] = useState("");
@@ -196,7 +198,7 @@ export default function RecordWarmupModal({
       setSaving(false);
     }
   };
-  const handleSubmit = async () => {
+  const handleSubmit = async (originalOnce = false) => {
     if (aliasesBlocked || false || saving || false) return;
     const vr = validateWarmupResolution(opts);
     if (!vr.ok) {
@@ -255,6 +257,11 @@ export default function RecordWarmupModal({
       session_cs2_extra_launch_args: sessionCs2ExtraLaunchArgs,
       session_record_inject_console_lines: sessionRecordInjectConsoleLines
     };
+    if (originalOnce) {
+      onConfirm(mapFx.withoutEffects(payload));
+      return;
+    }
+    if (mapFx.needsCheck(payload) && !(await mapFx.allow(payload))) return;
     if (onSaveSettings && !(await savePreferences())) return;
     onConfirm(payload);
   };
@@ -317,11 +324,12 @@ export default function RecordWarmupModal({
             <button type="button" onClick={onClose} disabled={saving} className="rounded-lg border border-cs2-border px-4 py-2 text-sm font-semibold text-cs2-text-secondary hover:bg-cs2-bg-input/50">
               {t("record.warmupBtnCancel")}
             </button>
-            <button type="button" onClick={handleSubmit} disabled={saving || Boolean(resolutionError) || aliasesBlocked || false} className="rounded-lg bg-cs2-accent px-4 py-2 text-sm font-extrabold text-cs2-text-on-accent hover:bg-cs2-accent-light disabled:cursor-not-allowed disabled:opacity-45">
+            <button type="button" onClick={() => handleSubmit()} disabled={saving || Boolean(resolutionError) || aliasesBlocked || false} className="rounded-lg bg-cs2-accent px-4 py-2 text-sm font-extrabold text-cs2-text-on-accent hover:bg-cs2-accent-light disabled:cursor-not-allowed disabled:opacity-45">
               {t("record.warmupBtnStart")}
             </button>
           </div>
         </div>
       </div>
+      {mapFx.prompt(() => handleSubmit(true))}
     </div>;
 }

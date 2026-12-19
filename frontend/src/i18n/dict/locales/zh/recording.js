@@ -1,5 +1,10 @@
 // zh / recording — keep keys scoped to this feature catalog.
 export default {
+  "record.scene.blockedTitle": "本次录制有特效无法使用",
+  "record.scene.blockedHelp": "请在「场景与天气」中下载或更新资源包。也可以仅本次关闭以下效果，其他设置和已保存的预设不变。",
+  "record.scene.back": "返回设置",
+  "record.scene.originalOnce": "仅本次用原版录制",
+  "record.scene.light.snow": "冬日",
   "record.scene.packLocked": "场景特效和蓝绿幕暂不可用",
   "record.scene.savedLocked": "当前设置包含不可用的特效，请更新资源包或恢复原版。",
   "record.scene.reset": "恢复原版",

@@ -1,5 +1,10 @@
 // en / recording — keep keys scoped to this feature catalog.
 export default {
+  "record.scene.blockedTitle": "Some effects are unavailable for this recording",
+  "record.scene.blockedHelp": "Download or update the pack under Scene & weather, or turn off the effects below for this recording only. Other settings and saved presets will stay the same.",
+  "record.scene.back": "Back to settings",
+  "record.scene.originalOnce": "Record once without these effects",
+  "record.scene.light.snow": "Winter",
   "record.scene.packLocked": "Scene effects and blue/green screens are unavailable.",
   "record.scene.savedLocked": "Some selected effects are unavailable. Update the pack or restore defaults.",
   "record.scene.reset": "Restore defaults",
