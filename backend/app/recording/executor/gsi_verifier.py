@@ -9,13 +9,21 @@ logger = logging.getLogger(__name__)
 class SpecVerifyError(Exception):
     pass
 
-async def get_current_player_steamid() -> Optional[str]:
+async def get_current_player_steamid(*, since: float) -> Optional[str]:
     """
     Read the current spectated player's steamid64 from GSI payload.
     Returns None if GSI data is unavailable or doesn't have player.steamid.
     """
     status = gsi_status()
     if not isinstance(status, dict):
+        return None
+    # Both times are local monotonic times. A cached match from a previous
+    # segment (even the same player) cannot acknowledge this selection.
+    received = status.get("last_payload_at")
+    if not isinstance(received, (float, int)) or not received > since:
+        return None
+    ready = status.get("last_ready_at")
+    if not isinstance(ready, (float, int)) or ready < received:
         return None
     # gsi_status() returns a wrapper dict; the actual CS2 payload is in "last_payload"
     payload = status.get("last_payload", {})
@@ -28,22 +36,13 @@ async def get_current_player_steamid() -> Optional[str]:
         val = player.get(key)
         if val and str(val).strip():
             return str(val).strip()
-    # Also check allplayers for the observed player
-    allplayers = payload.get("allplayers")
-    if isinstance(allplayers, dict):
-        for pid, row in allplayers.items():
-            if not isinstance(row, dict):
-                continue
-            obs = row.get("observer_slot")
-            if obs == 0 or obs == "0":  # slot 0 = currently spectated
-                for key in ("steamid", "steam_id", "xuid", "id"):
-                    val = row.get(key)
-                    if val and str(val).strip():
-                        return str(val).strip()
+    # An allplayers observer slot identifies a roster entry, not the camera.
     return None
 
 async def verify_spec_target(
     expected_steamid64: str,
+    *,
+    since: float,
     max_retries: int = 5,
     retry_interval_sec: float = 0.4,
 ) -> "bool | None":
@@ -61,7 +60,7 @@ async def verify_spec_target(
         return True
     last_seen: "str | None" = None
     for attempt in range(max_retries):
-        current = await get_current_player_steamid()
+        current = await get_current_player_steamid(since=since)
         if current:
             last_seen = current
             if current == expected_steamid64:

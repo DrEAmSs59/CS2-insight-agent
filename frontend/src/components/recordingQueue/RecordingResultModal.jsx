@@ -25,7 +25,7 @@ import {
 import { weaponUsedTokens } from "../../i18n/weaponNames.js";
 import { useT } from "../../i18n/useT.js";
 import { useLocaleStore } from "../../i18n/localeStore";
-import { recordingErrorMessage } from "../../utils/recordingErrorMessages.js";
+import { recordingFailureText } from "../../utils/recordingErrorMessages.js";
 import { recordingRecoverySummary, recordingVpkRecoverySummary } from "../../utils/recordingRecovery.js";
 
 const TYPE_ACCENT_CLASSES = {
@@ -46,7 +46,8 @@ const TYPE_ACCENT_CLASSES = {
 function isAborted(result) {
   return (
     !result.success &&
-    (result.error === "aborted" ||
+    (result.error_code === "RECORDING_ABORTED" ||
+      result.error === "aborted" ||
       String(result.error || "").toLowerCase() === "aborted")
   );
 }
@@ -173,6 +174,7 @@ function ChipGroup({ label, icon: Icon, className, chips }) {
 
 function RecordingResultCard({ result, copiedIdx, onCopy, onReveal, onDurationDetected, durationOverride, t, locale }) {
   const aborted = isAborted(result);
+  const notStarted = result.error_code === "RECORDING_NOT_STARTED";
   const clip = resultClip(result);
   const type = normalizeClipType(clip);
   const accent = TYPE_ACCENT_CLASSES[type] || "bg-cs2-border-focus";
@@ -205,7 +207,7 @@ function RecordingResultCard({ result, copiedIdx, onCopy, onReveal, onDurationDe
   ]);
   const statusIcon = result.success ? (
     <CheckCircle2 className="h-4 w-4 text-cs2-text-success" />
-  ) : aborted ? (
+  ) : aborted || notStarted ? (
     <Ban className="h-4 w-4 text-cs2-text-muted" />
   ) : (
     <XCircle className="h-4 w-4 text-cs2-rose-on-surface" />
@@ -233,7 +235,7 @@ function RecordingResultCard({ result, copiedIdx, onCopy, onReveal, onDurationDe
             {playerName ? <span className="text-[13px] font-bold text-cs2-text-primary">{playerName}</span> : null}
             <span className="ml-auto inline-flex shrink-0 items-center gap-1 text-[10px] text-cs2-text-muted">
               {statusIcon}
-              {result.success ? null : aborted ? t("queue.modalItemAborted") : t("queue.modalFailed", { n: 1 })}
+              {result.success ? null : aborted ? t("queue.modalItemAborted") : notStarted ? t("queue.modalNotStarted") : t("queue.modalFailed", { n: 1 })}
             </span>
           </div>
 
@@ -277,7 +279,7 @@ function RecordingResultCard({ result, copiedIdx, onCopy, onReveal, onDurationDe
           ) : null}
 
           {!result.success && !aborted ? (
-            <p className="mt-2 text-[11px] text-cs2-rose-on-surface">{recordingErrorMessage(result, t)}</p>
+            <p className="mt-2 text-[11px] text-cs2-rose-on-surface">{recordingFailureText(result, t)}</p>
           ) : null}
 
           {result.success && result.output_path ? (
@@ -322,7 +324,8 @@ export default function RecordingResultModal({
   const persistedDurationKeys = useRef(new Set());
   const successCount = results.filter((result) => result.success).length;
   const abortedCount = results.filter((result) => isAborted(result)).length;
-  const failCount = results.filter((result) => !result.success && !isAborted(result)).length;
+  const notStartedCount = results.filter(result => result.error_code === "RECORDING_NOT_STARTED").length;
+  const failCount = results.length - successCount - abortedCount - notStartedCount;
   const recovery = recordingRecoverySummary(results);
   const vpkRecovery = recordingVpkRecoverySummary(results);
   const pendingMediaDuration = results.some((result, index) => {
@@ -337,7 +340,7 @@ export default function RecordingResultModal({
     ), 0);
   const headerIcon = failCount > 0 && successCount === 0 ? (
     <XCircle className="h-7 w-7 text-cs2-rose-on-surface" />
-  ) : failCount > 0 || abortedCount > 0 ? (
+  ) : failCount > 0 || abortedCount > 0 || notStartedCount > 0 ? (
     <AlertTriangle className="h-7 w-7 text-cs2-amber-on-surface" />
   ) : results.length > 0 ? (
     <CheckCircle2 className="h-7 w-7 text-cs2-emerald-on-surface" />
@@ -456,9 +459,10 @@ export default function RecordingResultModal({
           </p>
         </div>
       </div>
-      {(failCount > 0 || abortedCount > 0) ? (
+      {(failCount > 0 || abortedCount > 0 || notStartedCount > 0) ? (
         <div className="flex flex-wrap items-center gap-4 border-b border-cs2-border px-5 py-2 text-[11px]">
           {failCount > 0 ? <span className="flex items-center gap-1 text-cs2-rose-on-surface"><XCircle className="h-3.5 w-3.5" />{t("queue.modalFailed", { n: failCount })}</span> : null}
+          {notStartedCount > 0 ? <span className="text-cs2-text-muted">{t("queue.modalNotStartedCount", { n: notStartedCount })}</span> : null}
           {abortedCount > 0 ? <span className="flex items-center gap-1 text-cs2-text-muted"><Ban className="h-3.5 w-3.5" />{t("queue.modalAborted", { n: abortedCount })}</span> : null}
         </div>
       ) : null}

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import API from "../../api/api";
 import { useRecordingQueue } from "../../stores/recordingQueueStore";
 import { messageFromApiCode } from "../../utils/apiErrorMessages";
+import { obsConnectionMessage, recordingFailureText } from "../../utils/recordingErrorMessages.js";
 import { formatRecordingApiError, parseRecordingApiError } from "../../utils/formatRecordingApiError";
 import {
   recordingAbortToastKind,
@@ -97,13 +98,11 @@ export function useRecordingSessionController({
     try {
       const { data } = await API.post("/obs/config-check", obsConfig);
       if (!data?.connected) {
-        setProgressText(t("app.obsConnectFail"), { isError: true });
+        setProgressText(obsConnectionMessage(data, t), { isError: true });
         return;
       }
     } catch (error) {
-      setProgressText(t("app.obsCheckFail", {
-        msg: error.response?.data?.detail || error.message,
-      }), { isError: true });
+      setProgressText(obsConnectionMessage(error.response?.data?.detail, t), { isError: true });
       return;
     }
     try {
@@ -254,7 +253,12 @@ export function useRecordingSessionController({
           setProgressText(t("app.abortCompleted"), { autoDismissMs: 5000 });
         }
       } else {
-        setProgressText("", { autoDismissMs: 100 });
+        const failed = results.find(item => item?.success === false);
+        if (failed) {
+          setProgressText(recordingFailureText(failed, t, true), { isError: true, autoDismissMs: 5000 });
+        } else {
+          setProgressText("", { autoDismissMs: 100 });
+        }
       }
     } catch (error) {
       const { text: detail, code: blockedCode } = parseRecordingApiError(

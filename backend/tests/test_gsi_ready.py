@@ -18,6 +18,7 @@ def test_ready_log_is_emitted_only_on_state_transition(caplog):
         notify_gsi_payload(payload)
         notify_gsi_payload(payload)
     assert sum("CS2 GSI ready" in row.message for row in caplog.records) == 1
+    assert not any("not ready yet" in row.message for row in caplog.records)
 
 
 def test_access_filter_hides_only_successful_gsi_posts():

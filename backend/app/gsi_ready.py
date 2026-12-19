@@ -151,7 +151,7 @@ def notify_gsi_payload(payload: dict[str, Any]) -> bool:
     if became_ready:
         map_name = ((_last_payload.get("map") or {}).get("name") if isinstance(_last_payload.get("map"), dict) else "")
         logger.info("CS2 GSI ready: map=%s", map_name)
-    else:
+    elif not ready:
         now = time.monotonic()
         if now - _last_summary_log_at >= 2.0:
             _last_summary_log_at = now

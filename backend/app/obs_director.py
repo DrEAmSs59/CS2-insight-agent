@@ -210,11 +210,20 @@ class _ObswsBoundedHandshake(obsws):
                 raise obs_ws_exceptions.ConnectionFailure(str(e)) from e
 
 
+def _obs_password_rejected(exc: BaseException) -> bool:
+    # An empty Identify response can mention a possible password issue.
+    # That is not evidence that OBS rejected the supplied password.
+    return bool(re.search(
+        r"\b(?:invalid|incorrect|wrong) password\b|password (?:was )?rejected|密码(?:不正确|错误)",
+        str(exc), re.IGNORECASE,
+    ))
+
+
 def _friendly_obs_websocket_test_error(exc: BaseException) -> str:
     """将连接异常写成玩家可读说明，避免直接展示 WinError 等技术串。"""
     raw = str(exc)
     low = raw.lower()
-    if "auth" in low or "password" in low or ("invalid" in low and "secret" in low):
+    if _obs_password_rejected(exc):
         return (
             "WebSocket 密码验证失败。请在 OBS「工具 → WebSocket 服务器设置」中核对密码，并与本页填写一致。"
         )
@@ -2360,7 +2369,10 @@ class OBSDirector:
             return {"ok": True}
         except Exception as e:
             logger.warning("OBS WebSocket test failed: %s", e, exc_info=True)
-            return {"ok": False, "error": _friendly_obs_websocket_test_error(e)}
+            failure = {"ok": False, "error": _friendly_obs_websocket_test_error(e)}
+            if _obs_password_rejected(e):
+                failure["error_code"] = "OBS_PASSWORD_REJECTED"
+            return failure
         finally:
             self._ws = prev_ws
 
