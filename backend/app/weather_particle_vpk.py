@@ -213,3 +213,50 @@ def build_train_snow_particle_override_vpk(
             "in_game_validation": "pending",
         },
     )
+
+# Local output of Valve's resource compiler. Mixed particles refer to the snow
+# child at its authored logical path; the map retains its original emitter origins.
+_LAYER_HASHES = {
+    "snowflake": "4c5d376c9be803202f0a74938de687efb77676bbea34a0ef5c27e7ec33e5c4a9",
+    "blizzard": "08d62a5701a25f27be7aae238b512cdf109fe93bc5970e9b36129055a7e041e8",
+    "blizzard_edge": "dd081e7be52a9d87be45aaa44330e09c73ce428f9c2f8cd81b6aa5edf9ddf3ad",
+    "downpour": "48af83894b1296f6ea7b1f548c844c443e275df7dc4fc82a8c1569a110348fd4",
+    "lightning": "9705a201f5cbe04718e933f0470cf5afd851589cd8522fc012215711b59af21b",
+    "sleet": "5bf129b26fb8579093fdb155536e9507c4d903a3f1d36315687baa477ff508f6",
+    "snow": "c0143ffd77c92d23bb687c95f706bae07b472211c22d9b7410c2955520773376",
+    "thundersnow": "796ce3a2b491e369f25c075401adaef290acfce7621f79b95d8bba118f84212f",
+}
+_FLAKE = "materials/insight_weather/snowflake.vtex_c"
+_SMALL = "particles/rain_fx/rain_single_128.vpcf_c"
+_EDGE = "particles/rain_fx/rain_single_800.vpcf_c"
+_BOLT = "particles/mirage_storm/lightning.vpcf_c"
+_LAYER_TARGETS = {
+    "downpour": {_SMALL: "downpour"},
+    "sleet": {_SMALL: "sleet", "particles/insight_weather/snow.vpcf_c": "snow"},
+    "blizzard": {_SMALL: "blizzard", _EDGE: "blizzard_edge"},
+    "thunderstorm": {_SMALL: "downpour", _BOLT: "lightning"},
+    "thundersnow": {_SMALL: "thundersnow", _BOLT: "lightning",
+                    "particles/insight_weather/blizzard.vpcf_c": "blizzard"},
+}
+
+
+def compose_weather_layers(assets: Path, preset: str, package: bytes, map_name: str) -> WeatherParticleVpkBuild:
+    entries = read_inline_vpk(package)
+    targets = _LAYER_TARGETS[preset]
+    if preset == "blizzard" and map_name == TRAIN_SNOW_PROBE_MAP:
+        targets = {path: "blizzard_edge" if "edge" in path or "drip" in path else "blizzard"
+                   for path in TRAIN_RAIN_PARTICLE_PATHS}
+    if preset in {"sleet", "blizzard", "thundersnow"}:
+        targets = {**targets, _FLAKE: "snowflake"}
+    for target, name in targets.items():
+        if target != _FLAKE and not target.startswith("particles/insight_weather/") and target not in entries:
+            raise WeatherParticleVpkError(f"Weather profile has no emitter resource for {target}")
+        data = (assets / (name + Path(target).suffix)).read_bytes()
+        if hashlib.sha256(data).hexdigest() != _LAYER_HASHES[name]:
+            raise WeatherParticleVpkError(f"Invalid compiled weather layer: {name}")
+        entries[target] = data
+    return WeatherParticleVpkBuild(
+        vpk_bytes=write_inline_vpk(entries),
+        metadata={"schema_version": 1, "route": "layered_weather_particles", "effect_id": preset,
+                  "map_name": map_name, "particles": {target: _LAYER_HASHES[name] for target, name in targets.items()}},
+    )

@@ -1965,6 +1965,7 @@ def _rewrite_stream(
     writer: BinaryIO,
     *,
     drop_legacy_type138: bool = True,
+    transform_packet_data: Optional[Callable[[bytes], Optional[bytes]]] = None,
     drop_win_panel_match: bool = False,
     win_panel_match_tick: Optional[int] = None,
     clear_chroma_skybox_spawn_group_manifest: bool = False,
@@ -2013,7 +2014,7 @@ def _rewrite_stream(
         inspect_packet = drop_legacy_type138 or drop_win_panel_match or (
             win_panel_match_tick is not None and tick == win_panel_match_tick
         )
-        if command in _PACKET_COMMANDS and inspect_packet:
+        if command in _PACKET_COMMANDS and (inspect_packet or transform_packet_data is not None):
             decoded = (
                 _snappy_decompress(payload)
                 if raw_command & _COMPRESSED_COMMAND_FLAG
@@ -2027,7 +2028,20 @@ def _rewrite_stream(
                 drop_legacy_type138=drop_legacy_type138,
                 drop_win_panel_match=drop_win_panel_match,
                 win_panel_match_tick=win_panel_match_tick,
-            )
+            ) if inspect_packet else None
+            if transform_packet_data is not None:
+                def transform_packet(packet: bytes) -> Optional[bytes]:
+                    return _replace_unique_length_delimited_field(
+                        packet, field_number=3, transform=transform_packet_data,
+                    )
+
+                packet_body = decoded if patched is None else patched
+                changed = (
+                    _replace_unique_length_delimited_field(packet_body, field_number=2, transform=transform_packet)
+                    if command == 13 else transform_packet(packet_body)
+                )
+                if changed is not None:
+                    patched = changed
             if patched is not None:
                 replacement = (
                     _snappy_compress(patched)

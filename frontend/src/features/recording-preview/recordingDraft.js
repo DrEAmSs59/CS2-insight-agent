@@ -1,5 +1,5 @@
 import { RECORD_WARMUP_DEFAULT_OPTIONS, RECORD_WARMUP_DEFAULT_OBS_TRANSITION } from '../../components/recordingQueue/recordingWarmupDefaults.js';
-import { normalizeRecordingWeatherEffectId as weatherEnvironment } from '../../utils/recordingWeatherEffect.js';
+import { weatherEnvironment } from '../../utils/recordingMapAppearance.js';
 import { PREVIEW_PLAYER_NAMES } from './previewPlayers.js';
 
 export function createRecordingDraft() {

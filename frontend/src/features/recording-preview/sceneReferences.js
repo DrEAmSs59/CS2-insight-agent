@@ -1,11 +1,11 @@
 // Captured in CS2 2000952 at one Dust2 A-site position. FOV remains a
 // continuous camera projection; these files are appearance layers, not FOV frames.
-import { normalizeRecordingWeatherEffectId as weatherEnvironment } from '../../utils/recordingWeatherEffect.js';
+import { weatherEnvironment } from '../../utils/recordingMapAppearance.js';
 export const REFERENCE_ASSETS = '/recording-preview/game-reference/';
 const SKIES = new Set(['chroma_green', 'chroma_blue', 'cartoon', ...Array.from({ length: 10 }, (_, i) => `cartoon${i + 1}`)]);
 export function sceneReference(recording, thirdPerson = false) {
   const weather = weatherEnvironment(recording.weatherEffectId);
-  const appearance = weather === 'rain' ? weather
+  const appearance = ['snow', 'rain', 'night_storm'].includes(weather) ? weather
     : recording.mapMaterialId?.startsWith('waxed_reflection') ? 'waxed_reflection'
     : recording.mapMaterialId === 'rain_puddles' ? 'rain' : 'default';
   const sky = recording.skyboxId;

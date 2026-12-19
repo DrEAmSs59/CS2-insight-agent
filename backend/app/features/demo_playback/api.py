@@ -128,8 +128,6 @@ def launch_cs2_play_demo(
                 raise HTTPException(422, "雨天不能与另一种天气效果同时启用。")
             map_material_id = "default"
             weather_effect_id = RAIN_WEATHER_EFFECT_ID
-        if map_material_id != "default" and weather_effect_id != DEFAULT_WEATHER_EFFECT_ID:
-            raise HTTPException(422, "打蜡与天气效果不能同时启用。")
         return demo_playback_service.launch(
             demo_path,
             cfg,

@@ -176,11 +176,5 @@ export function parseRecordingPresetFile(value, warmupDefaults) {
   result.recording_weather_effect = normalizeRecordingWeatherEffectId(
     result.recording_weather_effect,
   );
-  if (
-    result.recording_map_material !== DEFAULT_RECORDING_MAP_MATERIAL
-    && result.recording_weather_effect !== DEFAULT_RECORDING_WEATHER_EFFECT
-  ) {
-    invalid("recording_weather_effect", "conflict");
-  }
   return result;
 }

@@ -1,8 +1,7 @@
 import { Clapperboard, ExternalLink } from "lucide-react";
 import { desktopBridge } from "../desktop/desktopBridge.js";
 import { useT } from "../i18n/useT.js";
-
-const DOWNLOAD_URL = "https://ciacut.cc";
+import { useLocaleStore } from "../i18n/localeStore.js";
 
 function openDownloadPage(url) {
   if (desktopBridge?.openExternal) {
@@ -17,6 +16,9 @@ function openDownloadPage(url) {
  */
 export default function FfmpegRequiredDialog({ title, subtitle, message, onGoSettings }) {
   const t = useT();
+  const downloadUrl = useLocaleStore((state) => state.effectiveLocale === "en")
+    ? "https://github.com/LiTA8341/FrameMeld/releases/tag/V0.1.5"
+    : "https://ciacut.cc";
   return (
     <div
       className="fixed inset-0 z-[130] flex items-center justify-center bg-black/70 px-4 py-6 backdrop-blur-sm"
@@ -45,7 +47,7 @@ export default function FfmpegRequiredDialog({ title, subtitle, message, onGoSet
           </p>
           <button
             type="button"
-            onClick={() => openDownloadPage(DOWNLOAD_URL)}
+            onClick={() => openDownloadPage(downloadUrl)}
             className="mt-3 inline-flex items-center gap-1 text-sm font-semibold text-cs2-accent hover:underline"
           >
             {t("dialog.ffmpegDownloadPage")}

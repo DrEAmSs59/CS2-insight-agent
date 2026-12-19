@@ -9,6 +9,8 @@ from pathlib import Path, PurePosixPath
 
 import pytest
 
+from mapfx_test_assets import workshop_assets
+
 from app import chroma_main_map as main_map
 from app import chroma_skybox_child as child
 
@@ -758,7 +760,7 @@ def test_invalid_variant_catalog_is_rejected(tmp_path: Path, fault: str):
 
 
 def test_bundled_rain_retains_old_map_fingerprints_and_all_variant_payloads():
-    root = Path(__file__).resolve().parents[2] / "pov/weather_effects/rain"
+    root = workshop_assets() / "weather_effects/rain"
     manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
     original_sources = {
         "de_ancient": "db67fb7c45e4a92a87473dc8d9dae0b5ead6887e282ecd7d98076f5c01af0d26",

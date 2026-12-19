@@ -107,6 +107,7 @@ export function SettingsRow({
   labelId,
   keepDescription = false,
   status,
+  className = "",
 }) {
   const helpEnabled = useContext(SettingsHelpContext);
   const helpText = typeof description === "string" ? description : tooltip;
@@ -125,7 +126,7 @@ export function SettingsRow({
   return (
     <div
       data-testid={testId}
-      className={`grid min-h-[52px] grid-cols-1 items-center gap-x-6 gap-y-2 py-3 pr-4 sm:grid-cols-[minmax(0,1fr)_auto] ${indent ? "pl-10" : "pl-4"}`}
+      className={`grid min-h-[52px] grid-cols-1 items-center gap-x-6 gap-y-2 py-3 pr-4 sm:grid-cols-[minmax(0,1fr)_auto] ${indent ? "pl-10" : "pl-4"} ${className}`}
     >
       {label || description ? head : null}
       {stacked ? (

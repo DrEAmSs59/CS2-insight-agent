@@ -9,6 +9,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+
+from mapfx_test_assets import authoring_assets
 from PIL import Image, ImageFilter
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -49,7 +51,7 @@ def _load_optional_build_json(path: Path) -> dict | None:
 
 
 def test_weather_ids_include_global_rain() -> None:
-    assert WEATHER_EFFECT_IDS == frozenset({"default", "snow", "rain"})
+    assert WEATHER_EFFECT_IDS == frozenset({"default", "snow", "rain", "night_storm", "downpour", "thunderstorm", "sleet", "blizzard", "thundersnow"})
     assert normalize_weather_effect_id(" RAIN ") == RAIN_WEATHER_EFFECT_ID
     with pytest.raises(WeatherEffectError, match="unsupported"):
         normalize_weather_effect_id("sandstorm")
@@ -75,7 +77,7 @@ def test_rain_overcast_lighting_does_not_use_light_environment_commands() -> Non
 def test_bundled_dust2_rain_profile_tracks_dynamic_object_contact_gate() -> None:
     project_root = Path(__file__).resolve().parents[2]
     manifest = json.loads(
-        (project_root / "pov" / "weather_effects" / "rain" / "manifest.json").read_text(
+        (authoring_assets() / "weather_effects" / "rain" / "manifest.json").read_text(
             encoding="utf-8"
         )
     )
@@ -161,7 +163,7 @@ def test_bundled_dust2_rain_profile_tracks_dynamic_object_contact_gate() -> None
 
 def test_bundled_rain_runtime_contains_only_final_declared_payloads() -> None:
     project_root = Path(__file__).resolve().parents[2]
-    rain_root = project_root / "pov" / "weather_effects" / "rain"
+    rain_root = authoring_assets() / "weather_effects" / "rain"
     manifest = json.loads((rain_root / "manifest.json").read_text(encoding="utf-8"))
     expected_maps = {
         "de_dust2",
@@ -224,7 +226,7 @@ def test_dust2_builder_merges_without_dropping_other_maps(
 def test_bundled_mirage_rain_profile_uses_continuous_clientside_hosts() -> None:
     project_root = Path(__file__).resolve().parents[2]
     manifest = json.loads(
-        (project_root / "pov" / "weather_effects" / "rain" / "manifest.json").read_text(
+        (authoring_assets() / "weather_effects" / "rain" / "manifest.json").read_text(
             encoding="utf-8"
         )
     )
@@ -331,9 +333,9 @@ def test_bundled_mirage_rain_profile_uses_continuous_clientside_hosts() -> None:
 
 def test_bundled_cache_rain_profile_uses_refined_exposed_columns() -> None:
     project_root = Path(__file__).resolve().parents[2]
-    region = json.loads((project_root / "pov/weather_effects/rain_particles/de_cache_regions.json").read_text(encoding="utf-8"))
+    region = json.loads((authoring_assets() / "weather_effects/rain_particles/de_cache_regions.json").read_text(encoding="utf-8"))
     manifest = json.loads(
-        (project_root / "pov" / "weather_effects" / "rain" / "manifest.json").read_text(
+        (authoring_assets() / "weather_effects" / "rain" / "manifest.json").read_text(
             encoding="utf-8"
         )
     )
@@ -390,7 +392,7 @@ def test_bundled_inferno_rain_profile_follows_user_color_annotation() -> None:
         / "de_inferno_rain_annotated.json"
     )
     manifest = json.loads(
-        (project_root / "pov" / "weather_effects" / "rain" / "manifest.json").read_text(
+        (authoring_assets() / "weather_effects" / "rain" / "manifest.json").read_text(
             encoding="utf-8"
         )
     )
@@ -520,7 +522,7 @@ def test_bundled_ancient_rain_profile_uses_conservative_geometry_plan() -> None:
         / "de_ancient_rain_emitters.json"
     )
     manifest = json.loads(
-        (project_root / "pov" / "weather_effects" / "rain" / "manifest.json").read_text(
+        (authoring_assets() / "weather_effects" / "rain" / "manifest.json").read_text(
             encoding="utf-8"
         )
     )
@@ -568,7 +570,7 @@ def test_bundled_nuke_rain_profile_excludes_the_underground_layer() -> None:
         / "de_nuke_rain_emitters.json"
     )
     manifest = json.loads(
-        (project_root / "pov" / "weather_effects" / "rain" / "manifest.json").read_text(
+        (authoring_assets() / "weather_effects" / "rain" / "manifest.json").read_text(
             encoding="utf-8"
         )
     )
@@ -629,7 +631,7 @@ def test_bundled_anubis_rain_profile_enforces_roofs_and_highest_blue_layer() -> 
         / "de_anubis_rain_world_puddle.json"
     )
     manifest = json.loads(
-        (project_root / "pov" / "weather_effects" / "rain" / "manifest.json").read_text(
+        (authoring_assets() / "weather_effects" / "rain" / "manifest.json").read_text(
             encoding="utf-8"
         )
     )

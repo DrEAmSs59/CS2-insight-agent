@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import time
 from typing import Optional
 
 from ..models import RecordingSegment
@@ -35,12 +36,16 @@ async def spec_player(player_name: str, mode: int = 5) -> None:
     # Wait for spec switch to settle
     await asyncio.sleep(0.8)
 
-async def spec_by_slot(slot: int, mode: int = 5, settle: float = 0.8) -> None:
-    """Send spec_mode + spec_player by numeric slot."""
+async def spec_by_slot(slot: int, mode: int = 5, settle: float = 0.8) -> Optional[float]:
+    """Return a post-dispatch GSI watermark, or None if delivery failed."""
     cmds = [f"spec_mode {mode}", f"spec_player {int(slot)}"]
     try:
-        await asyncio.to_thread(inject_console_sequence, cmds)
+        if not await asyncio.to_thread(inject_console_sequence, cmds):
+            return None
     except Exception as e:
         logger.warning("spec_player slot %s failed: %s", slot, e)
+        return None
+    sent_at = time.monotonic()
     if settle > 0:
         await asyncio.sleep(settle)
+    return sent_at

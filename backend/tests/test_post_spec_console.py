@@ -99,6 +99,7 @@ def test_builtin_recording_options_also_flow_through_post_spec_allowlist():
         "viewmodel_fov 68",
         "cl_drawhud_force_teamid_overhead -1",
         "mp_forcecamera 0",
+        "cl_drawhud_force_radar -1",
     ]
 
 

@@ -1,4 +1,6 @@
+import { weatherEnvironment } from "../utils/recordingMapAppearance.js";
 import { AlertTriangle, ChevronLeft, ChevronRight, Crosshair, Eye, Loader2, Package, Play, RefreshCw, ShieldAlert, Skull, Volume2, X } from "lucide-react";
+import MapFxStatus from "./MapFxStatus.jsx";
 
 import { useT } from "../i18n/useT.js";
 import {
@@ -15,13 +17,7 @@ import {
   DEFAULT_RECORDING_MAP_MATERIAL,
   normalizeRecordingMapMaterialId,
 } from "../utils/recordingMapMaterial.js";
-import {
-  DEFAULT_RECORDING_MAP_APPEARANCE,
-  RAIN_RECORDING_MAP_APPEARANCE,
-  WAXED_RECORDING_MAP_APPEARANCE,
-  recordingMapAppearanceId,
-  applyRecordingMapAppearanceSelection,
-} from "../utils/recordingMapAppearance.js";
+import MapAppearanceControls from "./MapAppearanceControls.jsx";
 import {
   DEFAULT_RECORDING_WEATHER_EFFECT,
   normalizeRecordingWeatherEffectId,
@@ -62,11 +58,7 @@ export default function DemoPlayOptionsModal({
   const selectedSkybox = normalizeRecordingSkyboxId(recordingSkybox);
   const selectedMapMaterial = normalizeRecordingMapMaterialId(recordingMapMaterial);
   const selectedWeatherEffect = normalizeRecordingWeatherEffectId(recordingWeatherEffect);
-  const selectedMapAppearance = recordingMapAppearanceId(
-    selectedMapMaterial,
-    selectedWeatherEffect,
-  );
-  const rainSelected = selectedMapAppearance === RAIN_RECORDING_MAP_APPEARANCE;
+  const rainSelected = weatherEnvironment(selectedWeatherEffect) === "rain";
   const canChangeMapAppearance = Boolean(
     onRecordingMapMaterialChange || onRecordingWeatherEffectChange,
   );
@@ -287,26 +279,20 @@ export default function DemoPlayOptionsModal({
               actions={<span className="text-xs text-cs2-text-muted">{t("playDemo.sessionOnly")}</span>}
             >
               <SettingsRow
-                testId="demo-play-map-material-option"
-                label={t("playDemo.mapMaterialTitle")}
-                tooltip={t("playDemo.mapMaterialHint")}
+                testId="demo-play-map-material-option" stacked
+                label={t("record.scene.title")}
+                status={open && <MapFxStatus />}
+                tooltip={t("record.scene.hint")}
               >
-                <SelectInput
-                  ariaLabel={t("playDemo.mapMaterialSelectLabel")}
-                  value={selectedMapAppearance}
+                <MapAppearanceControls
+                  material={selectedMapMaterial}
+                  weather={selectedWeatherEffect}
+                  onMaterialChange={onRecordingMapMaterialChange}
+                  onWeatherChange={onRecordingWeatherEffectChange}
+                  onSkyboxChange={onRecordingSkyboxChange}
                   disabled={launching || !canChangeMapAppearance}
-                  onChange={(value) => {
-                    applyRecordingMapAppearanceSelection(value, {
-                      onRecordingMapMaterialChange,
-                      onRecordingWeatherEffectChange,
-                      onRecordingSkyboxChange,
-                    });
-                  }}
-                >
-                  <option value={DEFAULT_RECORDING_MAP_APPEARANCE}>{t("record.mapMaterialDefault")}</option>
-                  <option value={WAXED_RECORDING_MAP_APPEARANCE}>{t("record.mapMaterialWaxedReflection")}</option>
-                  <option value={RAIN_RECORDING_MAP_APPEARANCE}>{t("record.weatherEffectRain")}</option>
-                </SelectInput>
+                  playback
+                />
               </SettingsRow>
 
               <SettingsRow
@@ -338,7 +324,7 @@ export default function DemoPlayOptionsModal({
                   onChange={(value) => onRecordingSkyboxChange?.(value)}
                 >
                   <option value={DEFAULT_RECORDING_SKYBOX}>
-                    {t(rainSelected ? "record.skyboxRainDefault" : "record.skyboxDefault")}
+                    {t(weatherEnvironment(selectedWeatherEffect) === "night_storm" ? "record.skyboxNightStormDefault" : weatherEnvironment(selectedWeatherEffect) === "snow" ? "record.skyboxSnowDefault" : rainSelected ? "record.skyboxRainDefault" : "record.skyboxDefault")}
                   </option>
                   <optgroup label={t("record.skyboxSolidColorOptions")}>
                     {solidColorSkyboxes.map((item) => (

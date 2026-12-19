@@ -49,6 +49,22 @@
       "bytes": 16106,
       "sha256": "a6505e34485a0f909f16bce54f31682ebcac443a647101a466afa97b86154598"
     },
+    "game-reference/night_storm-shoulder-sky-mask.webp": {
+      "bytes": 96666,
+      "sha256": "80e98e4bb221be805576ebe14982d870e573015e65f0bc46c483ac2d75a98ebb"
+    },
+    "game-reference/night_storm-shoulder.webp": {
+      "bytes": 146394,
+      "sha256": "06ca240e7ce5a26a4a8e743d7c328ddc6a1a7c3cef51932991facba291a34b5c"
+    },
+    "game-reference/night_storm-world-sky-mask.webp": {
+      "bytes": 73258,
+      "sha256": "13178af188634fd8fcecc5f615456ff928c52200710df4bc344dd2d1f3e058fe"
+    },
+    "game-reference/night_storm-world.webp": {
+      "bytes": 167352,
+      "sha256": "0676b785f1f1d021905da4427363445427a5e4c12ca84a4f2254b2f8f3c3cfd2"
+    },
     "game-reference/rain-shoulder-sky-mask.webp": {
       "bytes": 77428,
       "sha256": "7d6bcab7cda18dd09bb0e400509e5456ff0b5d50a17eda8b1e0a02992f9f2d56"
@@ -169,6 +185,22 @@
       "bytes": 334718,
       "sha256": "fda31af52a9c5678d6e2062dd5a92a9e57caa45d6bbad40a191c22b3e6b5a1e9"
     },
+    "game-reference/snow-shoulder-sky-mask.webp": {
+      "bytes": 78608,
+      "sha256": "21f0bc81155561d4d7aafb0e8ccf785c1a04b411debb5e7d1b18e065643c6cb5"
+    },
+    "game-reference/snow-shoulder.webp": {
+      "bytes": 185086,
+      "sha256": "d7624e9cb8d0bbd8ff1ff716c2fb5d916396870ff49b5bac9bbd9a8edb80451b"
+    },
+    "game-reference/snow-world-sky-mask.webp": {
+      "bytes": 72796,
+      "sha256": "a6d6b8d0ead43af5fcce3ce2e243a7a33e725b21492fce2aa374bf14fb745eef"
+    },
+    "game-reference/snow-world.webp": {
+      "bytes": 217452,
+      "sha256": "f80526e062f31360678e8f78c9bbe12b007902dd1afe760f972f478a29ba0283"
+    },
     "game-reference/waxed_reflection-shoulder-sky-mask.webp": {
       "bytes": 27342,
       "sha256": "ae9c5fb97086c6bc84848eacafd4ffe9ca4eb8e4e5bb431ad302effcb0d04e8d"
@@ -192,14 +224,6 @@
     "game-reference/xray-world.webp": {
       "bytes": 1544,
       "sha256": "466993d1b8e9fba8685a440156a016d6aeb51c269cb465e3d44a30f4e6942ec1"
-    },
-    "portraits.jpg": {
-      "bytes": 420602,
-      "sha256": "4be0a582642997798e091e799d78a567e96c53238921df6a00d662a35865afde"
-    },
-    "radar.jpg": {
-      "bytes": 498201,
-      "sha256": "b557a67f08a1aea4fcb32d0fb0d93493bf7f4c1cf5cda3547392130f18b97f89"
     },
     "native-hud/ammo_reserve_magazine.svg": {
       "bytes": 2446,
@@ -229,6 +253,10 @@
       "bytes": 4808,
       "sha256": "b21960dadc8a277469b8b92458c88d428d6ed77f34bb195332f64a997421152a"
     },
+    "native-hud/kill_mask.svg": {
+      "bytes": 1824,
+      "sha256": "2b7e506305b2ca3762b4ab011a4a9789167bb7c42a1dd7138f63dc2e93d9c0b5"
+    },
     "native-hud/kill_pip_default.svg": {
       "bytes": 4447,
       "sha256": "7cfef6a26ec43da2f3d46706ea82a11fec503625742cec60cfb83281aaf62079"
@@ -253,9 +281,65 @@
       "bytes": 43976,
       "sha256": "1c4cd53140d54b00dcbdbf5a85d689b7b1ccb357c4118c05acc72ed03731fa22"
     },
-    "native-hud/kill_mask.svg": {
-      "bytes": 1824,
-      "sha256": "2b7e506305b2ca3762b4ab011a4a9789167bb7c42a1dd7138f63dc2e93d9c0b5"
+    "portraits.jpg": {
+      "bytes": 420602,
+      "sha256": "4be0a582642997798e091e799d78a567e96c53238921df6a00d662a35865afde"
+    },
+    "radar.jpg": {
+      "bytes": 498201,
+      "sha256": "b557a67f08a1aea4fcb32d0fb0d93493bf7f4c1cf5cda3547392130f18b97f89"
+    },
+    "skyboxes/cartoon.jpg": {
+      "bytes": 201988,
+      "sha256": "cc2f76a0e4e9586d7ca4da92531e175487a48066763044c810b87caca49ca398"
+    },
+    "skyboxes/cartoon1.jpg": {
+      "bytes": 169580,
+      "sha256": "76ccf7a4517f3e0c274d630ac79ce719c242919d4e12614f1b441284bce80c42"
+    },
+    "skyboxes/cartoon10.jpg": {
+      "bytes": 154331,
+      "sha256": "742230b526727f6115fab9a7aa7391080db9f4eb43638b843a1d27488b3769de"
+    },
+    "skyboxes/cartoon2.jpg": {
+      "bytes": 159289,
+      "sha256": "18a0708e2e1ff7ca7ae96c274eb8cccebff50c9fcfc38b5f7527d168157393ee"
+    },
+    "skyboxes/cartoon3.jpg": {
+      "bytes": 164306,
+      "sha256": "aa7e9cceeed08f515d37b69551b2da9254b00bd13b2856e792409095f5235fc3"
+    },
+    "skyboxes/cartoon4.jpg": {
+      "bytes": 214682,
+      "sha256": "f5036159fa9d0e64c060cd96e7b1abf39846309a05e539db37e4a618b4919761"
+    },
+    "skyboxes/cartoon5.jpg": {
+      "bytes": 152493,
+      "sha256": "03d42a69c75a2b1afa6b843db5de55bcd675f87dd2b976ff10d4826eb8f314b6"
+    },
+    "skyboxes/cartoon6.jpg": {
+      "bytes": 188292,
+      "sha256": "fa56a04b9dc470cc11690b8adaff35de52346bf0746a93fb57041863ff6c6ff4"
+    },
+    "skyboxes/cartoon7.jpg": {
+      "bytes": 139978,
+      "sha256": "f6f918203214da80920a1ee43297cdc799bc64ba27862ac78e7fba15ff60c051"
+    },
+    "skyboxes/cartoon8.jpg": {
+      "bytes": 166739,
+      "sha256": "5bc44bde52a689fd8844d10e942f0bd48679734ea3ecdb0980968a2c26114c42"
+    },
+    "skyboxes/cartoon9.jpg": {
+      "bytes": 199054,
+      "sha256": "4628aba4d6904bc19fadd2b69740b7cb0367e97e768288c501c549d389ab91f6"
+    },
+    "skyboxes/chroma_blue.jpg": {
+      "bytes": 117589,
+      "sha256": "65aff0345dd4082b22492b2d493a158073730f8f48db0a5f27aac881c9c63382"
+    },
+    "skyboxes/chroma_green.jpg": {
+      "bytes": 119980,
+      "sha256": "2edd385812efb9cab5142bcd1d7f2fefd1540a9a44616180ada0fc3ad5933495"
     }
   }
 }

@@ -43,7 +43,9 @@ function own(p,key,value) {
     const field=(key==="hittest"||key==="hittestchildren")?p:p.style;
     if(!original.has(key))original.set(key,{before:field[key],value:undefined});
     const entry=original.get(key);
-    if(entry.value!==value){field[key]=value;entry.value=value;}
+    if(entry.value!==value || (key==="visibility" && field[key]!==value)){
+        field[key]=value;entry.value=value;
+    }
     let props=wanted.get(p);
     if(!props){props=new Set();wanted.set(p,props);}
     props.add(key);
@@ -184,6 +186,13 @@ function arrange(){
         while(k.includes("/")){k=k.slice(0,k.lastIndexOf("/"));ancestorsOfShown.add(k);}
     });
     wanted=new Map();boxes=new Map();placedGroups.clear();
+    // The game can re-show the spectator plate between layout passes. Hide
+    // the whole strip (including its kill particles) only when no part is wanted.
+    const bottomHidden=["health","ammo","spectator","bottom-decoration"].every(k=>!visibleItem(k));
+    if(bottomHidden && valid(inventory.bottomPanel) && !inventory.bottomKeys.some(k=>
+        ancestorsOfShown.has(k) || setting(k).visible===true)){
+        styles(inventory.bottomPanel,{opacity:"0",visibility:"collapse"});
+    }
     // Sample native geometry before altering any ancestor in this frame.
     // Percentage-sized native children otherwise stretch to the new paint area.
     const affected=new Set();
@@ -207,6 +216,12 @@ function arrange(){
         const show=visibleItem(grouped ? "bottom-decoration" : key);
         if(!show && !ancestorsOfShown.has(key)){
             own(p,"opacity","0");own(p,"hittest",false);own(p,"hittestchildren",false);
+            // CS2 animates the spectator plate's opacity when the observed
+            // player changes. Collapse just its name and weapon container.
+            if(key==="spectator"){
+                own(p,"visibility","collapse");
+                p.Children().forEach(child=>own(child,"visibility","collapse"));
+            }
         }
         // Hiding must not grow a paint host or reposition its visible siblings.
         const place=show ? setting(grouped ? "bottom-decoration" : key).placement : null;

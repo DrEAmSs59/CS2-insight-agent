@@ -127,8 +127,9 @@ def test_queue_rejects_conflicting_maps_before_writing(tmp_path):
     assert not list(tmp_path.iterdir())
 
 
+@pytest.mark.parametrize("with_alias", [False, True])
 @pytest.mark.parametrize("fail", [False, True])
-def test_recording_api_keeps_copy_alive_through_director_then_cleans(monkeypatch, tmp_path, fail):
+def test_recording_api_uses_private_playback_copy(monkeypatch, tmp_path, fail, with_alias):
     import asyncio
     from unittest.mock import AsyncMock, Mock
     from fastapi import HTTPException
@@ -138,7 +139,7 @@ def test_recording_api_keeps_copy_alive_through_director_then_cleans(monkeypatch
 
     source = tmp_path / "match.dem"
     source.write_bytes(b"original")
-    dto = request(source, {SID: "京介"})
+    dto = request(source, {SID: "京介"} if with_alias else {})
     cfg = AppConfig(cs2_path=str(tmp_path / "never-launch.exe"))
     monkeypatch.setattr(api, "load_config", lambda: cfg)
     monkeypatch.setattr(api, "ensure_cs2_path", lambda value: value)
@@ -149,7 +150,15 @@ def test_recording_api_keeps_copy_alive_through_director_then_cleans(monkeypatch
     monkeypatch.setattr(api, "resolve_working_demo_path", AsyncMock(return_value=source))
     monkeypatch.setattr(api, "_persist_v3_results", AsyncMock())
     monkeypatch.setattr(api, "_queue_abort_event", None)
-    monkeypatch.setattr(api, "ensure_demo_compatible", lambda path: pytest.fail("original must not be repaired"))
+    baseline = tmp_path / "private-baseline.dem"
+
+    def prepare_baseline(path):
+        assert not with_alias and path == source
+        baseline.write_bytes(b"compatible")
+        return baseline, Mock(cached=False, report=Mock(outcome="repaired", removed_messages=0, removed_win_panel_events=1))
+
+    monkeypatch.setattr(api, "compatible_demo_for_read", prepare_baseline)
+
     def copy(src, output, names):
         assert Path(src) == source
         output.write_bytes(b"alias")
@@ -159,8 +168,12 @@ def test_recording_api_keeps_copy_alive_through_director_then_cleans(monkeypatch
     observed = []
     async def execute(requests, **kwargs):
         path = Path(requests[0].demo.demo_path)
-        assert path.read_bytes() == b"alias"
-        assert requests[0].target_player.name == "京介"
+        assert path != source
+        if with_alias:
+            assert path.read_bytes() == b"alias"
+            assert requests[0].target_player.name == "京介"
+        else:
+            assert path == baseline and path.read_bytes() == b"compatible"
         assert not getattr(kwargs["warmup"], "pov_hud_enabled", False)
         assert getattr(kwargs["warmup"], "recording_hud_enabled", False)
         assert kwargs["warmup"].pov_voice_mode == "enemy"
@@ -183,6 +196,10 @@ def test_recording_api_keeps_copy_alive_through_director_then_cleans(monkeypatch
             asyncio.run(api.execute_recording_queue(body))
     else:
         assert asyncio.run(api.execute_recording_queue(body)) == []
-    assert observed and not observed[0].exists()
+    assert observed and observed[0].exists() == (not with_alias)
+    assert Path(dto.demo.demo_path) == source
+    if not fail:
+        persisted, _ = api._persist_v3_results.await_args.args
+        assert Path(persisted[0].demo.demo_path) == source
     assert source.read_bytes() == b"original"
     assert api._queue_abort_event is None

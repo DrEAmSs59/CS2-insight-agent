@@ -1,3 +1,4 @@
+import os
 import hashlib
 import json
 from pathlib import Path
@@ -12,7 +13,7 @@ from app.entity_lump_kv3 import (
 
 
 RAIN_ROOT = (
-    Path(__file__).resolve().parents[2] / "pov" / "weather_effects" / "rain"
+    Path(os.environ.get("CS2_INSIGHT_MAPFX_TEST_ROOT", "unconfigured-mapfx")) / "weather_effects" / "rain"
 )
 RAIN_DUST2_VENTS = RAIN_ROOT / "de_dust2" / "default_ents.vents_c"
 RAIN_INFERNO_VENTS = RAIN_ROOT / "de_inferno" / "default_ents.vents_c"

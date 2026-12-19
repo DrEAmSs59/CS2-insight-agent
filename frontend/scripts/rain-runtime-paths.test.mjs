@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { afterEach, test } from "vitest";
 import { collectRainRuntimePaths } from "./rain-runtime-paths.mjs";
 
@@ -38,8 +37,10 @@ test("variant payloads cannot escape the bundle resource root", () => {
   }
 });
 
-test("production manifest stages old payloads and all September map variants", () => {
-  const root = fileURLToPath(new URL("../../pov/weather_effects/rain/", import.meta.url));
+test("Workshop manifest includes old payloads and all September map variants", {
+  skip: !process.env.CS2_INSIGHT_MAPFX_TEST_ROOT,
+}, () => {
+  const root = join(process.env.CS2_INSIGHT_MAPFX_TEST_ROOT, "weather_effects", "rain");
   const manifest = JSON.parse(readFileSync(join(root, "manifest.json"), "utf8"));
   const paths = collectRainRuntimePaths(manifest.maps, root);
   for (const name of ["de_ancient", "de_cache", "de_mirage", "de_nuke"]) {

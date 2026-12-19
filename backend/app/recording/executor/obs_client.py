@@ -164,8 +164,10 @@ class OBSClient:
             if not response.status:
                 raise OBSRecordError("GetRecordStatus rejected by OBS")
             data = response.datain or {}
+            if not isinstance(data.get("outputActive"), bool):
+                raise OBSRecordError("GetRecordStatus missing active state")
             return {
-                "outputActive": data.get("outputActive", False),
+                "outputActive": data["outputActive"],
                 "outputPaused": data.get("outputPaused", False),
                 "outputPath": data.get("outputPath", None),
             }

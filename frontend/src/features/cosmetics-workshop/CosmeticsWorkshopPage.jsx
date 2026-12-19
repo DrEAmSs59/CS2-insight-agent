@@ -3,7 +3,7 @@ import { CS2Team } from "@ianlucas/cs2-lib";
 import { useWorkshopLoadoutSelection } from "./workshopLoadoutSelection.js";
 import { LucasCategoryFilter, LucasItemTile, LucasToolSelect } from "./LucasWorkshop.jsx";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ChevronLeft, Layers3, MousePointer2, Rotate3D, ZoomIn } from "lucide-react";
+import { ChevronLeft, Info, Layers3, MousePointer2, Rotate3D, ZoomIn } from "lucide-react";
 import Button from "../../components/ui/Button.jsx";
 import Modal from "../../components/ui/Modal.jsx";
 import { useLocaleStore } from "../../i18n/localeStore.js";
@@ -319,6 +319,15 @@ export default function CosmeticsWorkshopPage() {
         <nav className="lucas-workshop-nav" aria-label={en ? "Workshop views" : "工坊视图"}>
           <Button variant={view === "scheme" ? "primary" : "secondary"} aria-pressed={view === "scheme"} onClick={() => { setPicker(null); setView("scheme"); }}><Layers3 size={16} />{en ? "Item schemes" : "饰品方案"}</Button>
           <Button variant={view === "catalog" ? "primary" : "secondary"} aria-pressed={view === "catalog"} onClick={() => { setPicker(null); setView("catalog"); }}><LucasIcon name="boxes-stacked" />{en ? "Item catalog" : "饰品大全"}</Button>
+          <p role="note" className="flex min-w-0 flex-[1_1_32rem] items-start gap-1.5 text-[13px] leading-5 text-cs2-text-secondary lg:pl-2">
+            <Info aria-hidden className="mt-[3px] h-3.5 w-3.5 shrink-0 text-cs2-accent" />
+            <span>
+              {t("cosmeticsWorkshop.presetHint")}{" "}
+              <span className="inline-block font-medium text-cs2-text-primary">
+                {t("nav.analysis")} → {t("analysis.workspace.tabCosmetics")} → {t("analysis.cosmetics.customize")} → {t("analysis.cosmetics.selectWorkshopScheme")}
+              </span>
+            </span>
+          </p>
         </nav>
         {feedback ? <p role={feedback.tone === "error" ? "alert" : "status"} className={`mt-3 ${feedback.tone === "error" ? "text-cs2-rose-on-surface" : ""}`}>{feedback.text}</p> : null}
         {view === "scheme" ? (

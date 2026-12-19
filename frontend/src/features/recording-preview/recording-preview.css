@@ -227,14 +227,52 @@
 .recording-preview-app .scene-tools button { height: 28px; padding: 0 8px; border: 1px solid var(--cs2-border); border-radius: 4px; font-size: 11px; color: var(--cs2-text-secondary); background: var(--cs2-bg-input); white-space: nowrap; }
 .recording-preview-app .scene-tools button.active { color: var(--cs2-accent); border-color: var(--cs2-accent); background: var(--cs2-accent-soft); }
 .recording-preview-app .scene-tools .skybox-preview-trigger { display: inline-flex; align-items: center; gap: 6px; margin-right: auto; }
-.recording-preview-app .skybox-preview-dialog { width: min(1000px, calc(100vw - 32px)); max-height: calc(100vh - 40px); margin: auto; padding: 0; border: 1px solid var(--cs2-border); border-radius: 10px; background: var(--cs2-bg-card); color: var(--cs2-text-primary); box-shadow: var(--cs2-shadow-lg); }
-.recording-preview-app .skybox-preview-dialog::backdrop { background: var(--cs2-bg-overlay); }
-.recording-preview-app .skybox-preview-content > header { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 16px; }
-.recording-preview-app .skybox-preview-content h2 { margin: 0; font-size: 14px; font-weight: 500; }
-.recording-preview-app .skybox-preview-content header button { display: grid; place-items: center; flex-shrink: 0; width: 30px; height: 30px; border: 0; border-radius: 4px; background: transparent; color: var(--cs2-text-secondary); cursor: pointer; }
-.recording-preview-app .skybox-preview-content header button:hover { background: var(--cs2-border-subtle); color: var(--cs2-text-primary); }
-.recording-preview-app .skybox-preview-content > img { display: block; width: 100%; height: auto; max-height: calc(100vh - 120px); object-fit: contain; background: #121313; }
-.recording-preview-app .skybox-preview-content > p { padding: 50px 20px; text-align: center; color: var(--cs2-text-secondary); }
+.recording-preview-app .skybox-preview-dialog {
+  position: fixed;
+  inset: 0;
+  width: min(1120px, 92vw, calc((100vh - 96px) * 16 / 9));
+  max-height: calc(100vh - 32px);
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--cs2-border);
+  border-radius: 12px;
+  background: var(--cs2-bg-card);
+  color: var(--cs2-text-primary);
+  box-shadow: var(--cs2-shadow-lg);
+}
+.recording-preview-app .skybox-preview-dialog::backdrop { background: rgb(0 0 0 / 65%); backdrop-filter: blur(4px); }
+.recording-preview-app .skybox-preview-content > header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px 10px 18px;
+  border-bottom: 1px solid var(--cs2-border-subtle);
+}
+.recording-preview-app .skybox-preview-content header > svg { flex-shrink: 0; color: var(--cs2-accent); }
+.recording-preview-app .skybox-preview-content h2 {
+  flex: 1;
+  margin: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 14px;
+  font-weight: 600;
+}
+.recording-preview-app .skybox-preview-content header button {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--cs2-text-secondary);
+}
+.recording-preview-app .skybox-preview-content > img { display: block; width: 100%; height: auto; max-height: calc(100vh - 96px); object-fit: contain; }
+.recording-preview-app .skybox-preview-content > p { padding: 50px 20px; text-align: center; font-size: 14px; color: var(--cs2-text-secondary); }
 /* Sidebar rails: all labels/cards start at its left edge and end at its right edge. */
 .recording-preview-app .preview-sidebar { grid-column: 2; grid-row: 1; min-width: 0; margin: 0; padding: 0; border: 0; background: transparent; }
 .recording-preview-app .preview-capture-control { position: relative; margin: 0 0 var(--space-4); }
@@ -412,3 +450,11 @@
 /* Keep the ordinary topbar inside its native AnyHUD bounds. */
 .recording-preview-app .demo-topbar .player-money { margin-top: 4px; }
 .recording-preview-app .demo-topbar .player-utilities { height: 18px; }
+
+.recording-preview-app .mapfx-tools { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; margin-right: auto; }
+@keyframes mapfx-bolt { 0%, 4% { opacity: .95; } 12%, 100% { opacity: 0; } }
+
+@media (max-width: 820px) {
+  .recording-preview-app:not(.recording-preview-embedded) .page-header .header-primary { flex-basis: 100%; flex-wrap: wrap; }
+  .recording-preview-app:not(.recording-preview-embedded) .header-secondary { width: 100%; flex-wrap: wrap; }
+}

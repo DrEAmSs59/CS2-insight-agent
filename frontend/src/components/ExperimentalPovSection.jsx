@@ -1,4 +1,6 @@
+import { weatherEnvironment } from "../utils/recordingMapAppearance.js";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import MapFxStatus from "./MapFxStatus.jsx";
 import API from "../api/api";
 import ExperimentalPovRows from "./ExperimentalPovRows.jsx";
 import { useSkyboxResources } from "../api/skyboxResources";
@@ -18,13 +20,7 @@ import {
   DEFAULT_RECORDING_MAP_MATERIAL,
   normalizeRecordingMapMaterialId,
 } from "../utils/recordingMapMaterial.js";
-import {
-  DEFAULT_RECORDING_MAP_APPEARANCE,
-  RAIN_RECORDING_MAP_APPEARANCE,
-  WAXED_RECORDING_MAP_APPEARANCE,
-  recordingMapAppearanceId,
-  applyRecordingMapAppearanceSelection,
-} from "../utils/recordingMapAppearance.js";
+import MapAppearanceControls from "./MapAppearanceControls.jsx";
 import {
   DEFAULT_RECORDING_WEATHER_EFFECT,
   normalizeRecordingWeatherEffectId,
@@ -98,13 +94,9 @@ export default function ExperimentalPovSection({
   const selectedSkyboxId = normalizeRecordingSkyboxId(recordingSkybox);
   const selectedMapMaterial = normalizeRecordingMapMaterialId(recordingMapMaterial);
   const selectedWeatherEffect = normalizeRecordingWeatherEffectId(recordingWeatherEffect);
-  const selectedMapAppearance = recordingMapAppearanceId(
-    selectedMapMaterial,
-    selectedWeatherEffect,
-  );
   const inputHudSelection = inputHudPlacementFromState(inputHudEnabled, inputHudPosition);
-  const rainSelected = selectedMapAppearance === RAIN_RECORDING_MAP_APPEARANCE;
-  const waxedSelected = selectedMapAppearance === WAXED_RECORDING_MAP_APPEARANCE;
+  const rainSelected = weatherEnvironment(selectedWeatherEffect) === "rain";
+  const waxedSelected = selectedMapMaterial !== DEFAULT_RECORDING_MAP_MATERIAL;
   const canChangeMapAppearance = Boolean(
     onRecordingMapMaterialChange || onRecordingWeatherEffectChange,
   );
@@ -185,7 +177,7 @@ export default function ExperimentalPovSection({
 
   if (layout === "rows") {
     return (
-      <ExperimentalPovRows sceneOnly={sceneOnly} includeSceneEffects={includeSceneEffects} compactRows={compactRows} showSkyboxPreview={showSkyboxPreview}
+      <ExperimentalPovRows visible={visible} sceneOnly={sceneOnly} includeSceneEffects={includeSceneEffects} compactRows={compactRows} showSkyboxPreview={showSkyboxPreview}
         t={t}
         experimentalPovEnabled={experimentalPovEnabled}
         onExperimentalPovChange={onExperimentalPovChange}
@@ -199,7 +191,8 @@ export default function ExperimentalPovSection({
         onInputHudDisplayModeChange={onInputHudDisplayModeChange}
         onInputHudPositionChange={onInputHudPositionChange}
         canChangeMapAppearance={canChangeMapAppearance}
-        selectedMapAppearance={selectedMapAppearance}
+        selectedMapMaterial={selectedMapMaterial}
+        selectedWeatherEffect={selectedWeatherEffect}
         waxedSelected={waxedSelected}
         rainSelected={rainSelected}
         onRecordingMapMaterialChange={onRecordingMapMaterialChange}
@@ -406,37 +399,23 @@ export default function ExperimentalPovSection({
           className="mt-4 border-t border-amber-500/20 pt-4"
           data-testid="experimental-map-material-card"
         >
-          <label className="block text-[11px] text-cs2-text-secondary">
+          <div className="block text-[11px] text-cs2-text-secondary">
             <span className="block font-semibold text-cs2-text-primary">
               {t("record.mapMaterialTitle")}
             </span>
             <span className="mt-1 block text-[10px] leading-relaxed text-cs2-text-muted">
               {t("record.mapMaterialSubtitle")}
             </span>
-            <select
-              aria-label={t("record.mapMaterialSelectLabel")}
-              value={selectedMapAppearance}
+            {visible && <MapFxStatus />}
+            <MapAppearanceControls
+              material={selectedMapMaterial}
+              weather={selectedWeatherEffect}
+              onMaterialChange={onRecordingMapMaterialChange}
+              onWeatherChange={onRecordingWeatherEffectChange}
+              onSkyboxChange={onRecordingSkyboxChange}
               disabled={checkboxDisabled}
-              onChange={(event) => {
-                applyRecordingMapAppearanceSelection(event.target.value, {
-                  onRecordingMapMaterialChange,
-                  onRecordingWeatherEffectChange,
-                  onRecordingSkyboxChange,
-                });
-              }}
-              className="mt-2 w-full rounded border border-cs2-border bg-cs2-bg-input px-2 py-1.5 text-xs text-cs2-text-primary outline-none focus:border-cs2-accent/50 disabled:opacity-40"
-            >
-              <option value={DEFAULT_RECORDING_MAP_APPEARANCE}>
-                {t("record.mapMaterialDefault")}
-              </option>
-              <option value={WAXED_RECORDING_MAP_APPEARANCE}>
-                {t("record.mapMaterialWaxedReflection")}
-              </option>
-              <option value={RAIN_RECORDING_MAP_APPEARANCE}>
-                {t("record.weatherEffectRain")}
-              </option>
-            </select>
-          </label>
+            />
+          </div>
           {waxedSelected ? (
             <>
               <p className="mt-2 text-[10px] leading-relaxed text-cs2-text-muted">
@@ -480,7 +459,7 @@ export default function ExperimentalPovSection({
               className="mt-2 w-full rounded border border-cs2-border bg-cs2-bg-input px-2 py-1.5 text-xs text-cs2-text-primary outline-none focus:border-cs2-accent/50 disabled:opacity-40"
             >
               <option value={DEFAULT_RECORDING_SKYBOX}>
-                {t(rainSelected ? "record.skyboxRainDefault" : "record.skyboxDefault")}
+                {t(weatherEnvironment(selectedWeatherEffect) === "night_storm" ? "record.skyboxNightStormDefault" : weatherEnvironment(selectedWeatherEffect) === "snow" ? "record.skyboxSnowDefault" : rainSelected ? "record.skyboxRainDefault" : "record.skyboxDefault")}
               </option>
               <optgroup label={t("record.skyboxSolidColorOptions")}>
                 {solidColorSkyboxOptions.map((item) => (

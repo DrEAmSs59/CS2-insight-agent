@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 import os
-import shutil
 import subprocess
 import sys
 import threading
@@ -21,8 +20,10 @@ from .cs2_config_backup import (
     write_persistent_backup_from_snap,
 )
 from .chroma_demo_copy import prepare_chroma_demo_copy
+from .demo_cache import copy_writable_demo
 from .demo_compat_service import ensure_demo_compatible
 from .demo_baseline_compat import repair_recording_baseline
+from .snow_demo_footsteps import apply_snow_demo_footsteps
 from .map_material_vpk import DEFAULT_MAP_MATERIAL_ID
 from .weather_effects import visual_layer_console_commands
 from .pov_constants import POV_CORE_FORCED_COMMANDS, pov_tail_commands
@@ -359,31 +360,24 @@ class DemoPlaybackService:
                 # before any managed CS2 process is allowed to start.
                 player_config_snapshot = self._start_player_config_protection(cs2_path)
 
-                effective_demo_path = dem_path
+                # Compatibility and snow/chroma rewrites only touch this session's disposable copy.
                 if options.player_aliases:
                     create_player_alias_copy(dem_path, copied_demo, options.player_aliases)
-                    effective_demo_path = copied_demo
-                compat = ensure_demo_compatible(effective_demo_path)
+                else:
+                    copy_writable_demo(dem_path, copied_demo)
+                compat = ensure_demo_compatible(copied_demo)
                 selected_skybox = str(options.skybox_id or "").strip().lower()
                 chroma_redirect_report = None
                 if options.enabled and selected_skybox in CHROMA_SKYBOX_IDS:
-                    demo_map_name = _detect_chroma_demo_map_name(effective_demo_path)
-                    chroma_output = (
-                        copied_demo.with_name(f"{stem}_chroma.dem")
-                        if options.player_aliases
-                        else copied_demo
-                    )
+                    demo_map_name = _detect_chroma_demo_map_name(copied_demo)
+                    chroma_output = copied_demo.with_name(f"{stem}_chroma.dem")
                     try:
                         chroma_copy_report = prepare_chroma_demo_copy(
-                            effective_demo_path,
-                            chroma_output,
-                            map_name=demo_map_name,
+                            copied_demo, chroma_output, map_name=demo_map_name,
                         )
-                        if options.player_aliases:
-                            os.replace(chroma_output, copied_demo)
+                        os.replace(chroma_output, copied_demo)
                     finally:
-                        if options.player_aliases:
-                            chroma_output.unlink(missing_ok=True)
+                        chroma_output.unlink(missing_ok=True)
                     chroma_redirect_report = chroma_copy_report.manifest_report
                     chroma_handle_report = chroma_copy_report.handle_report
                     logger.info(
@@ -393,11 +387,16 @@ class DemoPlaybackService:
                         chroma_handle_report.input_sha256,
                         chroma_handle_report.output_sha256,
                     )
-                elif not options.player_aliases:
-                    shutil.copy2(dem_path, copied_demo)
                 # Apply the shared late-baseline fix to the final disposable
                 # playback copy, after alias/chroma rewrites and before launch.
                 repair_recording_baseline(copied_demo)
+                from .mapfx_scene import snow_footsteps
+                if options.enabled and snow_footsteps(options.weather_effect_id):
+                    from .mapfx_assets import resource_session
+                    with resource_session():
+                        apply_snow_demo_footsteps(
+                            copied_demo, assets_dir=pov_manager.get_weather_effect_assets_dir("snow")
+                        )
                 logger.info(
                     "Direct playback compatibility ready: cached=%s outcome=%s "
                     "removed_type138=%d removed_win_panel=%d "

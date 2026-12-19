@@ -39,6 +39,25 @@ def test_demo_recording_xray_controls_overhead_ids(batch, hidden, xray):
     assert effective(_filter_post_spec_console_lines(commands), "cl_drawhud_force_teamid_overhead") == expected
 
 
+@pytest.mark.parametrize("batch", [False, True])
+def test_simplified_hud_wins_over_forced_radar(batch):
+    warmup = {"cl_draw_only_deathnotices": True}
+    if batch:
+        warmup["console_cmds"] = ['CL_DRAW_ONLY_DEATHNOTICES "1"']
+    commands = recording_commands(warmup, custom="cl_drawhud_force_radar 1")
+    assert effective(commands, "cl_drawhud_force_radar") == "-1"
+    after_spec = _filter_post_spec_console_lines(commands)
+    assert [c for c in after_spec if c.startswith("cl_drawhud_force_radar ")] == ["cl_drawhud_force_radar -1"]
+    assert "cl_drawhud_force_radar -1" not in _filter_post_spec_console_lines([*commands, "cl_drawhud_force_radar 0"])
+
+
+@pytest.mark.parametrize("radar", ["", "cl_drawhud_force_radar 1", "cl_drawhud_force_radar -1"])
+def test_normal_hud_preserves_custom_radar(radar):
+    commands = recording_commands({"cl_draw_only_deathnotices": True},
+                                  custom=f"cl_draw_only_deathnotices false\n{radar}")
+    assert [c for c in commands if c.startswith("cl_drawhud_force_radar ")] == ([radar] if radar else [])
+
+
 @pytest.mark.parametrize("xray", [False, True])
 def test_custom_xray_override_and_stale_overhead_setting_stay_consistent(xray):
     commands = recording_commands({
@@ -98,4 +117,6 @@ def test_queue_embeds_demo_policy_and_preserves_pov_override(monkeypatch, tmp_pa
     )))
     assert len(installed) == 1
     commands = installed[0]["session_console_commands"]
+    if pov or hidden:
+        assert effective(commands, "cl_drawhud_force_radar") == ("0" if pov else "-1")
     assert effective(commands, "cl_drawhud_force_teamid_overhead") == ("1" if pov or (xray and not hidden) else "-1")

@@ -4,12 +4,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useLocaleStore } from "../i18n/localeStore.js";
 import DemoPlayOptionsModal from "./DemoPlayOptionsModal.jsx";
 
+vi.mock("../api/api.js", () => ({ default: { get: vi.fn().mockResolvedValue({ data: { status: "ready" } }) } }));
+
 describe("DemoPlayOptionsModal", () => {
   beforeEach(() => {
     useLocaleStore.getState().hydrate("zh");
   });
 
-  it("previews the in-game layout and offers advanced playback after preflight", () => {
+  it("previews the in-game layout and offers advanced playback after preflight", async () => {
     const onPlayAdvanced = vi.fn();
     const onRecordingSkyboxChange = vi.fn();
     const onRecordingMapMaterialChange = vi.fn();
@@ -96,25 +98,26 @@ describe("DemoPlayOptionsModal", () => {
       .toBe("/skyboxes/cartoon3.webp");
     fireEvent.change(skyboxSelect, { target: { value: customSkyboxId } });
     expect(onRecordingSkyboxChange).toHaveBeenCalledWith(customSkyboxId);
-    const materialSelect = screen.getByRole("combobox", { name: "高级播放地图材质" });
+    expect(await screen.findByText("MapFX 工坊资源包已安装")).toBeTruthy();
+    const materialSelect = screen.getByRole("combobox", { name: "地面反光" });
     expect(materialSelect.value).toBe("waxed_reflection");
     expect(Array.from(materialSelect.options).map(({ value, textContent }) => ({
       value,
       label: textContent,
     }))).toEqual([
-      { value: "default", label: "原始地图材质（不替换）" },
-      { value: "waxed_reflection", label: "打蜡反光倒影" },
-      { value: "rain", label: "下雨（武器带水滴）" },
+      { value: "default", label: "原始" },
+      { value: "waxed_reflection", label: "打蜡" },
+      { value: "waxed_reflection_strong", label: "加强打蜡" },
     ]);
-    expect(screen.queryByRole("combobox", { name: "高级播放天气效果" })).toBeNull();
+    expect(screen.getByRole("combobox", { name: "环境光照" }).options).toHaveLength(3);
     expect(screen.queryByText(/地表积雪/)).toBeNull();
     fireEvent.change(materialSelect, { target: { value: "default" } });
     expect(onRecordingMapMaterialChange).toHaveBeenCalledWith("default");
-    expect(onRecordingWeatherEffectChange).toHaveBeenCalledWith("default");
-    fireEvent.change(materialSelect, { target: { value: "rain" } });
+    expect(onRecordingWeatherEffectChange).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByRole("combobox", { name: "环境光照" }), { target: { value: "rain" } });
     expect(onRecordingMapMaterialChange).toHaveBeenCalledWith("default");
-    expect(onRecordingWeatherEffectChange).toHaveBeenCalledWith("rain");
-    expect(onRecordingSkyboxChange).toHaveBeenCalledWith("default");
+    expect(onRecordingWeatherEffectChange).toHaveBeenCalledWith("fx2.rain.dry.000");
+    expect(onRecordingSkyboxChange).toHaveBeenLastCalledWith(customSkyboxId);
 
     const preview = screen.getByTestId("demo-play-preview");
     expect(screen.queryByTestId("demo-play-input-hud-option")).toBeNull();
@@ -172,10 +175,11 @@ describe("DemoPlayOptionsModal", () => {
     expect(skyboxSelect.disabled).toBe(false);
     expect(screen.getAllByText(/默认使用 Train 阴天天空/).length).toBeGreaterThan(0);
 
-    const materialSelect = screen.getByRole("combobox", { name: "高级播放地图材质" });
-    expect(materialSelect.value).toBe("rain");
+    const materialSelect = screen.getByRole("combobox", { name: "地面反光" });
+    expect(materialSelect.value).toBe("default");
+    expect(screen.getByRole("combobox", { name: "环境光照" }).value).toBe("rain");
     expect(materialSelect.disabled).toBe(false);
-    expect(screen.queryByRole("combobox", { name: "高级播放天气效果" })).toBeNull();
+    expect(screen.getByRole("combobox", { name: "环境光照" }).options).toHaveLength(3);
     expect(onRecordingSkyboxChange).not.toHaveBeenCalled();
     expect(onRecordingWeatherEffectChange).not.toHaveBeenCalled();
     expect(onRecordingMapMaterialChange).not.toHaveBeenCalled();

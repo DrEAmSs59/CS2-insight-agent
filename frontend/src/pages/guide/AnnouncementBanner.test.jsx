@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { useLocaleStore } from "../../i18n/localeStore.js";
 import AnnouncementBanner from "./AnnouncementBanner.jsx";
@@ -98,6 +98,33 @@ describe("AnnouncementBanner", () => {
     fireEvent.click(await screen.findByRole("button", { name: "查看详情" }));
 
     expect(desktopBridgeMock.openExternal).toHaveBeenCalledWith("https://ciacut.cc/notice");
+  });
+
+  test("switches the detail URL immediately even if the English body is missing", () => {
+    const zh = "https://ciacut.cc/notice", en = "https://ciacut.win/news";
+    render(<AnnouncementBanner items={[announcement({ body_en: null, link_url: zh, link_url_en: en })]} />);
+    fireEvent.click(screen.getByRole("button", { name: "查看详情" }));
+    act(() => setLocale("en"));
+    expect(screen.getByText("服务器将于今晚维护")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "View details" }));
+    act(() => setLocale("zh"));
+    fireEvent.click(screen.getByRole("button", { name: "查看详情" }));
+    expect(desktopBridgeMock.openExternal.mock.calls).toEqual([[zh], [en], [zh]]);
+  });
+
+  test("uses the legacy link in English and hides an English-only link in Chinese", () => {
+    const zh = "https://ciacut.cc/notice", en = "https://ciacut.win/news";
+    setLocale("en");
+    render(<AnnouncementBanner items={[
+      announcement({ link_url: zh }),
+      announcement({ id: "a2", link_url_en: en }),
+    ]} />);
+    fireEvent.click(screen.getByRole("button", { name: "View details" }));
+    fireEvent.click(screen.getByRole("button", { name: "Next announcement" }));
+    fireEvent.click(screen.getByRole("button", { name: "View details" }));
+    act(() => setLocale("zh"));
+    expect(screen.queryByRole("button", { name: "查看详情" })).toBeNull();
+    expect(desktopBridgeMock.openExternal.mock.calls).toEqual([[zh], [en]]);
   });
 
   test("marks warnings with the warning style", async () => {

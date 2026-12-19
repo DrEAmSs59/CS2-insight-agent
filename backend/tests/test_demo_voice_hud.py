@@ -3029,6 +3029,7 @@ def test_pov_manager_installs_generated_voice_package(monkeypatch, tmp_path: Pat
     monkeypatch.setattr(pov_hud_manager, "load_input_report", lambda _path: input_report)
     manager = PovHudManager(SimpleNamespace(cs2_path=str(cs2)))
     monkeypatch.setattr(manager, "get_project_pov_dir", lambda: pov_dir)
+    monkeypatch.setattr(manager, "_mapfx_root", lambda: pov_dir)
 
     result = manager.install(demo_path=demo)
 

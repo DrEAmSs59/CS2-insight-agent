@@ -8,7 +8,7 @@ redirecting only manifest-declared inline entries to appended payloads.
 The official package is never modified.  Source data and replacement payloads
 are copied in bounded chunks to a sibling temporary file, verified on disk, and
 atomically committed to a caller-selected staging path outside the game tree.
-No full main-map package or replacement payload is held in memory.
+Retail physics deltas are decoded one resource at a time before final verification.
 """
 
 from __future__ import annotations
@@ -17,6 +17,8 @@ import hashlib
 import os
 import re
 import struct
+import tempfile
+from contextlib import ExitStack
 import uuid
 import zlib
 from collections.abc import Mapping
@@ -42,6 +44,7 @@ _ALLOWED_REPLACEMENT_KINDS = frozenset(
         "main_entity_lump",
         "main_worldnode_scene_filter",
         "main_worldnode_static_model",
+        "main_world_physics_surfaces",
     }
 )
 _COPY_CHUNK_SIZE = 8 * 1024 * 1024
@@ -75,6 +78,7 @@ class _ReplacementSpec:
     payload_size: int
     payload_sha256: str
     payload_crc32: int
+    physics_delta: tuple[int, str] | None
 
 
 @dataclass(frozen=True)
@@ -300,12 +304,25 @@ def _parse_profile(
             raise ChromaMainMapError(
                 f"main_worldnode_static_model path is not a WorldNode model: {entry_path}"
             )
+        if kind == "main_world_physics_surfaces" and (
+            entry_path != f"{required_entry_prefix}world_physics.vmdl_c"
+        ):
+            raise ChromaMainMapError(f"invalid main-map physics surface resource: {entry_path}")
         if entry_path in seen_entries:
             raise ChromaMainMapError(f"duplicate replacement entry: {entry_path}")
         seen_entries.add(entry_path)
+        delta_identity = None
+        if "physics_delta" in raw_replacement:
+            delta = raw_replacement["physics_delta"]
+            if (kind != "main_world_physics_surfaces" or not isinstance(delta, Mapping)
+                    or delta.get("format") != "kv3-zstd-v1"):
+                raise ChromaMainMapError("invalid snow physics delta")
+            delta_identity = (_size_value(delta.get("size"), field="physics_delta.size"),
+                              _sha256_value(delta.get("sha256"), field="physics_delta.sha256"))
         replacements.append(
             _ReplacementSpec(
                 kind=kind,
+                physics_delta=delta_identity,
                 status=replacement_status,
                 entry_path=entry_path,
                 original_size=_size_value(
@@ -628,6 +645,7 @@ def _verify_output_file(
 
 def _build_chroma_main_map_vpk(
     *,
+    scratch: ExitStack,
     csgo_dir: Path,
     payload_root: Path,
     output_path: Path,
@@ -719,11 +737,26 @@ def _build_chroma_main_map_vpk(
                     f"official main-map entry SHA-256 changed: {replacement.entry_path}"
                 )
 
-            payload_path = _resolve_file(
-                payloads_root,
-                replacement.payload_relative_path,
-                field=f"payload for {replacement.entry_path}",
-            )
+            relative = replacement.payload_relative_path
+            if replacement.physics_delta is not None:
+                from .snow_physics_delta import restore_physics
+
+                patch = _resolve_file(payloads_root, relative + ".delta", field="snow physics delta")
+                patch_size, patch_hash = replacement.physics_delta
+                if (patch.stat().st_size != patch_size or patch_size > 64 * 1024 * 1024
+                        or max(entry.length, replacement.payload_size) > 64 * 1024 * 1024):
+                    raise ChromaMainMapError("snow physics delta size mismatch")
+                patch_bytes = patch.read_bytes()
+                if hashlib.sha256(patch_bytes).hexdigest() != patch_hash:
+                    raise ChromaMainMapError("snow physics delta hash mismatch")
+                source_stream.seek(source_header.data_start + entry.offset)
+                restored = restore_physics(source_stream.read(entry.length), patch_bytes, replacement.payload_size)
+                temporary = scratch.enter_context(tempfile.TemporaryDirectory(prefix="insight-snow-physics-"))
+                payload_path = Path(temporary) / "world_physics.vmdl_c"
+                payload_path.write_bytes(restored)
+                del restored
+            else:
+                payload_path = _resolve_file(payloads_root, relative, field=f"payload for {replacement.entry_path}")
             payload_size, payload_sha256, payload_crc32 = _hash_file_with_crc(payload_path)
             if payload_size != replacement.payload_size:
                 raise ChromaMainMapError(
@@ -948,14 +981,16 @@ def build_chroma_main_map_vpk(
     if not isinstance(manifest, Mapping):
         raise ChromaMainMapError("chroma main-map manifest must be an object")
     try:
-        return _build_chroma_main_map_vpk(
-            csgo_dir=Path(csgo_dir),
-            payload_root=Path(payload_root),
-            output_path=Path(output_path),
-            manifest=manifest,
-            map_name=map_name,
-            require_in_game_confirmed=bool(require_in_game_confirmed),
-        )
+        with ExitStack() as scratch:
+            return _build_chroma_main_map_vpk(
+                scratch=scratch,
+                csgo_dir=Path(csgo_dir),
+                payload_root=Path(payload_root),
+                output_path=Path(output_path),
+                manifest=manifest,
+                map_name=map_name,
+                require_in_game_confirmed=bool(require_in_game_confirmed),
+            )
     except ChromaMainMapError:
         raise
     except _vpk.ChromaSkyboxChildError as exc:

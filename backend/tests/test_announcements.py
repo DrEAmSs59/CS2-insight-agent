@@ -83,6 +83,7 @@ def test_requests_announcements_for_the_free_edition_by_default(serve, monkeypat
                 "body_zh": "服务器维护通知",
                 "body_en": "Maintenance notice",
                 "link_url": "https://ciacut.cc/notice",
+                "link_url_en": None,
             }
         ],
     }
@@ -103,6 +104,21 @@ def test_unknown_edition_falls_back_to_free(serve, monkeypatch):
     announcements.get_announcements()
 
     assert server.requests[0]["edition"] == ["free"]
+
+
+def test_bilingual_links_are_cached_together_and_validated_independently(serve):
+    zh, en = "https://ciacut.cc/notice", "https://ciacut.win/news"
+    server = serve({"announcements": [
+        _item(link_url_en=en),
+        _item(id="en-only", link_url=None, link_url_en=en),
+        _item(id="bad-english", link_url_en="http://example.org/"),
+    ]})
+    result = announcements.get_announcements()
+    assert [(row["link_url"], row["link_url_en"]) for row in result["announcements"]] == [
+        (zh, en), (None, en), (zh, None),
+    ]
+    assert announcements.get_announcements() == result
+    assert server.requests == [{"edition": [result["edition"]]}]
 
 
 def test_invalid_fields_are_dropped_or_normalized(serve):

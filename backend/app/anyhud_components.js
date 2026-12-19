@@ -49,6 +49,7 @@ function childEntries(panel) {
 }
 function hudInventory(root, layout, scope) {
     const items=new Map(), primary=[], children=new Map();
+    let bottomPanel=null, bottomKeys=[];
     const requested=new Set();
     function request(key, include) {
         if(include && key)requested.add(key);
@@ -101,8 +102,12 @@ function hudInventory(root, layout, scope) {
                 scan(q,path+"."+c.id); return;
             }
             if(type==="CSGOHudHealthAmmoCenter"){
+                bottomPanel=q;
+                const start=primary.length;
                 split(q,[["hud-HA-main","health",true],["hud-WPN-main","ammo"],["HudSpecplayer__Avatar","emblem",true],
-                    ["jsHudSpecplayer__Bg","spectator"],["hud-HA__kills","hud-HA__kills"]]);return;
+                    ["jsHudSpecplayer__Bg","spectator"],["hud-HA__kills","hud-HA__kills"]]);
+                bottomKeys=primary.slice(start);
+                return;
             }
             if(type==="CSGOHudTeamCounter"){add(q.FindChildTraverse("TeamCounter") || q,"topbar","头像与回合信息");return;}
             if(type==="CSGOHudWeaponSelection"){add(q.FindChildTraverse("weapon-selection-list") || q,"weapons","装备栏");return;}
@@ -125,5 +130,5 @@ function hudInventory(root, layout, scope) {
         const order=k=>{const i=frequentKeys.indexOf(k);return i<0?100:i;};
         return order(a)-order(b) || (a<b?-1:a>b?1:0);
     });
-    return {items:items,primary:primary,children:children};
+    return {items,primary,children,bottomPanel,bottomKeys};
 }

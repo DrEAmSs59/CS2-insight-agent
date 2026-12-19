@@ -121,6 +121,14 @@ export default function RecordingSettingsPreview({ recording: liveRecording, con
   const settings = previewSettings(recording, anyhud || editingAnyHud);
   const outputResolution = validateWarmupResolution(recording.warmup);
   const [tab, setTab] = useState('camera');
+  const [weatherPaused, setWeatherPaused] = useState(() =>
+    typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
+  const [compare, setCompare] = useState(false);
+  useEffect(() => { setCompare(false); }, [tab, recording.weatherEffectId, recording.mapMaterialId, recording.skyboxId]);
+  const sceneRecording = tab === 'scene' && compare ? {
+    ...recording, weatherEffectId: 'default', mapMaterialId: 'default', skyboxId: 'default',
+    capture: { ...recording.capture, skybox_id: 'default' },
+  } : recording;
   useEffect(() => { if (!TABS.some(item => item.id === tab)) setTab('camera'); }, [tab]);
   const [selected, setSelected] = useState('input');
   const [events, setEvents] = useState({ kills: 3, roundKills: 3, scoreboard: false, flash: 0 });
@@ -251,7 +259,7 @@ export default function RecordingSettingsPreview({ recording: liveRecording, con
               data-source-aspect={viewport.sourceAspect} data-display-aspect={viewport.displayAspect}
               style={{ width: `${viewport.hostWidthPercent}%`, aspectRatio: viewport.displayAspect }}>
               <div className="game-stage" style={{ width: viewport.width, transform: `scale(${stageScale}, ${stageScaleY})` }}>
-                <CameraPreview recording={recording} viewportScale={stageScale} xray={settings.xray} />
+                <CameraPreview recording={sceneRecording} weatherPaused={weatherPaused} viewportScale={stageScale} xray={settings.xray} />
                 {settings.crosshair && !chosenCrosshair?.hidden && (chosenCrosshair
                   ? <PreviewCrosshair className="game-crosshair" color={chosenCrosshair.color} size={26 * viewport.height / 1080} />
                   : <div className="game-crosshair">+</div>)}
@@ -279,7 +287,15 @@ export default function RecordingSettingsPreview({ recording: liveRecording, con
                 {!!events.flash && settings.flash && <div key={events.flash} className="flash-overlay" style={{ '--flash-opacity': settings.pov ? 1 : settings.flashOpacity }} />}
               </div>
             </div></div>
-            <div className="scene-tools"><SkyboxPreviewButton
+            <div className="scene-tools">
+              {tab === 'scene' && <span className="mapfx-tools">
+                {t('record.scene.sim')}
+                <button type="button" aria-pressed={compare} className={compare ? 'active' : ''}
+                  onClick={() => setCompare(v => !v)}>{t(compare ? 'record.scene.restore' : 'record.scene.compare')}</button>
+                <button type="button" disabled={compare} aria-pressed={weatherPaused}
+                  onClick={() => setWeatherPaused(v => !v)}>{t(weatherPaused ? 'record.scene.resume' : 'record.scene.pause')}</button>
+              </span>}
+              <SkyboxPreviewButton
               key={recording.skyboxId}
               skyboxId={recording.skyboxId}
             /><div>

@@ -14,6 +14,29 @@ const messages = {
 const t = (key) => messages[key] || key;
 
 describe("recordingErrorMessage", () => {
+  it.each([
+    ["PauseRecord unconfirmed, fallback failed: StopRecord", "ObsPauseStop"],
+    ["PauseRecord unconfirmed", "ObsPause"],
+    ["ResumeRecord: expected state not observed", "ObsResume"],
+    ["StartRecord failed", "ObsStart"],
+    ["StopRecord finalization failed", "ObsStop"],
+    ["OBS stopped without a confirmed output path", "ObsPath"],
+    ["OBS is already recording", "ObsBusy"],
+    ["demo_pause command not delivered", "DemoPause"],
+  ])("explains %s", (error, key) => {
+    expect(recordingErrorMessage({ error }, t)).toBe("queue.error" + key);
+  });
+
+  it.each([
+    ["selection command not delivered", "SpecCommand"],
+    ["no fresh player feedback", "SpecFeedback"],
+    ["different player observed", "SpecDifferent"],
+  ])("preserves the player check despite a generic OBS error: %s", (error, key) => {
+    expect(recordingErrorMessage({
+      error: "OBS failed", segment_results: [{ status: "spec_failed", error }],
+    }, t)).toBe("queue.error" + key);
+  });
+
   it("localizes the voice isolation failure shown after CS2 exits", () => {
     expect(recordingErrorMessage({
       error: "voice isolation failed before recording: voice mask injection returned false",

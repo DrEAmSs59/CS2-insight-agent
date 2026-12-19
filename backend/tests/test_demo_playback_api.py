@@ -229,7 +229,7 @@ def test_launch_rejects_unknown_weather_effect(monkeypatch, tmp_path: Path):
 
     body = playback_api.DemoPlaybackOptionsBody(
         pov_hud=playback_api.DemoPlaybackPovBody(enabled=True),
-        weather_effect=playback_api.DemoPlaybackWeatherEffectBody(id="blizzard"),
+        weather_effect=playback_api.DemoPlaybackWeatherEffectBody(id="unknown_storm"),
     )
     with pytest.raises(HTTPException) as exc_info:
         playback_api.launch_cs2_play_demo(demo, body)

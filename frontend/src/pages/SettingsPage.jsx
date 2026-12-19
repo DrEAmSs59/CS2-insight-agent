@@ -10,6 +10,7 @@ import { useAppShell } from "../context/AppShellContext";
 import { desktopBridge } from "../desktop/desktopBridge.js";
 import RecordingParamsPage from "./RecordingParamsPage";
 import ObsHostField from "../components/settings/ObsHostField.jsx";
+import { SponsorOptions } from "../components/SponsorModal.jsx";
 import GameResourcesSettings from "../components/settings/GameResourcesSettings.jsx";
 import { backgrounds } from "../features/cosmetics-workshop/lucasBackgrounds.js";
 import { saveLucasBackground, useLucasBackground } from "../features/cosmetics-workshop/lucasAppearance.js";
@@ -1266,7 +1267,14 @@ export default function SettingsPage() {
                   </SettingsRow>
                 </SettingsGroup>
 
-                <SettingsGroup title={t("settings.groupFeedback")} search={hidden(t("settings.groupFeedback"), "github issue bug", officialDomain, t("settings.aboutOfficialWebsite"), t("settings.btnSponsor"))}>
+                <SettingsGroup
+                  title={t("settings.groupFeedback")}
+                  search={hidden(
+                    t("settings.groupFeedback"), "github issue bug", officialDomain,
+                    t("settings.aboutOfficialWebsite"), t("settings.btnSponsor"),
+                    effectiveLocale === "en" ? "Patreon" : `${t("settings.sponsorWx")} ${t("settings.sponsorAli")}`
+                  )}
+                >
                   <SettingsRow label={t("settings.aboutOfficialWebsite")} description={officialDomain} testId="settings-official-website">
                     <SettingsButton variant="ghost" icon={ExternalLink} onClick={() => openExternalLink(`https://${officialDomain}`)}>
                       {t("settings.aboutOpen")}
@@ -1297,28 +1305,8 @@ export default function SettingsPage() {
                       {t("settings.aboutOpen")}
                     </SettingsButton>
                   </SettingsRow>
-                  <SettingsRow label={t("settings.btnSponsor")} stacked>
-                    <div className="grid w-full grid-cols-2 items-start gap-6">
-                      {[{
-                    file: "wx.jpg",
-                    labelKey: "settings.sponsorWx",
-                    width: 1152,
-                    height: 1152
-                  }, {
-                    file: "ali.jpg",
-                    labelKey: "settings.sponsorAli",
-                    width: 1170,
-                    height: 1393
-                  }].map(({
-                    file,
-                    labelKey,
-                    width,
-                    height
-                  }) => <figure key={file} className="min-w-0 text-center">
-                          <img src={`${import.meta.env.BASE_URL}asset/${file}`} alt={t(labelKey)} width={width} height={height} loading="lazy" className="mx-auto block h-auto w-full max-w-sm rounded-lg border border-cs2-border" />
-                          <figcaption className="mt-2 text-xs text-cs2-text-muted">{t(labelKey)}</figcaption>
-                        </figure>)}
-                    </div>
+                  <SettingsRow label={t("settings.btnSponsor")} stacked={effectiveLocale === "zh"}>
+                    <SponsorOptions />
                   </SettingsRow>
                 </SettingsGroup>
               </>}

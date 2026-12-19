@@ -8,7 +8,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -31,6 +31,7 @@ from ..env_utils import (
     resolve_config_path,
     save_config,
 )
+from .. import mapfx_download
 from ..map_material_vpk import MapMaterialVpkError, normalize_map_material_id
 from ..skybox_vpk import SkyboxVpkError, normalize_skybox_id
 from ..weather_effects import WeatherEffectError, normalize_weather_effect_id
@@ -98,6 +99,20 @@ def get_config():
 
     data["effective_locale"] = resolve_effective_locale(data.get("locale", "auto"))
     return data
+
+
+@router.get("/api/config/mapfx")
+def get_mapfx_status(check_updates: bool = False):
+    return mapfx_download.status(load_config().cs2_path, check_updates=check_updates)
+
+
+@router.post("/api/config/mapfx/download", status_code=202)
+def download_mapfx(locale: Literal["zh", "en"] | None = None):
+    from ..env_utils import resolve_effective_locale
+
+    # The web UI resolves "auto" against its own display language.
+    config = load_config()
+    return mapfx_download.start(config.cs2_path, locale or resolve_effective_locale(config.locale))
 
 
 @router.get("/api/app/update-info")
@@ -421,11 +436,6 @@ async def update_config(payload: ConfigPayload):
         except WeatherEffectError as exc:
             raise HTTPException(422, str(exc)) from exc
         cfg.recording_weather_effect = weather_effect_id
-    if (
-        str(getattr(cfg, "recording_map_material", "default")) != "default"
-        and str(getattr(cfg, "recording_weather_effect", "default")) != "default"
-    ):
-        raise HTTPException(422, "打蜡与天气效果不能同时启用。")
     if payload.cs2_extra_launch_args is not None:
         next_launch_args = str(payload.cs2_extra_launch_args)
         if payload.cs2_extra_launch_args_user_configured is not None:

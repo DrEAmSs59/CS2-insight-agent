@@ -42,6 +42,10 @@ OBS_FAST_STOP_DEADLINE_SEC: float = 5.0   # max wait: stopped after StopRecord
 OBS_FAST_POLL_INTERVAL_SEC: float = 0.08  # 80 ms between polls
 OBS_FAST_STATUS_TIMEOUT_SEC: float = 0.8  # per-poll GetRecordStatus timeout
 
+# One additional read-only probe on a different connection. Do not replay
+# recording commands when an acknowledgement or status update is late.
+OBS_CONFIRM_GRACE_SEC = 3.0
+OBS_STOP_GRACE_SEC = 5.0
 OBS_STOP_RETRIES: int = 3                  # retries in force_stop_recording
 
 
@@ -135,6 +139,22 @@ class OBSRecordingController:
         predicate: Callable[[dict], bool],
         deadline_sec: float,
     ) -> dict:
+        try:
+            return await self._poll_state(display_name, predicate, deadline_sec)
+        except OBSControlError as exc:
+            grace = OBS_STOP_GRACE_SEC if display_name == "StopRecord" else OBS_CONFIRM_GRACE_SEC
+            logger.warning("[RecordingV3] %s delayed, rechecking on a new connection: %s",
+                           display_name, exc)
+            status = await self._poll_state(display_name, predicate, grace)
+            logger.info("[RecordingV3] %s confirmed on second connection", display_name)
+            return status
+
+    async def _poll_state(
+        self,
+        display_name: str,
+        predicate: Callable[[dict], bool],
+        deadline_sec: float,
+    ) -> dict:
         """
         Open a fresh OBS connection and poll GetRecordStatus every
         OBS_FAST_POLL_INTERVAL_SEC until *predicate* is satisfied or deadline.
@@ -146,6 +166,10 @@ class OBSRecordingController:
         try:
             await asyncio.to_thread(poll_client.connect)
         except Exception as _ce:
+            try:
+                await asyncio.to_thread(poll_client.disconnect)
+            except Exception:
+                pass
             raise OBSControlError(f"{display_name}: poll connection failed: {_ce}") from _ce
 
         try:
@@ -223,13 +247,20 @@ class OBSRecordingController:
                 pass
 
     async def _fresh_stop(self) -> Optional[str]:
-        fresh = self._new_client(command_timeout=OBS_STATUS_TIMEOUT_SEC)
+        fresh = self._new_client(command_timeout=self._timeout)
         try:
             await asyncio.to_thread(fresh.connect)
-            return await asyncio.wait_for(
-                asyncio.to_thread(fresh.stop_record),
-                timeout=OBS_STATUS_TIMEOUT_SEC + 1.0,
-            )
+            # Once submitted, even a lost response may mean the file closed.
+            # Cleanup may only check status, never stop someone else's new file.
+            try:
+                return await asyncio.wait_for(
+                    asyncio.to_thread(fresh.stop_record),
+                    timeout=self._timeout + 1.0,
+                )
+            except (Exception, asyncio.CancelledError):
+                self._owns_recording = False
+                self._stop_confirmation_pending = True
+                raise
         finally:
             try:
                 await asyncio.to_thread(fresh.disconnect)
@@ -247,8 +278,18 @@ class OBSRecordingController:
         """
         if self._stop_confirmation_pending:
             raise OBSControlError("Previous OBS stop is not confirmed")
+        if self._owns_recording:
+            raise OBSControlError("OBS is already recording")
         self._output_path = None
-        if (await self._fresh_status())["outputActive"]:
+        try:
+            status = await self._fresh_status()
+        except Exception:
+            # Only the preflight read is safe to repeat before taking ownership.
+            try:
+                status = await self._fresh_status()
+            except Exception as exc:
+                raise OBSControlError(f"OBS connection failed before recording: {exc}") from exc
+        if status["outputActive"]:
             raise OBSControlError("OBS is already recording; stop that recording before starting Insight")
         fresh = self._new_client(command_timeout=self._timeout)
         try:
@@ -270,7 +311,7 @@ class OBSRecordingController:
 
     async def resume_record_safe(self) -> str:
         """
-        Fire ResumeRecord; poll until outputActive=true AND outputPaused=false (≤1.2 s).
+        Fire ResumeRecord; poll until active and unpaused.
 
         Returns "ok".
         Raises OBSControlError if the state is not observed in time.
@@ -287,7 +328,7 @@ class OBSRecordingController:
 
     async def pause_record_safe(self) -> str:
         """
-        Fire PauseRecord; poll until paused OR stopped (≤1 s).
+        Fire PauseRecord; poll until paused or stopped.
 
         Returns:
           "ok"               — OBS is recording and paused
@@ -308,6 +349,7 @@ class OBSRecordingController:
                 deadline_sec=OBS_FAST_PAUSE_DEADLINE_SEC,
             )
             if not status.get("outputActive", True):
+                self._owns_recording = False
                 logger.warning(
                     "[RecordingV3][OBS_FAST] PauseRecord: OBS already stopped; "
                     "treating as fallback_stopped"
@@ -320,8 +362,17 @@ class OBSRecordingController:
                 _pe,
             )
 
-        await self.stop_record_safe()
+        try:
+            await self.stop_record_safe()
+        except OBSControlError as exc:
+            raise OBSControlError(f"PauseRecord unconfirmed, fallback failed: {exc}") from exc
         return "fallback_stopped"
+
+    @property
+    def confirmed_output_path(self) -> Optional[str]:
+        if self._owns_recording or self._stop_confirmation_pending:
+            return None
+        return self._output_path
 
     async def stop_record_safe(self) -> Optional[str]:
         """Wait for both the StopRecord response path and stopped state."""
@@ -363,7 +414,7 @@ class OBSRecordingController:
         for attempt in range(1, OBS_STOP_RETRIES + 1):
             try:
                 if self._stop_confirmation_pending:
-                    # Stop was accepted: only confirm its state, never stop a
+                    # Stop was submitted: only confirm its state, never stop a
                     # recording another client may have started since then.
                     await self.stop_record_safe()
                     return True

@@ -1,3 +1,4 @@
+import { recordingErrorMessage } from "./recordingErrorMessages.js";
 import { messageFromApiCode, parseApiDetail } from "./apiErrorMessages.js";
 
 /**
@@ -11,6 +12,9 @@ export function formatRecordingApiError(e, t, fallback) {
   const data = e?.response?.data;
   const d = data?.detail;
   const { code, params } = parseApiDetail(d);
+  if (["RECORDING_FAILED", "RECORDING_OBS_CONNECT_FAIL", "RECORDING_GSI_NOT_READY", "RECORDING_CONTROLLER_NOT_READY"].includes(code)) {
+    return recordingErrorMessage({ capture_backend: "obs", error_code: code, error: params?.err }, t);
+  }
   const fromCode = messageFromApiCode(code, t, params);
   if (fromCode) return fromCode;
 

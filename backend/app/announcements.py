@@ -51,6 +51,12 @@ def _text(value: Any) -> str | None:
     return text
 
 
+def _link(value: Any) -> str | None:
+    if isinstance(value, str) and value.startswith("https://") and len(value) <= _MAX_URL_CHARS:
+        return value
+    return None
+
+
 def _sanitize(item: Any) -> dict[str, Any] | None:
     if not isinstance(item, dict):
         return None
@@ -60,16 +66,14 @@ def _sanitize(item: Any) -> dict[str, Any] | None:
     body_zh = _text(item.get("body_zh"))
     if body_zh is None:
         return None
-    link_url = item.get("link_url")
-    if not (isinstance(link_url, str) and link_url.startswith("https://") and len(link_url) <= _MAX_URL_CHARS):
-        link_url = None
     level = item.get("level")
     return {
         "id": item_id.strip(),
         "level": level if level in _LEVELS else "info",
         "body_zh": body_zh,
         "body_en": _text(item.get("body_en")),
-        "link_url": link_url,
+        "link_url": _link(item.get("link_url")),
+        "link_url_en": _link(item.get("link_url_en")),
     }
 
 

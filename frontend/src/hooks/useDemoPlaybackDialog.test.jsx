@@ -92,7 +92,7 @@ describe("useDemoPlaybackDialog restoration monitor", () => {
     fireEvent.click(screen.getByRole("button", { name: "open" }));
     await screen.findByRole("button", { name: /启动高级播放 Demo/ });
     const skyboxSelect = screen.getByRole("combobox", { name: "高级播放天空盒" });
-    const materialSelect = screen.getByRole("combobox", { name: "高级播放地图材质" });
+    const materialSelect = screen.getByRole("combobox", { name: "地面反光" });
     expect(screen.queryByRole("combobox", { name: "按键显示方式" })).toBeNull();
     expect(skyboxSelect.value).toBe("cartoon3");
     expect(materialSelect.value).toBe("default");

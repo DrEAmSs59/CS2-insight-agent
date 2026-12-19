@@ -4,34 +4,67 @@ import { desktopBridge } from "../desktop/desktopBridge";
 import { useLocaleStore } from "../i18n/localeStore";
 import "./GetProPage.css";
 
-const SITE_URL = "https://ciacut.cc/";
+const INTERNATIONAL_SITE = "https://ciacut.win/";
+const PATREON_JOIN = "https://www.patreon.com/17293324/join";
 const QQ_GROUPS = [
   ["1群", "1078028719"],
   ["2群", "1042360781"],
 ];
 
-export default function GetProPage() {
-  const en = useLocaleStore((state) => state.effectiveLocale) === "en";
-  const [error, setError] = useState("");
+function ChinaOffer() {
   const [copyStatus, setCopyStatus] = useState("");
-  const copy = (zh, english) => (en ? english : zh);
-  const openSite = async (event) => {
-    event.preventDefault();
-    try {
-      if (desktopBridge) await desktopBridge.openExternal(SITE_URL);
-      else window.open(SITE_URL, "_blank", "noopener,noreferrer");
-    } catch {
-      setError(copy("暂时无法打开链接，请稍后重试。", "Unable to open the link. Please try again."));
-    }
-  };
   const copyGroupNumber = async (number) => {
     setCopyStatus("");
     try {
       if (desktopBridge?.writeClipboardText) await desktopBridge.writeClipboardText(number);
       else await navigator.clipboard.writeText(number);
-      setCopyStatus(copy(`已复制群号 ${number}`, `Copied group number ${number}`));
+      setCopyStatus(`已复制群号 ${number}`);
     } catch {
-      setCopyStatus(copy("复制群号失败，请重试。", "Couldn't copy the group number. Please try again."));
+      setCopyStatus("复制群号失败，请重试。");
+    }
+  };
+  return (
+    <>
+      <div className="pro-price"><small>¥</small>6.99<span>/ 30 天</span></div>
+      <p className="pro-terms">激活后计时 · 不自动扣款。</p>
+      <p className="pro-terms">一台电脑、一个激活码、一个邮箱互相绑定。</p>
+      <p className="pro-terms">若有疑问，请加 QQ 群。</p>
+      <ul className="pro-qq-groups">
+        {QQ_GROUPS.map(([label, number]) => (
+          <li key={number}>
+            <span>{label}</span>
+            <button
+              type="button"
+              className="pro-qq-copy"
+              aria-label={`复制 QQ 群号 ${number}`}
+              title="复制群号"
+              onClick={() => void copyGroupNumber(number)}
+            >
+              {number}
+              <Copy size={12} aria-hidden="true" />
+            </button>
+          </li>
+        ))}
+      </ul>
+      <p className="pro-copy-status" role="status">{copyStatus}</p>
+    </>
+  );
+}
+
+export default function GetProPage() {
+  const locale = useLocaleStore((state) => state.effectiveLocale);
+  const en = locale === "en";
+  const [failedLocale, setFailedLocale] = useState(null);
+  const copy = (zh, english) => (en ? english : zh);
+  const openSite = async (event) => {
+    event.preventDefault();
+    const url = event.currentTarget.href;
+    setFailedLocale(null);
+    try {
+      if (desktopBridge) await desktopBridge.openExternal(url);
+      else window.open(url, "_blank", "noopener,noreferrer");
+    } catch {
+      setFailedLocale(locale);
     }
   };
   const features = [
@@ -58,28 +91,13 @@ export default function GetProPage() {
         <div className="pro-intro">
           <aside className="pro-price-card">
             <span className="pro-plan-name">INSIGHT AGENT <b>PRO</b></span>
-            <div className="pro-price"><small>¥</small>6.99<span>/ {copy("30 天", "30 days")}</span></div>
-            <p className="pro-terms">{copy("激活后计时 · 不自动扣款。", "Starts on activation. No automatic charge.")}</p>
-            <p className="pro-terms">{copy("一台电脑、一个激活码、一个邮箱互相绑定。", "One computer, one activation code and one email are bound together.")}</p>
-            <p className="pro-terms">{copy("若有疑问，请加 QQ 群。", "Join a QQ group if you have questions.")}</p>
-            <ul className="pro-qq-groups">
-              {QQ_GROUPS.map(([label, number]) => (
-                <li key={number}>
-                  <span>{copy(label, label === "1群" ? "Group 1" : "Group 2")}</span>
-                  <button
-                    type="button"
-                    className="pro-qq-copy"
-                    aria-label={copy(`复制 QQ 群号 ${number}`, `Copy QQ group number ${number}`)}
-                    title={copy("复制群号", "Copy group number")}
-                    onClick={() => void copyGroupNumber(number)}
-                  >
-                    {number}
-                    <Copy size={12} aria-hidden="true" />
-                  </button>
-                </li>
-              ))}
-            </ul>
-            <p className="pro-copy-status" role="status">{copyStatus}</p>
+            {en ? (
+              <>
+                <div className="pro-price"><small>$</small>7.99 <span>USD / month</span></div>
+                <p className="pro-terms">Your membership renews monthly. Manage billing or cancel renewal on Patreon.</p>
+                <p className="pro-terms">One activation key covers one computer. Renewals apply automatically on that computer.</p>
+              </>
+            ) : <ChinaOffer />}
           </aside>
           <article className="pro-details">
             <h2>{copy("三步开始 Pro", "Start in three steps")}</h2>
@@ -87,18 +105,27 @@ export default function GetProPage() {
               <li>
                 <span>1</span>
                 <div>
-                  {copy("进入 ", "Visit ")}
-                  <a href={SITE_URL} onClick={openSite}>ciacut.cc</a>
-                  {copy(" 官网，使用支付宝或微信自助付款", " and pay online with Alipay or WeChat Pay")}
+                  {en ? (
+                    <a href={PATREON_JOIN} onClick={openSite}>Subscribe on Patreon</a>
+                  ) : (
+                    <>进入 <a href="https://ciacut.cc/" onClick={openSite}>ciacut.cc</a> 官网，使用支付宝或微信自助付款</>
+                  )}
                 </div>
               </li>
               <li>
                 <span>2</span>
-                {copy("下载 Pro 版本客户端", "Download the Pro client")}
+                {en ? (
+                  <div>Download Pro for Windows from <a href={INTERNATIONAL_SITE} onClick={openSite}>ciacut.win</a>.</div>
+                ) : "下载 Pro 版本客户端"}
               </li>
               <li>
                 <span>3</span>
-                {copy("领取激活码，绑定当前电脑。一台电脑、一个激活码、一个邮箱互相绑定。", "Redeem your code on this computer. One computer, one code and one email are bound together.")}
+                {en ? (
+                  <div>
+                    <a href={`${INTERNATIONAL_SITE}activate`} onClick={openSite}>Get your activation key</a> with the Patreon account you used to subscribe.
+                    Enter the key and your verified Patreon email in Pro.
+                  </div>
+                ) : "领取激活码，绑定当前电脑。一台电脑、一个激活码、一个邮箱互相绑定。"}
               </li>
             </ol>
           </article>
@@ -124,7 +151,9 @@ export default function GetProPage() {
             </ul>
           </article>
         </section>
-        {error ? <p role="alert" className="pro-error">{error}</p> : null}
+        {failedLocale === locale && (
+          <p role="alert" className="pro-error">{copy("暂时无法打开链接，请稍后重试。", "Unable to open the link. Please try again.")}</p>
+        )}
       </div>
     </div>
   );

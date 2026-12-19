@@ -108,8 +108,10 @@ def test_executor_uses_real_slot_including_prepare_resync(monkeypatch, verify_se
 
     async def select(slot):
         calls.append(("slot", slot))
+        return clock[0]
 
-    async def verify(steamid):
+    async def verify(steamid, *, since, max_retries):
+        assert since == clock[0]
         clock[0] += verify_seconds
         return gsi_result
 

@@ -370,23 +370,33 @@ async def _spec_by_slot_with_retry(
     and silent GSI are failures, not permission to record an unverified POV.
     """
     if base_slot is None or not target_steamid64:
-        result_warnings.append(f"segment {segment_index}: missing verified OBS controller/SteamID")
+        result_warnings.append(f"segment {segment_index}: spec verify failed: missing controller/SteamID")
         return False
 
-    for attempt in range(2):
+    for attempt, checks in enumerate((5, 11)):
         logger.info(
             "[RecordingV3] spec_by_slot %d (Demo controller, attempt=%d) for %r steamid=%s",
             base_slot, attempt + 1, player_name, target_steamid64,
         )
-        await spec_by_slot(base_slot)
-        verified = await verify_spec_target(target_steamid64)
+        sent_at = await spec_by_slot(base_slot)
+        if sent_at is None:
+            reason = "selection command not delivered"
+            logger.warning("[RecordingV3] segment=%d slot=%d attempt=%d: %s",
+                           segment_index, base_slot, attempt + 1, reason)
+            if attempt == 0:
+                await asyncio.sleep(0.3)
+            continue
+        verified = await verify_spec_target(
+            target_steamid64, since=sent_at, max_retries=checks,
+        )
         if verified is True:
+            logger.info("[RecordingV3] fresh player confirmed segment=%d slot=%d attempt=%d wait=%.2fs",
+                        segment_index, base_slot, attempt + 1, time.monotonic() - sent_at)
             return True
-        if verified is None:
-            result_warnings.append(
-                f"segment {segment_index}: spec verify inconclusive for "
-                f"{player_name} at slot {base_slot} — GSI silent"
-            )
+        reason = "no fresh player feedback" if verified is None else "different player observed"
+        logger.warning("[RecordingV3] segment=%d slot=%d attempt=%d: %s",
+                       segment_index, base_slot, attempt + 1, reason)
+    result_warnings.append(f"segment {segment_index}: spec verify failed: {reason}")
     logger.error(
         "[RecordingV3] controller %d could not be verified for %r steamid=%s",
         base_slot, player_name, target_steamid64,
@@ -403,6 +413,7 @@ class RecordingExecutor:
         post_spec_console_lines: Optional[list[str]] = None,
         panorama_control: Optional[PanoramaControlBridge] = None,
     ):
+        # Borrowed for the whole queue. The director/API closes it in its finally block.
         self._obs = obs_client
         self._abort_event = abort_event
         self._fade: Optional[OBSFadeController] = fade_controller
@@ -422,6 +433,14 @@ class RecordingExecutor:
     def _is_aborted(self) -> bool:
         return self._abort_event is not None and self._abort_event.is_set()
 
+    async def _resume_demo_for_capture(self) -> bool:
+        # Never open the console during capture. Retry only an undelivered
+        # playback key, not an OBS command or a Panorama acknowledgement.
+        if await demo_resume_silent_strict():
+            return True
+        await asyncio.sleep(0.15)
+        return not self._is_aborted() and await demo_resume_silent_strict()
+
     async def _stop_obs_and_console_pause(self, is_last: bool) -> Optional[str]:
         """
         End-of-segment boundary: concurrently send demo_pause_silent_strict + OBS
@@ -431,7 +450,7 @@ class RecordingExecutor:
         Returns:
           - outputPath (str or None) when is_last=True
           - None when is_last=False (pause case)
-        Populates self._obs_force_stopped when PauseRecord fell back to StopRecord.
+        Raises before any console input when OBS cannot confirm the boundary.
         """
         # Fade to black before OBS pause — only between segments, not at the final stop.
         # The very start and end of the recording use a hard cut to avoid audio fade-in/out
@@ -450,8 +469,10 @@ class RecordingExecutor:
                 return_exceptions=True,
             )
             output_path: Optional[str] = None
+            if isinstance(obs_result, asyncio.CancelledError):
+                raise obs_result
             if isinstance(obs_result, Exception):
-                logger.error("[RecordingV3] stop_record_safe raised: %s", obs_result)
+                raise OBSControlError(f"StopRecord failed: {obs_result}") from obs_result
             else:
                 output_path = obs_result
 
@@ -461,17 +482,15 @@ class RecordingExecutor:
                 self._ctrl.pause_record_safe(),
                 return_exceptions=True,
             )
+            if isinstance(pause_result, asyncio.CancelledError):
+                raise pause_result
             if isinstance(pause_result, Exception):
-                logger.error("[RecordingV3] pause_record_safe raised: %s", pause_result)
-                pause_result = "error"
+                raise OBSControlError(f"PauseRecord failed: {pause_result}") from pause_result
 
             if pause_result == "fallback_stopped":
                 # PauseRecord fell back to StopRecord — no more segments can resume.
                 self._obs_force_stopped = True
-                logger.warning(
-                    "[RecordingV3] PauseRecord fell back to StopRecord; "
-                    "no further segments can be resumed in this output file"
-                )
+                raise OBSControlError("PauseRecord unconfirmed; recording stopped between segments")
             output_path = None
 
         # Console fallback for demo pause — only AFTER OBS is confirmed paused/stopped.
@@ -778,7 +797,9 @@ class RecordingExecutor:
             )
 
             try:
-                await gototick(seek_tick)
+                seek_ready = await gototick(seek_tick)
+                if not seek_ready and not (segment.target_steamid64 or segment.target_player_name):
+                    raise DemoSeekError("gototick: no fresh demo world")
             except DemoSeekError as e:
                 result.segment_results.append(SegmentResult(
                     segment_index=segment.segment_index,
@@ -788,15 +809,21 @@ class RecordingExecutor:
                     perspective=segment.perspective,
                     error=str(e),
                 ))
+                if segment.perspective != Perspective.victim:
+                    result.error = str(e)
+                    break
                 continue
 
             # Pre-roll duration: ticks between seek_tick and start_tick.
             pre_roll_sec = max(0.0, (segment.start_tick - seek_tick) / plan.tick_rate)
 
             try:
+                if self._is_aborted():
+                    break
                 # ── 2. Resume demo so spec_player and GSI work ──────────────
                 # OBS is paused/stopped — console is safe here.
-                await demo_resume()
+                if not await demo_resume():
+                    raise DemoSeekError("demo_resume command not delivered")
 
                 # Everything below runs while the demo is playing.  Keep one timer
                 # around the entire prepare phase, not just spec verification: the
@@ -838,7 +865,7 @@ class RecordingExecutor:
                             start_tick=segment.start_tick,
                             end_tick=segment.end_tick,
                             perspective=segment.perspective,
-                            error=f"spec confirm: wrong player spectated for {segment.target_player_name}",
+                            error=result.warnings[-1],
                         ))
                         if segment.perspective == Perspective.victim:
                             result.warnings.append(
@@ -846,17 +873,16 @@ class RecordingExecutor:
                                 f"{segment.target_player_name} — skipped, continuing"
                             )
                             continue
-                        result.error = (
-                            f"spec verify failed for {segment.target_player_name} — "
-                            "recording aborted to avoid capturing wrong POV"
-                        )
+                        result.error = result.segment_results[-1].error
                         if obs_recording_started:
                             final_output_path = await self._ctrl.stop_record_safe()
                         result.output_path = final_output_path
-                        result.success = bool(final_output_path) and any(r.status == "ok" for r in result.segment_results)
+                        result.success = False
                         result.warnings.extend(plan.warnings)
                         return result
 
+                if self._is_aborted():
+                    break
                 if segment.voice_listen_mask is not None:
                     await _inject_voice_listen_mask(segment.voice_listen_mask)
 
@@ -876,7 +902,9 @@ class RecordingExecutor:
                         overshoot_sec, segment.start_tick,
                     )
                     try:
-                        await gototick(segment.start_tick)
+                        seek_ready = await gototick(segment.start_tick)
+                        if not seek_ready and not (segment.target_steamid64 or segment.target_player_name):
+                            raise DemoSeekError("gototick: no fresh demo world on resync")
                     except DemoSeekError as e:
                         result.segment_results.append(SegmentResult(
                             segment_index=segment.segment_index,
@@ -886,6 +914,9 @@ class RecordingExecutor:
                             perspective=segment.perspective,
                             error=f"resync after spec overshoot: {e}",
                         ))
+                        if segment.perspective != Perspective.victim:
+                            result.error = str(e)
+                            break
                         continue
                     tick_resynced = True
                     record_overhead_sec = 0.0
@@ -911,7 +942,7 @@ class RecordingExecutor:
                                 start_tick=segment.start_tick,
                                 end_tick=segment.end_tick,
                                 perspective=segment.perspective,
-                                error=f"spec confirm after resync: {segment.target_player_name}",
+                                error=result.warnings[-1],
                             ))
                             if segment.perspective == Perspective.victim:
                                 result.warnings.append(
@@ -919,14 +950,11 @@ class RecordingExecutor:
                                     f"for {segment.target_player_name} — skipped, continuing"
                                 )
                                 continue
-                            result.error = (
-                                f"spec verify failed for {segment.target_player_name} — "
-                                "recording aborted to avoid capturing wrong POV"
-                            )
+                            result.error = result.segment_results[-1].error
                             if obs_recording_started:
                                 final_output_path = await self._ctrl.stop_record_safe()
                             result.output_path = final_output_path
-                            result.success = bool(final_output_path) and any(r.status == "ok" for r in result.segment_results)
+                            result.success = False
                             result.warnings.extend(plan.warnings)
                             return result
                     if segment.voice_listen_mask is not None:
@@ -948,13 +976,15 @@ class RecordingExecutor:
                     # 无控制台：只需等 CS2 处理完按键（通常 < 1 game tick = 15ms）
                     await asyncio.sleep(0.05)
                 else:
-                    await demo_pause()
+                    if not await demo_pause():
+                        raise DemoSeekError("demo_pause command not delivered")
                     # 等控制台关闭动画，防止 OBS 录到控制台画面
                     await asyncio.sleep(0.35)
-                logger.info("[RecordingV3] reached effective start_tick; starting OBS")
+                if self._is_aborted():
+                    break
+                logger.info("[RecordingV3] prepare complete; starting OBS")
                 # ── 4. Start or Resume OBS recording ────────────────────────
-                # Hot path: StartRecord/ResumeRecord returns immediately on success.
-                # DO NOT call GetRecordStatus here — that delay would be recorded.
+                # The controller already confirms state. Avoid an extra status round trip.
                 # Kill axis timestamps: obs_record_mono is video t=0 for this segment,
                 # demo_resume_mono is when playback actually resumed inside it.
                 obs_record_mono: Optional[float] = None
@@ -972,7 +1002,7 @@ class RecordingExecutor:
                     await self._ctrl.start_record_safe()
                     obs_record_mono = time.monotonic()
                     obs_recording_started = True
-                    resume_ok = await demo_resume_silent_strict()
+                    resume_ok = await self._resume_demo_for_capture()
                     demo_resume_mono = time.monotonic()
                     self._obs_on_black = False
                 else:
@@ -993,7 +1023,7 @@ class RecordingExecutor:
                     # render its in-game cursor for one frame while focus and
                     # playback settle; revealing the game concurrently with the
                     # key tap made that cursor flash visible.
-                    resume_ok = await demo_resume_silent_strict()
+                    resume_ok = await self._resume_demo_for_capture()
                     demo_resume_mono = time.monotonic()
                     if self._fade is not None and resume_ok:
                         # The silent resume settles for 50 ms. Start revealing
@@ -1029,7 +1059,6 @@ class RecordingExecutor:
                     # OBS is recording a frozen frame — pause/stop it immediately.
                     if is_last:
                         final_output_path = await self._ctrl.stop_record_safe()
-                        await asyncio.to_thread(self._obs.disconnect)
                     else:
                         pause_r = await self._ctrl.pause_record_safe()
                         if pause_r == "fallback_stopped":
@@ -1041,6 +1070,7 @@ class RecordingExecutor:
                     kill_timeline.close_segment(
                         time.monotonic() - segment_record_t0, keep_markers=False,
                     )
+                    segment_record_t0 = None
                     result.segment_results.append(SegmentResult(
                         segment_index=segment.segment_index,
                         status="silent_resume_failed",
@@ -1053,7 +1083,8 @@ class RecordingExecutor:
                         f"segment {segment.segment_index}: silent_resume_failed — "
                         "KP_6 tap not delivered; segment skipped to avoid blank footage"
                     )
-                    if self._obs_force_stopped:
+                    if self._obs_force_stopped or segment.perspective != Perspective.victim:
+                        result.error = "demo_resume_silent_strict failed"
                         break
                     continue
 
@@ -1086,7 +1117,6 @@ class RecordingExecutor:
                     final_output_path = None
                     if is_last:
                         final_output_path = await self._stop_obs_and_console_pause(is_last=True)
-                        await asyncio.to_thread(self._obs.disconnect)
                     else:
                         await self._stop_obs_and_console_pause(is_last=False)
                         await self._ctrl.force_stop_recording()
@@ -1114,16 +1144,10 @@ class RecordingExecutor:
                 # Measured after the boundary completes so the segment length includes
                 # the fade-to-black that precedes a mid-clip PauseRecord.
                 kill_timeline.close_segment(time.monotonic() - segment_record_t0)
+                segment_record_t0 = None
                 if is_last:
                     result.recording_stopped_at = time.time()
                     final_output_path = obs_stop_path
-                    await asyncio.to_thread(self._obs.disconnect)
-
-                # ── 5b. OBS pause confirmation before next segment's console ─
-                # After pause_record_safe returns "ok" or "ok_recovered", OBS is
-                # confirmed paused. If it returned "fallback_stopped", the next
-                # segment loop iteration will see self._obs_force_stopped=True and break.
-                # Either way, gototick/spec_player console calls are safe from here.
 
             except VoiceIsolationError as e:
                 logger.error(
@@ -1155,24 +1179,10 @@ class RecordingExecutor:
                 result.warnings.extend(plan.warnings)
                 return result
 
-            except OBSControlError as e:
-                logger.error("Segment %d OBS control error: %s", segment.segment_index, e)
-                result.segment_results.append(SegmentResult(
-                    segment_index=segment.segment_index,
-                    status="skipped",
-                    start_tick=segment.start_tick,
-                    end_tick=segment.end_tick,
-                    perspective=segment.perspective,
-                    error=str(e),
-                ))
-                # OBSControlError means OBS didn't start. Demo is paused from step 3.
-                # No OBS to stop here.
-                continue
-
             except Exception as e:
-                logger.error("Segment %d record error: %s", segment.segment_index, e)
-                # OBS state is ambiguous here: keep the kill axis advancing by whatever
-                # was recorded, but drop this segment's anchors as untrustworthy.
+                # A failed confirmation can follow an accepted command. Stop
+                # this file here, before another seek or ResumeRecord is sent.
+                logger.error("Segment %d recording error: %s", segment.segment_index, e)
                 if segment_record_t0 is not None:
                     kill_timeline.close_segment(
                         time.monotonic() - segment_record_t0, keep_markers=False,
@@ -1185,19 +1195,17 @@ class RecordingExecutor:
                     perspective=segment.perspective,
                     error=str(e),
                 ))
-                # Use force_stop to handle any ambiguous OBS state.
-                if obs_recording_started:
+                result.error = str(e) or "Recording interrupted"
+                if self._fade is not None:
                     try:
-                        final_output_path = await self._ctrl.stop_record_safe()
+                        await self._fade.cancel_primed_fade_to_game()
                     except Exception:
-                        pass
-                    obs_recording_started = False
-                else:
-                    try:
-                        await self._ctrl.force_stop_recording()
-                    except Exception:
-                        pass
-                continue
+                        logger.warning("Failed to release primed OBS transition", exc_info=True)
+                stopped = await self._ctrl.force_stop_recording()
+                if stopped and result.recording_started_at is not None:
+                    final_output_path = self._ctrl.confirmed_output_path
+                obs_recording_started = False
+                break
 
             result.segment_results.append(SegmentResult(
                 segment_index=segment.segment_index,
@@ -1211,7 +1219,8 @@ class RecordingExecutor:
         # Post-loop: force-stop if OBS was started but never stopped cleanly.
         if obs_recording_started and final_output_path is None and not self._obs_force_stopped:
             logger.warning("[RecordingV3] OBS still recording after all segments; force stopping")
-            await self._ctrl.force_stop_recording()
+            if await self._ctrl.force_stop_recording():
+                final_output_path = self._ctrl.confirmed_output_path
 
         result.output_path = final_output_path
         result.kill_markers = kill_timeline.markers
@@ -1229,7 +1238,7 @@ class RecordingExecutor:
             result.error = "aborted"
             result.success = False
         else:
-            result.success = any(r.status == "ok" for r in result.segment_results)
+            result.success = not result.error and any(r.status == "ok" for r in result.segment_results)
         if result.success and not result.output_path:
             result.success = False
             result.error = "OBS stopped without a confirmed output path"

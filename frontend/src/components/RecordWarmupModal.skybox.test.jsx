@@ -24,7 +24,7 @@ describe("RecordWarmupModal skybox override", () => {
   )))("submits independent final choices after toggling controls: %j", ({ pov, appearance, skybox }) => {
     const onConfirm = vi.fn();
     render(<RecordWarmupModal open onClose={() => {}} onConfirm={onConfirm} experimentalPovEnabled={!pov} />);
-    fireEvent.change(screen.getByRole("combobox", { name: "录制地图材质" }), { target: { value: appearance } });
+    fireEvent.change(screen.getByRole("combobox", { name: appearance === "rain" ? "环境光照" : "地面反光" }), { target: { value: appearance } });
     fireEvent.change(screen.getByRole("combobox", { name: "录制天空盒" }), { target: { value: skybox } });
     fireEvent.click(within(screen.getByRole("radiogroup", { name: "语音控制" })).getByRole("radio", { name: "全部关闭" }));
     fireEvent.change(screen.getByRole("combobox", { name: "按键显示方式" }), { target: { value: "hidden" } });
@@ -34,7 +34,7 @@ describe("RecordWarmupModal skybox override", () => {
       experimental_pov_enabled: pov,
       recording_skybox: skybox,
       recording_map_material: appearance === "waxed_reflection" ? appearance : "default",
-      recording_weather_effect: appearance === "rain" ? "rain" : "default",
+      recording_weather_effect: appearance === "rain" ? "fx2.rain.dry.000" : "default",
       pov_voice_mode: "mute", input_hud_enabled: false,
     }));
   });
@@ -52,7 +52,7 @@ describe("RecordWarmupModal skybox override", () => {
     );
 
     const selector = screen.getByRole("combobox", { name: "录制天空盒" });
-    const materialSelector = screen.getByRole("combobox", { name: "录制地图材质" });
+    const materialSelector = screen.getByRole("combobox", { name: "地面反光" });
     expect(screen.queryByText(/以下命令在首次跳转 tick 前/)).toBeNull();
     expect(screen.queryByTestId("experimental-pov-disclaimer")).toBeNull();
     expect(screen.queryByText(/默认已预填 5 条性能\/预测 cvar/)).toBeNull();
@@ -75,11 +75,11 @@ describe("RecordWarmupModal skybox override", () => {
       value,
       label: textContent,
     }))).toEqual([
-      { value: "default", label: "原始地图材质（不替换）" },
-      { value: "waxed_reflection", label: "打蜡反光倒影" },
-      { value: "rain", label: "下雨（武器带水滴）" },
+      { value: "default", label: "原始" },
+      { value: "waxed_reflection", label: "打蜡" },
+      { value: "waxed_reflection_strong", label: "加强打蜡" },
     ]);
-    expect(screen.queryByRole("combobox", { name: "录制天气效果" })).toBeNull();
+    expect(screen.getByRole("combobox", { name: "环境光照" }).options).toHaveLength(3);
     expect(screen.getByTestId("recording-session-experimental").contains(selector)).toBe(true);
     expect(screen.getByTestId("recording-session-experimental").contains(inputModeSelector)).toBe(true);
     expect(screen.getByTestId("player-aliases-section")).toBeTruthy();
@@ -114,7 +114,7 @@ describe("RecordWarmupModal skybox override", () => {
     );
   });
 
-  it("selecting rain for this recording defaults the skybox to Train overcast", () => {
+  it("selecting rain for this recording preserves custom sky", () => {
     const onConfirm = vi.fn();
     render(
       <RecordWarmupModal
@@ -126,29 +126,29 @@ describe("RecordWarmupModal skybox override", () => {
       />,
     );
 
-    fireEvent.change(screen.getByRole("combobox", { name: "录制地图材质" }), {
+    fireEvent.change(screen.getByRole("combobox", { name: "环境光照" }), {
       target: { value: "rain" },
     });
-    expect(screen.getByRole("combobox", { name: "录制天空盒" }).value).toBe("default");
-    expect(screen.getByRole("option", { name: "默认（Train 阴天）" }).selected).toBe(true);
+    expect(screen.getByRole("combobox", { name: "录制天空盒" }).value).toBe("cartoon3");
+    expect(screen.getByRole("option", { name: "默认（Train 阴天）" }).selected).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "开始录制" }));
     expect(onConfirm).toHaveBeenCalledWith(
       expect.objectContaining({
-        recording_skybox: "default",
-        recording_map_material: "default",
-        recording_weather_effect: "rain",
+        recording_skybox: "cartoon3",
+        recording_map_material: "waxed_reflection",
+        recording_weather_effect: "fx2.rain.dry.000",
       }),
     );
 
     fireEvent.change(screen.getByRole("combobox", { name: "录制天空盒" }), {
-      target: { value: "cartoon3" },
+      target: { value: "default" },
     });
     fireEvent.click(screen.getByRole("button", { name: "开始录制" }));
     expect(onConfirm).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        recording_skybox: "cartoon3",
-        recording_map_material: "default",
-        recording_weather_effect: "rain",
+        recording_skybox: "default",
+        recording_map_material: "waxed_reflection",
+        recording_weather_effect: "fx2.rain.dry.000",
       }),
     );
   });

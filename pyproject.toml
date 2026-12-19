@@ -22,6 +22,7 @@ dependencies = [
     "uvicorn==0.54.0",
     "watchdog==6.0.0",
     "websockets==17.3",
+    "zstandard==0.25.0",
 ]
 
 [dependency-groups]

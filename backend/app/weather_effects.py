@@ -4,14 +4,21 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
+from .mapfx_scene import parse_scene
 from .map_material_vpk import map_material_console_commands
 
 
 DEFAULT_WEATHER_EFFECT_ID = "default"
 SNOW_WEATHER_EFFECT_ID = "snow"
 RAIN_WEATHER_EFFECT_ID = "rain"
+NIGHT_STORM_WEATHER_EFFECT_ID = "night_storm"
+# Only one official map is staged. Mixed presets attach both precipitation
+# systems to that map's outdoor hosts through the outer particle package.
+WEATHER_BASE = {"downpour": "rain", "sleet": "rain", "blizzard": "snow", "thunderstorm": "night_storm",
+                "thundersnow": "night_storm"}
 WEATHER_EFFECT_IDS = frozenset(
-    {DEFAULT_WEATHER_EFFECT_ID, SNOW_WEATHER_EFFECT_ID, RAIN_WEATHER_EFFECT_ID}
+    {DEFAULT_WEATHER_EFFECT_ID, SNOW_WEATHER_EFFECT_ID, RAIN_WEATHER_EFFECT_ID,
+     NIGHT_STORM_WEATHER_EFFECT_ID, *WEATHER_BASE}
 )
 
 
@@ -21,13 +28,21 @@ class WeatherEffectError(ValueError):
 
 def normalize_weather_effect_id(value: object) -> str:
     effect_id = str(value or DEFAULT_WEATHER_EFFECT_ID).strip().lower()
-    if effect_id not in WEATHER_EFFECT_IDS:
+    if effect_id == "fx2.day.dry.000":
+        return DEFAULT_WEATHER_EFFECT_ID
+    if effect_id not in WEATHER_EFFECT_IDS and not parse_scene(effect_id):
         raise WeatherEffectError(f"unsupported weather effect: {effect_id}")
     return effect_id
 
 
 def weather_effect_console_commands(value: object) -> tuple[str, ...]:
-    normalize_weather_effect_id(value)
+    selected = normalize_weather_effect_id(value)
+    scene = parse_scene(selected)
+    if (scene.light if scene else WEATHER_BASE.get(selected, selected)) == NIGHT_STORM_WEATHER_EFFECT_ID:
+        # Same render settings as the seven manual previews, without development
+        # logging, teleport aliases, or a dependency on their exec files.
+        return ("sv_cheats 1", "mat_fullbright 0", "r_directlighting 1",
+                "r_indirectlighting 1", "r_rendersun 0")
     return ()
 
 

@@ -1,7 +1,8 @@
 import asyncio
 import logging
 import time
-from typing import Optional
+
+from ...gsi_ready import gsi_status
 
 logger = logging.getLogger(__name__)
 
@@ -20,38 +21,44 @@ _VK_NUMPAD6 = 0x66  # KP_6 → demo_resume
 class DemoSeekError(Exception):
     pass
 
-async def gototick(tick: int, verify_tolerance_ticks: int = 32) -> None:
-    """
-    Send demo_gototick command and wait for CS2 to seek.
+async def _send_demo_command(cmds: list[str]) -> bool:
+    """Retry only idempotent demo commands while OBS is idle or paused."""
+    for attempt in range(2):
+        try:
+            if await asyncio.to_thread(inject_console_sequence, cmds):
+                return True
+        except Exception as exc:
+            logger.warning("Demo command error: %s", exc)
+        logger.warning("Demo command not delivered (attempt %d): %s", attempt + 1, cmds)
+        if not attempt:
+            await asyncio.sleep(0.3)
+    return False
 
-    Since we cannot read the current demo tick from outside CS2,
-    this function sends the command and waits a fixed delay.
-    The caller is responsible for verifying the seek succeeded
-    (e.g., via GSI or by trusting the delay).
 
-    Raises DemoSeekError on platform failure.
-    """
-    cmds = ["demo_pause", f"demo_gototick {int(tick)}"]
-    try:
-        await asyncio.to_thread(inject_console_sequence, cmds)
-    except Exception as e:
-        raise DemoSeekError(f"gototick {tick} failed: {e}") from e
-    # Wait for seek to complete (CS2 async disk read)
+async def gototick(tick: int) -> bool:
+    """Allow slow seeks to settle. GSI indicates a loaded world, not an exact tick."""
+    if not await _send_demo_command(["demo_pause", f"demo_gototick {int(tick)}"]):
+        raise DemoSeekError(f"gototick {tick}: command not delivered")
+    sent_at = time.monotonic()
     await asyncio.sleep(1.2)
+    for poll in range(15):
+        status = gsi_status()
+        if status["last_ready_at"] >= status["last_payload_at"] > sent_at:
+            return True
+        if poll < 14:
+            await asyncio.sleep(0.2)
+    # Paused demos can be silent. Require a fresh target after resuming;
+    # never use a pre-seek player to authorize recording.
+    logger.warning("gototick %d: no fresh demo world while paused", tick)
+    return False
 
-async def demo_resume() -> None:
-    """Send demo_resume to CS2."""
-    try:
-        await asyncio.to_thread(inject_console_sequence, ["demo_resume"])
-    except Exception as e:
-        logger.warning("demo_resume failed: %s", e)
 
-async def demo_pause() -> None:
-    """Send demo_pause to CS2."""
-    try:
-        await asyncio.to_thread(inject_console_sequence, ["demo_pause"])
-    except Exception as e:
-        logger.warning("demo_pause failed: %s", e)
+async def demo_resume() -> bool:
+    return await _send_demo_command(["demo_resume"])
+
+
+async def demo_pause() -> bool:
+    return await _send_demo_command(["demo_pause"])
 
 
 async def demo_pause_silent() -> None:

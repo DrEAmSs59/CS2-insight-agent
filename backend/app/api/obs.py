@@ -228,7 +228,7 @@ def obs_config_check(payload: OBSConfig | None = Body(default=None)):
                     time.sleep(1)
                 except Exception as exc:
                     logger.error("[OBS config-check] Failed to launch OBS: %s", exc)
-                    return {"path_ok": False, "error": f"无法启动 OBS: {exc}"}
+                    return {"path_ok": False, "error_code": "OBS_LAUNCH_FAILED", "error": f"无法启动 OBS: {exc}"}
     elif obs_path:
         logger.warning("[OBS config-check] Path configured but file not found: %s", obs_path)
         return {"path_ok": False, "error": "OBS 路径不存在"}
@@ -247,6 +247,9 @@ def obs_config_check(payload: OBSConfig | None = Body(default=None)):
         director = OBSDirector(obs_use, cfg.cs2_path)
         for _attempt in range(15):
             result = director.test_obs_connection()
+            if result.get("error_code") == "OBS_PASSWORD_REJECTED":
+                return {"path_ok": True, "connected": False, "launched_obs": launched_obs,
+                        "error_code": "OBS_PASSWORD_REJECTED"}
             if result.get("ok"):
                 connected = True
                 break

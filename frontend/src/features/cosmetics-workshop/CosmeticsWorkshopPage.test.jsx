@@ -13,6 +13,18 @@ function createScheme(name = "我的方案") {
 describe("Free workshop UI and edition boundary", () => {
   beforeEach(() => { localStorage.clear(); useLocaleStore.getState().hydrate("zh"); });
 
+  it.each([
+    ["zh", "工坊仅保存饰品预设", "Demo 分析 → 饰品 → 自定义饰品 → 选择工坊方案", "饰品大全"],
+    ["en", "only saves presets", "Analysis → Cosmetics → Customize skins → Choose workshop plan", "Item catalog"],
+  ])("explains where to apply workshop presets in %s", (locale, hint, path, catalogLabel) => {
+    useLocaleStore.getState().hydrate(locale);
+    render(<CosmeticsWorkshopPage />);
+    expect(screen.getByRole("note").textContent).toContain(hint);
+    expect(screen.getByRole("note").textContent).toContain(path);
+    fireEvent.click(screen.getByRole("button", { name: catalogLabel }));
+    expect(screen.getByRole("note").textContent).toContain(path);
+  });
+
   it("browses models before skins and keeps the original three item kinds", () => {
     render(<CosmeticsWorkshopPage />);
     fireEvent.click(screen.getByRole("button", { name: "饰品大全" }));

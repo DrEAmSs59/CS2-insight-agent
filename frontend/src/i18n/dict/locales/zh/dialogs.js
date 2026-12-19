@@ -59,7 +59,7 @@ export default {
   "playDemo.mapMaterialTitle": "地图材质",
   "playDemo.appearanceSection": "画面风格",
   "playDemo.sessionOnly": "仅用于本次播放",
-  "playDemo.mapMaterialHint": "选择本次高级播放使用的地图材质或下雨效果，位于预览与天空盒之间，不会修改录制预设。",
+  "playDemo.mapMaterialHint": "材质和天气可叠加，仅对本次播放生效。",
   "playDemo.mapMaterialSelectLabel": "高级播放地图材质",
   "playDemo.weatherEffectTitle": "天气效果",
   "playDemo.weatherEffectHint": "雨天默认使用 Train 阴天天空、Train 环境后处理，以及减半后的编译太阳（保留阴影）；天空盒仍可单独选择。",
