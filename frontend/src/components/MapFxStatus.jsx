@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
-import { AlertCircle, CheckCircle2, Download, LoaderCircle, RefreshCw } from "lucide-react";
+import { AlertCircle, CheckCircle2, Download, Info, LoaderCircle, RefreshCw } from "lucide-react";
 import API from "../api/api.js";
 import { desktopBridge } from "../desktop/desktopBridge.js";
 import { useT } from "../i18n/useT.js";
@@ -192,11 +192,11 @@ function MapFxRow() {
     : status === "ready" ? CheckCircle2 : actions[status] ? Download : AlertCircle;
   const text = t(problems[state.reason] || messages[status]);
   return (
-    <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] leading-relaxed text-cs2-text-muted" aria-live="polite">
+    <div className="mapfx-status mt-1.5 flex w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5 text-xs leading-5 text-cs2-text-secondary" aria-live="polite">
       {running || actions[status] ? (
         <button type="button" disabled={running} onClick={start}
-          className="inline-flex items-center gap-1.5 rounded border border-cs2-accent/40 bg-cs2-accent/10 px-2.5 py-1 font-medium text-cs2-accent hover:bg-cs2-accent/20 disabled:cursor-wait">
-          {status === "failed" ? <RefreshCw size={13} /> : <Icon size={13} className={running ? "animate-spin" : ""} />}
+          className="inline-flex min-h-7 items-center gap-1.5 rounded border border-cs2-accent/40 bg-cs2-accent/10 px-2.5 py-1 font-medium text-cs2-accent hover:bg-cs2-accent/20 disabled:cursor-wait">
+          {status === "failed" ? <RefreshCw size={14} /> : <Icon size={14} className={running ? "animate-spin" : ""} />}
           {running ? text : t(actions[status])}
           {running && Number.isInteger(state.elapsed) && state.elapsed >= 5 ? ` · ${state.elapsed}s` : null}
           {running && state.attempt > 1 && status !== "retrying" ? ` · ${t("record.mapFxAttempt", { count: state.attempt })}` : null}
@@ -215,6 +215,12 @@ function MapFxRow() {
       {state.scene_layers === false && <span className="text-cs2-amber-on-surface">{t("record.scene.oldPack")}</span>}
       {state.offline && <span>{t("record.mapFxOffline")}</span>}
       {state.previous_ready && <span>{t("record.mapFxRetained")}</span>}
+      {actions[status] && (
+        <span className="flex basis-full items-start gap-1.5 text-[13px] leading-5">
+          <Info aria-hidden="true" size={15} className="mt-0.5 shrink-0 text-cs2-accent" />
+          {t("record.mapFxSteamHint")}
+        </span>
+      )}
     </div>
   );
 }

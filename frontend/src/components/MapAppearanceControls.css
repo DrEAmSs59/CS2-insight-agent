@@ -1,3 +1,17 @@
+/* Keep the two header columns on the same rails as the controls below. */
+.mapfx-settings-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 12px 24px;
+}
+.mapfx-settings-row > :not(:last-child) { flex: 1 1 350px; min-width: 0; }
+.mapfx-settings-row > :first-child { padding-top: 5px; }
+.mapfx-settings-row > :last-child { flex-basis: 100%; }
+.mapfx-settings-row .mapfx-status { min-height: 30px; margin-top: 0; }
+.mapfx-settings-visual { column-gap: 8px; }
+.mapfx-settings-visual > :first-child { flex: 0 0 auto; min-width: 86px; }
+
 .mapfx-editor { container-type: inline-size; width: 100%; min-width: 0; }
 .mapfx-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px 24px; width: 100%; }
 .mapfx-field { display: grid; align-items: center; grid-template-columns: 86px minmax(0,1fr); gap: 8px; }

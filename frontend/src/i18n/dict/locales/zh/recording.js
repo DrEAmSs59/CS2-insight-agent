@@ -825,6 +825,7 @@ export default {
   "record.commonFlashOutcome": "成片预期：数值越低闪光致盲越弱，越高越接近游戏实战白屏强度。",
   "record.mapMaterialTitle": "地图材质",
   "record.mapFxDownload": "下载地图特效资源包",
+  "record.mapFxSteamHint": "建议提前打开 Steam 并登录，下载期间请保持在线。",
   "record.mapFxUpdate": "更新资源包",
   "record.mapFxRepair": "修复资源包",
   "record.mapFxRetry": "重试下载",

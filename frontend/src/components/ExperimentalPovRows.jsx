@@ -179,6 +179,7 @@ export default function ExperimentalPovRows({
       {canChangeMapAppearance ? (
         <SettingsRow
           testId="experimental-map-material-card"
+          className={sceneOnly ? "mapfx-settings-row mapfx-settings-visual" : "mapfx-settings-row"}
           stacked
           label={t("record.scene.title")}
           description={t("record.scene.hint")}

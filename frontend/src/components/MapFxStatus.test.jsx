@@ -41,10 +41,12 @@ describe("Workshop pack detection", () => {
     const { unmount } = render(<MapFxStatus />);
     expect(await screen.findByText("未检测到本地 MapFX 工坊资源包")).toBeTruthy();
     expect(screen.getByRole("button", { name: "下载地图特效资源包" })).toBeTruthy();
+    expect(screen.getByText("建议提前打开 Steam 并登录，下载期间请保持在线。")).toBeTruthy();
     expect(screen.queryByRole("link")).toBeNull();
     expect(API.get).toHaveBeenCalledWith("config/mapfx", expect.objectContaining({ signal: expect.anything() }));
     await act(async () => window.dispatchEvent(new Event("focus")));
     expect(screen.getByText("MapFX 工坊资源包已安装")).toBeTruthy();
+    expect(screen.queryByText("建议提前打开 Steam 并登录，下载期间请保持在线。")).toBeNull();
     unmount();
     expect(API.get.mock.calls[1][1].signal.aborted).toBe(true);
     window.dispatchEvent(new Event("focus"));
@@ -59,11 +61,18 @@ describe("Workshop pack detection", () => {
     const { unmount } = render(<MapFxStatus />);
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     expect(screen.getByText("MapFX Workshop pack files are incomplete")).toBeTruthy();
+    expect(screen.getByText("We recommend signing in to Steam before downloading and staying online until the download finishes.")).toBeTruthy();
     await act(async () => { await vi.advanceTimersByTimeAsync(30000); });
     window.dispatchEvent(new Event("focus"));
     expect(API.get).toHaveBeenCalledTimes(2);
     unmount();
     expect(API.get.mock.calls[1][1].signal.aborted).toBe(true);
+  });
+
+  it.each(["update", "unrecognized", "failed"])("shows Steam advice for %s", async status => {
+    API.get.mockResolvedValue({ data: { status } });
+    render(<MapFxStatus />);
+    expect(await screen.findByText(/建议提前打开 Steam/)).toBeTruthy();
   });
 
   it("starts a single installation and polls actual progress", async () => {

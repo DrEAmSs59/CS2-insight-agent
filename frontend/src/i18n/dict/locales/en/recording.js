@@ -825,6 +825,7 @@ export default {
   "record.commonFlashOutcome": "Outcome: lower = weaker flash blindness, higher = closer to in-game white-screen intensity.",
   "record.mapMaterialTitle": "Map material",
   "record.mapFxDownload": "Download MapFX",
+  "record.mapFxSteamHint": "We recommend signing in to Steam before downloading and staying online until the download finishes.",
   "record.mapFxUpdate": "Update pack",
   "record.mapFxRepair": "Repair pack",
   "record.mapFxRetry": "Retry",
