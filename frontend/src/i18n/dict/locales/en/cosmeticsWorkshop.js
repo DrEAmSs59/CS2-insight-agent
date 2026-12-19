@@ -1,4 +1,5 @@
 export default {
+  "cosmeticsWorkshop.presetHint": "The workshop only saves presets. To change a player’s skins, go to",
   "cosmeticsWorkshop.experimentalPaint.label": "Experimental hybrid finishes",
   "cosmeticsWorkshop.experimentalPaint.warning": "Experimental: keeps the current model and uses another weapon’s finish. Catalog images show the source skin. The result may stretch, misalign or fail to render; check it in game.",
   "cosmeticsWorkshop.experimentalPaint.badge": "Experimental finish",

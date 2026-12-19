@@ -1,4 +1,5 @@
 export default {
+  "cosmeticsWorkshop.presetHint": "工坊仅保存饰品预设。要给玩家换肤，请前往",
   "cosmeticsWorkshop.experimentalPaint.label": "实验性杂交涂装",
   "cosmeticsWorkshop.experimentalPaint.warning": "实验性功能：保留当前型号，借用其他武器的涂装。目录图片展示来源皮肤；组合可能错位、拉伸或不显示，具体效果以游戏内为准。",
   "cosmeticsWorkshop.experimentalPaint.badge": "实验性皮肤",
