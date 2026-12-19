@@ -190,7 +190,7 @@ export default function ExperimentalPovRows({
             weather={selectedWeatherEffect}
             onMaterialChange={onRecordingMapMaterialChange}
             onWeatherChange={onRecordingWeatherEffectChange}
-            onSkyboxChange={onRecordingSkyboxChange}
+            skybox={recordingSkybox} onSkyboxChange={onRecordingSkyboxChange}
             disabled={checkboxDisabled}
           />
         </SettingsRow>

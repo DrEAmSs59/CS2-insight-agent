@@ -1,6 +1,8 @@
 // en / recording — keep keys scoped to this feature catalog.
 export default {
-  "record.scene.oldPack": "Update the Workshop pack for custom combinations. Existing presets still work.",
+  "record.scene.packLocked": "Scene effects and blue/green screens are unavailable.",
+  "record.scene.savedLocked": "Some selected effects are unavailable. Update the pack or restore defaults.",
+  "record.scene.reset": "Restore defaults",
   "record.scene.title": "Scene & weather",
   "record.scene.hint": "Rain, snow and lightning can be combined independently. Custom combinations require the updated MapFX Workshop pack.",
   "record.scene.light": "Lighting",
@@ -857,7 +859,7 @@ export default {
   "record.mapFxNetwork": "Steam download failed. Check your connection and retry.",
   "record.mapFxBadChecksum": "Version or integrity check failed. Download again.",
   "record.mapFxOffline": "Update check unavailable",
-  "record.mapFxRetained": "Previous pack still available",
+  "record.mapFxRetained": "Previous pack retained",
   "record.mapFxChecking": "Checking for the MapFX Workshop pack…",
   "record.mapFxInvalidPath": "Cannot locate the MapFX Workshop folder. Check your CS2 path.",
   "record.mapFxMissing": "MapFX Workshop pack not found locally",

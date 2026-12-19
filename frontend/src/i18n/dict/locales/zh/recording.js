@@ -1,6 +1,8 @@
 // zh / recording — keep keys scoped to this feature catalog.
 export default {
-  "record.scene.oldPack": "自由组合需更新工坊资源包，原有预设仍可用",
+  "record.scene.packLocked": "场景特效和蓝绿幕暂不可用",
+  "record.scene.savedLocked": "当前设置包含不可用的特效，请更新资源包或恢复原版。",
+  "record.scene.reset": "恢复原版",
   "record.scene.title": "场景与天气",
   "record.scene.hint": "降雨、降雪和闪电可独立叠加。自由组合需新版 MapFX 工坊资源包。",
   "record.scene.light": "环境光照",
@@ -857,7 +859,7 @@ export default {
   "record.mapFxNetwork": "Steam 下载失败，请检查网络后重试",
   "record.mapFxBadChecksum": "版本或文件校验未通过，请重新下载",
   "record.mapFxOffline": "暂时无法检查更新",
-  "record.mapFxRetained": "仍可使用原有资源",
+  "record.mapFxRetained": "已保留原资源包",
   "record.mapFxChecking": "正在检测 MapFX 工坊资源包…",
   "record.mapFxInvalidPath": "无法定位 MapFX 工坊目录，请检查 CS2 路径",
   "record.mapFxMissing": "未检测到本地 MapFX 工坊资源包",

@@ -1,6 +1,6 @@
 import { weatherEnvironment } from "../utils/recordingMapAppearance.js";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import MapFxStatus from "./MapFxStatus.jsx";
+import MapFxStatus, { useMapFxSkybox } from "./MapFxStatus.jsx";
 import API from "../api/api";
 import ExperimentalPovRows from "./ExperimentalPovRows.jsx";
 import { useSkyboxResources } from "../api/skyboxResources";
@@ -65,6 +65,7 @@ export default function ExperimentalPovSection({
   className,
 }) {
   const t = useT();
+  const mapFxSkybox = useMapFxSkybox(onRecordingSkyboxChange);
   const [povStatus, setPovStatus] = useState(null);
   const [povStatusLoading, setPovStatusLoading] = useState(false);
   const [povStatusError, setPovStatusError] = useState("");
@@ -412,7 +413,7 @@ export default function ExperimentalPovSection({
               weather={selectedWeatherEffect}
               onMaterialChange={onRecordingMapMaterialChange}
               onWeatherChange={onRecordingWeatherEffectChange}
-              onSkyboxChange={onRecordingSkyboxChange}
+              skybox={recordingSkybox} onSkyboxChange={onRecordingSkyboxChange}
               disabled={checkboxDisabled}
             />
           </div>
@@ -455,7 +456,7 @@ export default function ExperimentalPovSection({
               aria-label={t("record.skyboxSelectLabel")}
               value={effectiveSkyboxId}
               disabled={checkboxDisabled}
-              onChange={(event) => onRecordingSkyboxChange(event.target.value)}
+              onChange={(event) => mapFxSkybox.select(event.target.value)}
               className="mt-2 w-full rounded border border-cs2-border bg-cs2-bg-input px-2 py-1.5 text-xs text-cs2-text-primary outline-none focus:border-cs2-accent/50 disabled:opacity-40"
             >
               <option value={DEFAULT_RECORDING_SKYBOX}>
@@ -463,7 +464,7 @@ export default function ExperimentalPovSection({
               </option>
               <optgroup label={t("record.skyboxSolidColorOptions")}>
                 {solidColorSkyboxOptions.map((item) => (
-                  <option key={item.id} value={item.id}>
+                  <option key={item.id} value={item.id} disabled={mapFxSkybox.locked || item.available === false}>
                     {recordingSkyboxDisplayName(item.id, item.display_name, t)}
                   </option>
                 ))}
