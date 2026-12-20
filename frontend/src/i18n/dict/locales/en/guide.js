@@ -85,7 +85,7 @@ export default {
   "guide.faq2q": "Recording finishes but shows a failure?",
   "guide.faq2a": "Check whether background game platforms such as 5E, Perfect World, WeGame, or ACE are running — these must be closed during recording. You can also try launching both the Agent and OBS as administrator.",
   "guide.faq3q": "After loading the demo it shows a weird third-person view, then auto-exits and the recording is incomplete?",
-  "guide.faq3a": "Check your key bindings and confirm whether the \"~\" key is bound to open the console. If so, switch to an English keyboard layout before starting recording. Also remove -fullscreen from \"Recording Params\" → \"Extra launch args\" and change the in-game display mode to Fullscreen Windowed.",
+  "guide.faq3a": "OBS checks the player and first-person view in the demo. If recording ends early, verify the CS2 files and app version, confirm the demo plays, and check the queue error. Keyboard layout and console bindings do not affect recording.",
   "guide.faq4q": "CS2 has no image during recording / OBS records a black screen?",
   "guide.faq4a": "Re-run OBS calibration inside the Agent, then restart OBS after calibration. Make sure OBS and the Agent are running with the same privilege level (use administrator for both if needed). Check the properties of the Game Capture source inside the \"CS2 Insight Recording\" scene. With multiple monitors, ensure CS2 and OBS are capturing the same screen.",
   "guide.faq5q": "No audio in recording / no audio in CS2?",

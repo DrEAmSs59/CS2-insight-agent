@@ -57,16 +57,18 @@ def test_hlae_or_changed_templates_cannot_silently_accept_obs_adapter():
     with pytest.raises(ValueError, match="native capture"):
         compose_obs_observer(source, {**control(), "capture_backend": "hlae"})
     with pytest.raises(ValueError, match="boundary changed"):
-        compose_obs_observer(source.replace('if (recordingControlPhase === "seek")', 'if (false)'), control())
+        compose_obs_observer(source.replace('function advancedLocalizedUtilityName', 'function changed'), control())
 
 
 def test_javascript_controller_seeks_verifies_body_follows_takeover_and_fails_closed(tmp_path):
     node = shutil.which("node")
     assert node, "Node is required to exercise the Panorama state machine"
     source = compose_obs_observer(compose_recording_controller((ROOT / "pov/voice_hud_injection.js").read_text(encoding="utf-8")), control())
-    source = source[source.index("    let recordingControlIndex = 0;"):source.index("    if (recordingControl) $.Schedule")]
+    assert source.index("const povHudFeaturesEnabled =") < source.index("if (recordingControllerOnly) {")
+    source = source[source.index("    let recordingControlIndex = 0;"):source.index("    function advancedLocalizedUtilityName")]
     harness = r'''
 const assert = require("node:assert/strict");
+let mirroredScoreboardActive = true;
 let now = 10000;
 const commands = [], failures = [], seeks = [], logs = [];
 let state = {nTick: 500, nSpectatingPlayerId: 77, nObserverMode: 2, bIsPaused: false};
@@ -102,6 +104,10 @@ assert.equal(commands.filter(x => x === "spec_player 11").length, 2);
 state.nSpectatingPlayerId = 2819;
 for (let i=0;i<7;i++) step();
 assert.equal(recordingControlPhase, "ready");
+assert.equal(mirroredScoreboardActive, false);
+assert(commands.includes("-showscores"));
+step();
+assert(commands.includes("exec _insight_obs_obs_test_op0_start"));
 assert(logs.includes("CS2I_RC:obs_test:READY:op0:1000:0:body:2819:2"));
 assert(!commands.some(line => line.startsWith("echo CS2I_RC:")));
 state.bIsPaused = false;
@@ -142,3 +148,12 @@ console.log("OBS observer state machine passed");
     path.write_text(harness, encoding="utf-8")
     run = subprocess.run([node, str(path)], capture_output=True, text=True, timeout=30)
     assert run.returncode == 0, run.stdout + run.stderr
+
+def test_obs_setup_filters_console_without_dispatching_quoted_bind_contents():
+    from app.recording.obs_observer import normalize_obs_commands
+    from app.demo_voice_hud import _normalize_session_console_commands
+    bind = 'bind "x" "cl_showfps 0; cl_showfps 1"'
+    commands = normalize_obs_commands(["showconsole; cl_showfps 0;; TOGGLECONSOLE", bind, "hideconsole"])
+    assert _normalize_session_console_commands(commands, obs=True) == ["cl_showfps 0", bind]
+    with pytest.raises(ValueError):
+        normalize_obs_commands(['bind "x" "cl_showfps 0; quit'])

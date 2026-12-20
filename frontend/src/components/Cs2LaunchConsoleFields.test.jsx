@@ -30,7 +30,8 @@ describe("Cs2LaunchConsoleFields command manager", () => {
   it("shows counts, filters each command list, and removes the original matched item", () => {
     render(<Harness />);
 
-    expect(screen.getByText("5 条内置 · 2 条自定义")).toBeTruthy();
+    expect(screen.queryByText("-console")).toBeNull();
+    expect(screen.getByText("4 条内置 · 2 条自定义")).toBeTruthy();
     expect(screen.getByText("3 条命令")).toBeTruthy();
 
     fireEvent.change(screen.getByLabelText("搜索启动参数…"), { target: { value: "high" } });
@@ -38,10 +39,10 @@ describe("Cs2LaunchConsoleFields command manager", () => {
     expect(screen.queryByText("-fullscreen")).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "移除启动项 -high" }));
-    expect(screen.getByText("5 条内置 · 1 条自定义")).toBeTruthy();
+    expect(screen.getByText("4 条内置 · 1 条自定义")).toBeTruthy();
     expect(screen.getByText("没有匹配的命令")).toBeTruthy();
 
-    fireEvent.change(screen.getByLabelText("搜索控制台命令…"), { target: { value: "predict" } });
+    fireEvent.change(screen.getByLabelText("搜索预热指令…"), { target: { value: "predict" } });
     expect(screen.getByText("cl_demo_predict 0")).toBeTruthy();
     expect(screen.queryByText("fps_max 0")).toBeNull();
   });

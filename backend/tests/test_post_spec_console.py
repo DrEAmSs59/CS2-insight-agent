@@ -1,4 +1,4 @@
-"""spec 切人后补注入：统一白名单过滤 + 执行器参数存储。"""
+"""spec 切人后补注入：统一白名单过滤 + Panorama 会话绑定。"""
 
 import pytest
 
@@ -8,7 +8,6 @@ from app.obs_director import (
     _filter_post_spec_console_lines,
 )
 from app.env_utils import OBSConfig
-from app.recording.executor.obs_client import OBSClient
 
 
 def test_filter_picks_cl_demo_predict():
@@ -103,14 +102,20 @@ def test_builtin_recording_options_also_flow_through_post_spec_allowlist():
     ]
 
 
-from app.recording.executor.recording_executor import RecordingExecutor
-
-
-def test_executor_stores_post_spec_lines():
-    ex = RecordingExecutor(OBSClient(OBSConfig()), post_spec_console_lines=["cl_demo_predict 1"])
-    assert ex._post_spec_console_lines == ["cl_demo_predict 1"]
-
-
-def test_executor_defaults_post_spec_empty():
-    ex = RecordingExecutor(OBSClient(OBSConfig()))
-    assert ex._post_spec_console_lines == []
+@pytest.mark.parametrize("warmup,expected", [
+    (["cl_demo_predict 1", "switchhands"], ["cl_demo_predict 1"]),
+    (["switchhands"], []),
+])
+def test_only_post_selection_allowlist_is_replayed(warmup, expected):
+    import json
+    from pathlib import Path
+    from app.recording.obs_observer import compose_obs_observer
+    source = (Path(__file__).resolve().parents[2] / "pov/voice_hud_injection.js").read_text(encoding="utf8")
+    from app.recording.obs_controller import compose_recording_controller
+    source = compose_recording_controller(source)
+    control = {"segments": [{"operation_id": "op0"}], "warmup": warmup,
+               "post_selection": _filter_post_spec_console_lines(warmup)}
+    script = compose_obs_observer(source, control)
+    assert f"const obsAfterSelection = {json.dumps(expected)};" in script
+    with pytest.raises(ValueError, match="warmup"):
+        compose_obs_observer(source, {**control, "post_selection": ["quit"]})

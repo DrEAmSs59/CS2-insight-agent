@@ -33,12 +33,14 @@ def test_persistent_killfeed_groups_protagonists_and_preserves_requested_cuts(mo
     monkeypatch.setattr(pov_hud_manager, "PovHudManager", Manager)
     monkeypatch.setattr(pov_hud_manager, "restore_pov_after_cs2_exit", lambda *a, **k: {"verified": True})
     monkeypatch.setattr(obs_recording_controller, "OBSRecordingController", Controller)
-    monkeypatch.setattr(plan_builder, "build_plan", lambda dto, **kwargs: SimpleNamespace(request_id=dto.request_id, segments=[
-        SimpleNamespace(start_tick=int(dto.request_id)*100, end_tick=int(dto.request_id)*100+50, disabled=False, metadata={}),
+    monkeypatch.setattr(plan_builder, "build_plan", lambda dto, **kwargs: SimpleNamespace(request_id=dto.request_id, demo_path=dto.demo.demo_path, segments=[
+        SimpleNamespace(start_tick=int(dto.request_id)*100, end_tick=int(dto.request_id)*100+50, disabled=False,
+                        target_steamid64=dto.target_player.steamid64, metadata={"obs_controller_slot": 1}),
         SimpleNamespace(start_tick=900, end_tick=999, disabled=True),
     ]))
-    director = OBSDirector(OBSConfig(), "")
-    def launch(*args): raise RuntimeError("simulated launch failure")
+    director = OBSDirector(OBSConfig(), str(tmp_path / "game/bin/win64/cs2.exe"))
+    monkeypatch.setattr(director, "_game_root_from_cs2_exe", lambda _: tmp_path / "game")
+    def launch(*args, **kwargs): raise RuntimeError("simulated launch failure")
     monkeypatch.setattr(director, "_launch_cs2", launch)
     monkeypatch.setattr(director, "_kill_cs2", lambda: None)
     monkeypatch.setattr(director, "_cleanup_cs2_artifacts", lambda: None)
@@ -62,6 +64,13 @@ def test_persistent_killfeed_groups_protagonists_and_preserves_requested_cuts(mo
         assert package['hide_killfeed_clan_tags'] is False
 
 
+def _active_plan(dto, **kwargs):
+    return SimpleNamespace(request_id=dto.request_id, demo_path=dto.demo.demo_path, segments=[
+        SimpleNamespace(disabled=False, start_tick=100, end_tick=200, segment_index=0,
+                        target_steamid64="76561198000000000", metadata={"obs_controller_slot": 1}),
+    ])
+
+
 @pytest.mark.parametrize("stale", [False, True])
 @pytest.mark.parametrize("verified", [False, True])
 def test_all_effects_off_removes_stale_vpk_before_launch(monkeypatch, tmp_path, stale, verified):
@@ -72,14 +81,17 @@ def test_all_effects_off_removes_stale_vpk_before_launch(monkeypatch, tmp_path, 
             pass
 
         def status(self):
-            return {"needs_restore": stale, "original_gameinfo_sha256": "a" * 64 if stale else None}
+            return {"needs_restore": stale, "original_gameinfo_sha256": "a" * 64}
 
         def install(self, **_kwargs):
-            pytest.fail("All effects off must never install a HUD or visual package")
+            assert _kwargs["recording_controller_only"]
+            assert not _kwargs["pov_visuals_enabled"]
+            assert _kwargs["recording_control"]["segments"]
+            events.append("controller")
 
     def restore(*_args, **_kwargs):
         events.append("restore")
-        return {"verified": verified, "error": "locked" if not verified else ""}
+        return {"verified": verified or not stale, "error": "locked" if not verified else ""}
 
     class Controller:
         def __init__(self, *_args):
@@ -91,10 +103,11 @@ def test_all_effects_off_removes_stale_vpk_before_launch(monkeypatch, tmp_path, 
     monkeypatch.setattr(pov_hud_manager, "PovHudManager", Manager)
     monkeypatch.setattr(pov_hud_manager, "restore_pov_after_cs2_exit", restore)
     monkeypatch.setattr(obs_recording_controller, "OBSRecordingController", Controller)
-    monkeypatch.setattr(plan_builder, "build_plan", lambda _, **kwargs: None)
-    director = OBSDirector(OBSConfig(), str(tmp_path / "never-launch.exe"))
+    monkeypatch.setattr(plan_builder, "build_plan", _active_plan)
+    director = OBSDirector(OBSConfig(), str(tmp_path / "game/bin/win64/cs2.exe"))
+    monkeypatch.setattr(director, "_game_root_from_cs2_exe", lambda _: tmp_path / "game")
 
-    def launch(*_args):
+    def launch(*_args, **kwargs):
         events.append("launch")
         raise RuntimeError("simulated launch failure")
 
@@ -114,7 +127,7 @@ def test_all_effects_off_removes_stale_vpk_before_launch(monkeypatch, tmp_path, 
         assert "launch" not in events
     else:
         asyncio.run(operation)
-        assert events[0] == ("restore" if stale else "launch")
+        assert events == (["restore"] if stale else []) + ["controller", "launch", "restore"]
 
 
 @pytest.mark.parametrize("enabled", [False, True])
@@ -133,9 +146,10 @@ def test_anyhud_alone_uses_obs_vpk_lifecycle_without_pro_runtime(monkeypatch, tm
     monkeypatch.setattr(pov_hud_manager, "restore_pov_after_cs2_exit",
         lambda *a, **k: events.append("restore") or {"verified": True})
     monkeypatch.setattr(obs_recording_controller, "OBSRecordingController", Controller)
-    monkeypatch.setattr(plan_builder, "build_plan", lambda _, **kwargs: None)
-    director = OBSDirector(OBSConfig(), str(tmp_path / "never-launch.exe"))
-    def simulated_launch(*_args):
+    monkeypatch.setattr(plan_builder, "build_plan", _active_plan)
+    director = OBSDirector(OBSConfig(), str(tmp_path / "game/bin/win64/cs2.exe"))
+    monkeypatch.setattr(director, "_game_root_from_cs2_exe", lambda _: tmp_path / "game")
+    def simulated_launch(*_args, **kwargs):
         events.append("launch")
         raise RuntimeError("simulated; no game is started")
     monkeypatch.setattr(director, "_launch_cs2", simulated_launch)
@@ -153,10 +167,11 @@ def test_anyhud_alone_uses_obs_vpk_lifecycle_without_pro_runtime(monkeypatch, tm
         assert installed[0]["combat_stats_enabled"] is False
         assert installed[0]["input_hud_enabled"] is False
     else:
-        assert events == ["launch"] and not installed
+        assert events == ["install", "launch", "restore"]
+        assert installed[0]["recording_controller_only"] and installed[0]["anyhud_layout"] is None
 
 
-def test_anyhud_only_manager_builds_real_free_template_and_restores_files(monkeypatch, tmp_path):
+def test_anyhud_only_manager_builds_real_free_template_and_restores_files(monkeypatch, tmp_path, hud_game):
     from app.demo_voice_hud import VOICE_SCRIPT_PATH, read_inline_vpk
     from app.panorama_resource import rewrite_panorama_data
     monkeypatch.setattr(pov_hud_manager.sys, "platform", "win32")
@@ -170,6 +185,7 @@ def test_anyhud_only_manager_builds_real_free_template_and_restores_files(monkey
     csgo.mkdir()
     original = b"FileSystem\n{\n SearchPaths\n {\n Game csgo\n }\n}\n"
     (csgo / "gameinfo.gi").write_bytes(original)
+    (csgo / "pak01_dir.vpk").write_bytes((hud_game / "pak01_dir.vpk").read_bytes())
     manager = PovHudManager(SimpleNamespace(cs2_path=str(cs2)))
     monkeypatch.setattr(manager, "get_backup_dir", lambda: tmp_path / "backup")
     monkeypatch.setattr(manager, "get_project_pov_dir", lambda: Path(__file__).resolve().parents[2] / "pov")
@@ -222,10 +238,11 @@ def test_queue_restores_before_next_demo_and_never_launches_failed_package(
     monkeypatch.setattr(pov_hud_manager, "PovHudManager", Manager)
     monkeypatch.setattr(pov_hud_manager, "restore_pov_after_cs2_exit", restore)
     monkeypatch.setattr(obs_recording_controller, "OBSRecordingController", Controller)
-    monkeypatch.setattr(plan_builder, "build_plan", lambda _dto, **kwargs: None)
-    director = OBSDirector(OBSConfig(), "")
+    monkeypatch.setattr(plan_builder, "build_plan", _active_plan)
+    director = OBSDirector(OBSConfig(), str(tmp_path / "game/bin/win64/cs2.exe"))
+    monkeypatch.setattr(director, "_game_root_from_cs2_exe", lambda _: tmp_path / "game")
 
-    def launch(demo, _warmup):
+    def launch(demo, _warmup, **kwargs):
         events.append(f"launch:{demo.name}")
         # A launch failure is a supported path to the next demo group. It avoids
         # involving OBS/game automation while exercising the real queue loop.
@@ -290,6 +307,7 @@ def test_manager_replaces_demo_package_and_rejects_static_fallback(
     manager = PovHudManager(SimpleNamespace(cs2_path=str(cs2)))
     monkeypatch.setattr(manager, "get_backup_dir", lambda: tmp_path / "backup")
     monkeypatch.setattr(manager, "get_project_pov_dir", lambda: assets)
+    monkeypatch.setattr(manager, "_local_hud", lambda path: path.read_bytes())
 
     def build(demo, _template, **_kwargs):
         if demo.stem == "de_mirage" and failure == "build":

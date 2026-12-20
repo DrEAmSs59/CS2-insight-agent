@@ -91,7 +91,7 @@ def test_keybind_reset_still_forced():
     director = _director("")
     lines = director._recording_warmup_console_lines(RecordingWarmupExtras())
     assert "unbindall" in lines
-    assert any("toggleconsole" in l for l in lines)
+    assert not any("toggleconsole" in l or "KP_6" in l or "KP_5" in l for l in lines)
 
 
 def test_third_person_camera_injects_the_configured_camera_commands():

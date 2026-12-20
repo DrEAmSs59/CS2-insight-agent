@@ -5,6 +5,10 @@ from typing import Callable
 
 
 def rewrite_panorama_data(resource: bytes, edit: Callable[[bytes], bytes]) -> bytes:
+    return rewrite_panorama_block(resource, b"DATA", edit)
+
+
+def rewrite_panorama_block(resource: bytes, tag: bytes, edit: Callable[[bytes], bytes]) -> bytes:
     if len(resource) < 16:
         raise ValueError("compiled Panorama resource is truncated")
     total_size = struct.unpack_from("<I", resource, 0)[0]
@@ -23,9 +27,9 @@ def rewrite_panorama_data(resource: bytes, edit: Callable[[bytes], bytes]) -> by
         if start < table_end or start + size > len(resource):
             raise ValueError(f"compiled Panorama block {name!r} exceeds the resource")
         blocks.append((descriptor, name, start, size))
-    data_blocks = [block for block in blocks if block[1] == b"DATA"]
+    data_blocks = [block for block in blocks if block[1] == tag]
     if len(data_blocks) != 1:
-        raise ValueError("compiled Panorama resource must have exactly one DATA block")
+        raise ValueError(f"compiled Panorama resource must have exactly one {tag.decode()} block")
     descriptor, _, start, size = data_blocks[0]
     end = start + size
     if any(other != descriptor and length and pos < end and pos + length > start

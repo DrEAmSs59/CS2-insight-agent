@@ -265,8 +265,7 @@ def test_queue_resolves_before_launch_and_never_launches_on_resolution_failure(m
     monkeypatch.setattr(director, "_game_root_from_cs2_exe", lambda _: tmp_path / "game")
 
     def launch(*args, **kwargs):
-        if fast_path or takeover:
-            assert installed[0]["recording_control"]["segments"][0]["target_slot"] == 11
+        assert installed[0]["recording_control"]["segments"][0]["target_slot"] == 11
         if takeover:
             assert installed[0]["recording_control"]["segments"][0]["obs_body_timeline"]
         events.append("launch")
@@ -280,7 +279,7 @@ def test_queue_resolves_before_launch_and_never_launches_on_resolution_failure(m
     results = asyncio.run(director.execute_plan_queue([dto], warmup=RecordingWarmupExtras(
         pov_hud_enabled=False, recording_hud_enabled=False, input_hud_enabled=False, pov_voice_mode="mute",
     )))
-    assert events == (["resolve"] if failure else ["resolve", "install", "launch"] if fast_path or takeover else ["resolve", "launch"])
+    assert events == (["resolve"] if failure else ["resolve", "install", "launch"])
     assert results[0]["success"] is False
     assert original.segments[0].target_spec_slot == 12
 
@@ -347,7 +346,8 @@ def test_queue_settles_owned_recording_before_next_request(monkeypatch, tmp_path
             pov_hud_enabled=False, recording_hud_enabled=False, input_hud_enabled=False, pov_voice_mode="mute"))
     if cleanup_ok:
         results = asyncio.run(run())
-        assert events[:4] == ["first", "cleanup", "second", "cleanup"]
+        assert events[:2] == ["first", "cleanup"]
+        assert "second" not in events and len(results) == 2
         assert all(not result["success"] for result in results)
     else:
         with pytest.raises(RuntimeError, match="could not be stopped"):

@@ -4,47 +4,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const {test} = require('node:test');
 
-// Exercise the shipped controller, not a copied implementation. Both templates
-// must keep the complete stock controller before the shared Insight injection.
-function controllerSource(filename) {
-    const vpk = fs.readFileSync(path.join(__dirname, filename));
-    assert.equal(vpk.readUInt32LE(0), 0x55aa1234);
-    assert.equal(vpk.readUInt32LE(4), 2);
-    const dataStart = 28 + vpk.readUInt32LE(8);
-    let cursor = 28;
-    function string() {
-        const end = vpk.indexOf(0, cursor);
-        const value = vpk.toString('utf8', cursor, end);
-        cursor = end + 1;
-        return value;
-    }
-    for (let ext; (ext = string());) {
-        for (let dir; (dir = string());) {
-            for (let name; (name = string());) {
-                const preload = vpk.readUInt16LE(cursor + 4);
-                const archive = vpk.readUInt16LE(cursor + 6);
-                const offset = vpk.readUInt32LE(cursor + 8);
-                const size = vpk.readUInt32LE(cursor + 12);
-                cursor += 18;
-                const prefix = vpk.subarray(cursor, cursor + preload);
-                cursor += preload;
-                if (`${dir}/${name}.${ext}` !== 'panorama/scripts/hud/huddemocontroller.vts_c') continue;
-                assert.equal(archive, 0x7fff);
-                const resource = Buffer.concat([prefix, vpk.subarray(dataStart + offset, dataStart + offset + size)]);
-                for (let i = 0; i < resource.readUInt32LE(12); i++) {
-                    const block = 16 + i * 12;
-                    if (resource.toString('ascii', block, block + 4) !== 'DATA') continue;
-                    const start = block + 4 + resource.readUInt32LE(block + 4);
-                    const source = resource.toString('utf8', start, start + resource.readUInt32LE(block + 8));
-                    const marker = source.indexOf('/*__CS2_INSIGHT_INJECTION_BEGIN__*/');
-                    assert.ok(marker > 0, 'unambiguous stock/injection boundary');
-                    return source.slice(0, marker);
-                }
-            }
-        }
-    }
-    throw new Error(`Missing controller in ${filename}`);
-}
+const {controllerSource, csgo} = require('./demo_controller_fixture.cjs');
 
 function runtime(source) {
     const panels = new Map(), scheduled = [], handlers = new Map(), commands = [], seeks = [], spectated = [];
@@ -113,6 +73,11 @@ function runtime(source) {
 
 for (const filename of ['pov_voice_template.vpk', 'pov_advanced_playback_template.vpk']) {
     const source = controllerSource(filename);
+    if (!csgo) {
+        test(filename + ' has no stock controller', () => assert.equal(source, ''));
+        test.skip(filename + ' requires CS2_INSIGHT_TEST_CSGO for installed DemoUI', () => {});
+        continue;
+    }
     test(`${filename}: names resolve pawn -> slot and list switches by controller entity`, () => {
         const h = runtime(source);
         assert.equal(h.$('#PlayerName').vars.player_slot, 7);

@@ -391,6 +391,7 @@ def test_advanced_playback_uses_overpass_map_detected_from_demo(
     pov_dir.mkdir()
     (pov_dir / "pov_default.vpk").write_bytes(write_inline_vpk({"panorama/static.txt": b"static"}))
     (pov_dir / "pov_advanced_playback_template.vpk").write_bytes(b"template")
+    monkeypatch.setattr(PovHudManager, "_local_hud", lambda self, path: path)
     _write_asset_pair(pov_dir / "skyboxes", "cartoon3")
 
     built = DemoVoiceHudBuild(
@@ -455,6 +456,7 @@ def test_advanced_playback_keeps_hud_and_swaps_detected_map_chroma_child(
         write_inline_vpk({"panorama/static.txt": b"static"})
     )
     (pov_dir / "pov_advanced_playback_template.vpk").write_bytes(b"template")
+    monkeypatch.setattr(PovHudManager, "_local_hud", lambda self, path: path)
     _write_asset_pair(pov_dir / "skyboxes", "chroma_green")
     _write_chroma_child_catalog(pov_dir / "chroma_skybox_children")
     _write_chroma_main_catalog(

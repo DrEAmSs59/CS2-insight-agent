@@ -343,6 +343,7 @@ def test_recording_hud_uses_shared_exit_restore_and_reports_evidence(
             input_audio_enabled=True,
             input_audio_volume_percent=100,
             combat_stats_enabled=True,
+            recording_control, recording_controller_only, session_console_commands,
             **killfeed_options,
         ):
             assert killfeed_options == {
@@ -389,14 +390,16 @@ def test_recording_hud_uses_shared_exit_restore_and_reports_evidence(
         "OBSRecordingController",
         FakeFinalController,
     )
-    def skip_plan_build(_request, **kwargs):
-        raise RuntimeError("skip plan build")
+    from app.recording import obs_targets
+    monkeypatch.setattr(obs_targets, "prepare_obs_plan_targets", lambda plans, _: plans)
+    def _active_plan(dto, **kwargs):
+        return SimpleNamespace(request_id=dto.request_id, demo_path=dto.demo.demo_path, segments=[
+            SimpleNamespace(disabled=False, start_tick=100, end_tick=200, segment_index=0,
+                            target_steamid64="76561198000000000", metadata={"obs_controller_slot": 1}),
+        ])
 
-    monkeypatch.setattr(
-        plan_builder,
-        "build_plan",
-        skip_plan_build,
-    )
+
+    monkeypatch.setattr(plan_builder, "build_plan", _active_plan)
     monkeypatch.setattr(pov_hud_manager, "PovHudManager", FakePovManager)
     monkeypatch.setattr(
         pov_hud_manager,
@@ -414,7 +417,8 @@ def test_recording_hud_uses_shared_exit_restore_and_reports_evidence(
     )
 
     async def run():
-        director = OBSDirector(OBSConfig(), "", abort_event=asyncio.Event())
+        director = OBSDirector(OBSConfig(), str(tmp_path / "game/bin/win64/cs2.exe"), abort_event=asyncio.Event())
+        monkeypatch.setattr(director, "_game_root_from_cs2_exe", lambda _: tmp_path / "game")
 
         def fail_launch(*_args, **_kwargs):
             raise RuntimeError("launch failed for test")

@@ -215,8 +215,7 @@ def _atomic_write_json(path: Path, payload: Mapping[str, Any]) -> None:
 
 def _pov_dir_has_recording_assets(pov_dir: Path) -> bool:
     return (
-        (pov_dir / "pov.vpk").is_file()
-        or (pov_dir / "pov_default.vpk").is_file()
+        (pov_dir / "pov_default.vpk").is_file()
         or (pov_dir / "skyboxes").is_dir()
     )
 
@@ -235,10 +234,7 @@ def resolve_pov_vpk_source_in_project_pov_dir(pov_dir: Path, map_name: Optional[
     default = pov_dir / "pov_default.vpk"
     if default.is_file():
         return default
-    legacy = pov_dir / "pov.vpk"
-    if legacy.is_file():
-        return legacy
-    raise PovHudError("未找到 POV HUD 资源：请使用 pov/pov_default.vpk 或旧版 pov/pov.vpk。")
+    raise PovHudError("未找到 POV HUD 模板 pov/pov_default.vpk。")
 
 
 def resolve_csgo_dir_from_cs2_path(cs2_path: str) -> Path:
@@ -646,6 +642,13 @@ class PovHudManager:
             else "pov_voice_template.vpk"
         )
         return self.get_project_pov_dir() / filename
+
+    def _local_hud(self, path: Path) -> bytes:
+        from .pov_local import PROFILES, local_template
+        try:
+            return local_template(path.read_bytes(), PROFILES[path.name], self.get_csgo_dir())
+        except (ValueError, KeyError, OSError) as exc:
+            raise PovHudError(f"本机 Demo HUD 生成失败：{exc}") from exc
 
     def get_skybox_assets_dir(self) -> Path:
         return self.get_project_pov_dir() / "skyboxes"
@@ -1142,7 +1145,7 @@ class PovHudManager:
             try:
                 voice_build = build_demo_voice_hud_vpk(
                     demo_path,
-                    voice_template,
+                    self._local_hud(voice_template),
                     input_track_report=resolved_input_track_report,
                     voice_enabled=voice_enabled,
                     voice_mode=resolved_voice_mode,
@@ -1199,7 +1202,7 @@ class PovHudManager:
         if recording_controller_only:
             if recording_control is None:
                 raise PovHudError("OBS controller plan is missing")
-            voice_build = build_recording_controller_vpk(voice_template,
+            voice_build = build_recording_controller_vpk(self._local_hud(voice_template),
                 recording_control=recording_control, session_console_commands=session_console_commands)
         package_bytes: Optional[bytes] = voice_build.vpk_bytes if voice_build is not None else None
         if (package_bytes is not None and demo_path is not None
@@ -1215,14 +1218,14 @@ class PovHudManager:
         if anyhud_layout is not None and killfeed_only and not persistent_killfeed and not recording_controller_only:
             from .persistent_killfeed import killfeed_only_template
             try:
-                package_bytes = killfeed_only_template(voice_template.read_bytes())
+                package_bytes = killfeed_only_template(self._local_hud(voice_template))
             except (ValueError, OSError) as exc:
                 raise PovHudError(f"AnyHUD 模板生成失败：{exc}") from exc
         if persistent_killfeed:
             from .persistent_killfeed import bind_persistent_killfeed, killfeed_only_template
             try:
                 if killfeed_only and not recording_controller_only:
-                    package_bytes = killfeed_only_template(voice_template.read_bytes())
+                    package_bytes = killfeed_only_template(self._local_hud(voice_template))
                 if package_bytes is None:
                     raise PovHudError("击杀常驻缺少 Panorama 模板")
                 package_bytes = bind_persistent_killfeed(
@@ -1284,10 +1287,8 @@ class PovHudManager:
                 f"{explicit_map_name} != {detected_map_name}。"
             )
         effective_map_name = explicit_map_name or detected_map_name
-        if demo_path is not None and package_bytes is None and visual_layer_enabled:
-            if pov_src is None:
-                raise PovHudError("未找到 POV HUD 资源文件，请确认 pov 目录下资源完整。")
-            package_bytes = pov_src.read_bytes()
+        if package_bytes is None and pov_src is not None:
+            package_bytes = self._local_hud(pov_src)
         winter_root = None
         if scene:
             try:
@@ -1962,9 +1963,7 @@ class PovHudManager:
             elif package_bytes is not None:
                 _atomic_write_bytes(pov_dst, package_bytes)
             else:
-                if pov_src is None:
-                    raise PovHudError("未找到可安装的录制 VPK 资源。")
-                _atomic_copy(pov_src, pov_dst)
+                raise PovHudError("未生成可安装的录制 VPK 资源。")
             pov_sha = sha256_file(pov_dst)
             if chroma_outer_metadata is not None:
                 outer_output = chroma_outer_metadata.get("output")

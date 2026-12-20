@@ -44,7 +44,7 @@ def test_composes_with_shared_killfeed_without_replacing_its_code():
     assert script(combined).count(RUNTIME_BEGIN) == 1
 
 @pytest.mark.parametrize("recording,mode", [(True,"hud"),(True,"controller"),(True,"killfeed"),(False,"advanced")])
-def test_install_restore_and_advanced_isolation(monkeypatch, tmp_path, recording, mode):
+def test_install_restore_and_advanced_isolation(monkeypatch, tmp_path, recording, mode, hud_game):
     from app import pov_hud_manager, round_banner
     from app.demo_voice_hud import DemoVoiceHudBuild
     monkeypatch.setattr(pov_hud_manager.sys, "platform", "win32")
@@ -55,6 +55,7 @@ def test_install_restore_and_advanced_isolation(monkeypatch, tmp_path, recording
     csgo = tmp_path / "game/csgo"; csgo.mkdir()
     original = b"FileSystem\n{\n SearchPaths\n {\n Game csgo\n }\n}\n"
     (csgo / "gameinfo.gi").write_bytes(original)
+    (csgo / "pak01_dir.vpk").write_bytes((hud_game / "pak01_dir.vpk").read_bytes())
     manager = pov_hud_manager.PovHudManager(SimpleNamespace(cs2_path=str(cs2)))
     monkeypatch.setattr(manager, "get_backup_dir", lambda: tmp_path / "backup")
     monkeypatch.setattr(manager, "get_project_pov_dir", lambda: ROOT / "pov")

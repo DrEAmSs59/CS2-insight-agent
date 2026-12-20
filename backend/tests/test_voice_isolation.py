@@ -1,12 +1,5 @@
-import asyncio
-
 import pytest
 
-from app.recording.executor import recording_executor as executor_module
-from app.recording.executor.recording_executor import (
-    VoiceIsolationError,
-    _inject_voice_listen_mask,
-)
 from app.recording.models import (
     DemoContext,
     EventInfo,
@@ -166,31 +159,9 @@ def test_voice_filter_modes_are_explicit_and_fail_closed():
     assert select_voice_listen_mask("unexpected", 3, 12) == 0
 
 
-def test_executor_voice_injection_checks_boolean_result(monkeypatch):
-    captured = []
-
-    def inject(commands):
-        captured.append(commands)
-        return True
-
-    monkeypatch.setattr(executor_module, "inject_console_sequence", inject)
-    asyncio.run(_inject_voice_listen_mask(3))
-    assert captured == [[
-        "tv_listen_voice_indices 0",
-        "tv_listen_voice_indices_h 0",
-        "tv_listen_voice_indices 3",
-        "tv_listen_voice_indices_h 0",
-    ]]
-
-    monkeypatch.setattr(executor_module, "inject_console_sequence", lambda _commands: False)
-    with pytest.raises(VoiceIsolationError, match="returned false"):
-        asyncio.run(_inject_voice_listen_mask(3))
-
-
-def test_executor_voice_injection_wraps_exceptions(monkeypatch):
-    def inject(_commands):
-        raise RuntimeError("console unavailable")
-
-    monkeypatch.setattr(executor_module, "inject_console_sequence", inject)
-    with pytest.raises(VoiceIsolationError, match="console unavailable"):
-        asyncio.run(_inject_voice_listen_mask(3))
+def test_obs_uses_session_voice_policy_without_per_cut_injection():
+    from types import SimpleNamespace
+    from app.obs_director import _disable_backend_voice_masks
+    plan = SimpleNamespace(segments=[SimpleNamespace(voice_listen_mask=mask) for mask in (3, 0, None)])
+    _disable_backend_voice_masks(plan)
+    assert [s.voice_listen_mask for s in plan.segments] == [None, None, None]

@@ -6,11 +6,8 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from app.recording.executor import (
-    demo_controller as demo,
-    gsi_verifier as gsi,
     obs_recording_controller as obs,
     recording_executor as executor,
-    spec_controller as spec,
 )
 from app.recording.models import RecordingPlan, RecordingSegment
 
@@ -28,73 +25,18 @@ def clock(monkeypatch):
 
     monkeypatch.setattr(asyncio, "sleep", sleep)
     monkeypatch.setattr(asyncio, "to_thread", immediate)
-    for module in (demo, spec, obs, executor):
+    for module in (obs, executor):
         monkeypatch.setattr(module, "time", now)
     return now
 
 
-@pytest.mark.parametrize("kind,expected", [
-    ("stale", False), ("silent", False), ("roster", False), ("loading", False),
-    ("wrong", False), ("lost", False), ("late", True), ("fresh", True),
-    ("lost_once", True), ("first_attempt_only", False),
-])
-def test_only_fresh_target_after_actual_dispatch(monkeypatch, clock, kind, expected):
-    sends = []
-
-    def send(commands):
-        sends.append(commands)
-        return kind != "lost" and not (kind == "lost_once" and len(sends) == 1)
-
-    def status():
-        at = clock.t
-        if kind == "stale" or (kind == "first_attempt_only" and len(sends) == 2):
-            at = 100.0 if kind == "stale" else 102.4
-        player = {"steamid": "target"}
-        if kind in ("wrong", "first_attempt_only") or (kind == "late" and at < 104.9):
-            player = {"steamid": "other"}
-        if kind in ("roster", "silent"):
-            player = {}
-        return {
-            "last_payload_at": at,
-            "last_ready_at": 99 if kind == "loading" else at,
-            "last_payload": {
-                "player": player,
-                "allplayers": {"p": {"observer_slot": 0, "steamid": "target"}} if kind == "roster" else {},
-            },
-        }
-
-    monkeypatch.setattr(spec, "inject_console_sequence", send)
-    monkeypatch.setattr(gsi, "gsi_status", status)
-    warnings = []
-    ok = asyncio.run(executor._spec_by_slot_with_retry(11, "name", "target", warnings, 0))
-    assert ok is expected
-    assert len(sends) == (1 if kind == "fresh" else 2)
-    assert all(cmds[-1] == "spec_player 11" for cmds in sends)
-    assert bool(warnings) != expected
-    assert clock.t <= 107.2
-
-
-@pytest.mark.parametrize("ready_at,ok", [(100.5, True), (102.7, True), (110, False)])
-def test_seek_waits_for_world_after_delivery_retry(monkeypatch, clock, ready_at, ok):
-    send = Mock(side_effect=[False, True])
-    monkeypatch.setattr(demo, "inject_console_sequence", send)
-    monkeypatch.setattr(demo, "gsi_status", lambda: {
-        "last_ready_at": ready_at if clock.t >= ready_at else 99,
-        "last_payload_at": ready_at if clock.t >= ready_at else 99,
-    })
-    assert asyncio.run(demo.gototick(600)) is ok
-    assert send.call_count == 2
-    assert 101.5 <= clock.t <= 104.3
-    if ok:
-        assert clock.t >= ready_at
-
-
-def test_lost_seek_never_counts_as_success(monkeypatch, clock):
-    send = Mock(side_effect=[OSError("focus"), False])
-    monkeypatch.setattr(demo, "inject_console_sequence", send)
-    with pytest.raises(demo.DemoSeekError, match="not delivered"):
-        asyncio.run(demo.gototick(600))
-    assert send.call_count == 2
+def test_late_ready_cannot_bypass_timeout_or_reuse_another_session(tmp_path):
+    from app.recording.executor.panorama_control import PanoramaControlBridge, PanoramaControlTimeout
+    log = tmp_path / "session.log"
+    log.write_text("CS2I_RC:previous:READY:op0:1000:1\nCS2I_RC:current:READY:op1:1000:1\n")
+    bridge = PanoramaControlBridge(log, "current")
+    with pytest.raises(PanoramaControlTimeout):
+        asyncio.run(bridge.wait_for("READY", operation_id="op0", timeout_sec=.05))
 
 
 @pytest.mark.parametrize("operation,delay", [
@@ -151,21 +93,36 @@ def test_lost_stop_reply_does_not_stop_another_file(monkeypatch, clock):
     client.stop_record.assert_called_once()
 
 
+def _bridge(plan, abort=None):
+    for i, seg in enumerate(plan.segments):
+        seg.metadata["panorama_operation_id"] = f"op{i}"
+    bridge = Mock()
+    bridge.is_final.side_effect = lambda op: op == f"op{len(plan.segments)-1}"
+
+    async def wait(event, **kwargs):
+        if abort is not None:
+            abort.set()
+            raise executor.PanoramaControlAborted("aborted")
+        return SimpleNamespace(tick=1192 if event == "ENDED" else 1000, observer_mode=2,
+                               xuid="", received_monotonic=100.0)
+
+    bridge.wait_for = wait
+    return bridge
+
+
 def test_next_file_reads_directory_on_the_same_queue_connection(monkeypatch, clock):
     ctrl = SimpleNamespace(start_record_safe=AsyncMock(),
                            stop_record_safe=AsyncMock(side_effect=["first.mp4", "second.mp4"]))
     monkeypatch.setattr(executor, "OBSRecordingController", lambda *_: ctrl)
-    for name in ("gototick", "demo_pause", "demo_resume", "demo_pause_silent_attempt",
-                 "demo_pause_silent_strict", "demo_resume_silent_strict", "_record_until_tick"):
-        monkeypatch.setattr(executor, name, AsyncMock(return_value=True))
     client = SimpleNamespace(config=None, get_record_directory=Mock(side_effect=["first", "second"]),
                              disconnect=Mock())
-    runner = executor.RecordingExecutor(client, abort_event=asyncio.Event())
     plan = RecordingPlan(request_id="first", request_type="highlight", demo_path="match.dem",
                          tick_rate=64, segments=[RecordingSegment(
                              segment_index=0, source_type="kill", perspective="killer",
                              target_player_name="", target_steamid64="", start_tick=1000,
                              end_tick=1192, safe_seek_tick=680)])
+
+    runner = executor.RecordingExecutor(client, panorama_control=_bridge(plan))
 
     async def run():
         for name in ("first", "second"):
@@ -191,12 +148,6 @@ def test_terminal_boundary_never_continues_or_reports_success(monkeypatch, clock
     elif failure != "abort":
         getattr(ctrl, failure + "_record_safe").side_effect = obs.OBSControlError(failure + " failed")
     monkeypatch.setattr(executor, "OBSRecordingController", lambda *_: ctrl)
-    for name in ("gototick", "demo_pause", "demo_resume", "demo_pause_silent_attempt",
-                 "demo_resume_silent_strict", "_record_until_tick"):
-        monkeypatch.setattr(executor, name, AsyncMock(return_value=True))
-    monkeypatch.setattr(executor, "demo_pause_silent_strict", AsyncMock(return_value=False))
-    if failure == "abort":
-        executor.demo_resume.side_effect = lambda: abort.set() or True
     count = 1 if failure == "stop" else 3
     plan = RecordingPlan(request_id="slow", request_type="highlight", demo_path="match.dem",
                          tick_rate=64, segments=[
@@ -205,19 +156,19 @@ def test_terminal_boundary_never_continues_or_reports_success(monkeypatch, clock
         for i in range(count)
     ])
     client = SimpleNamespace(config=None, get_record_directory=lambda: "output", disconnect=Mock())
-    result = asyncio.run(executor.RecordingExecutor(client, abort_event=abort).execute(plan))
+    bridge = _bridge(plan, abort if failure == "abort" else None)
+    result = asyncio.run(executor.RecordingExecutor(client, abort_event=abort, panorama_control=bridge).execute(plan))
     assert not result.success and result.error
-    assert executor.gototick.await_count == (2 if failure == "resume" else 1)
+    assert result.output_path is None
     if failure == "abort":
         ctrl.start_record_safe.assert_not_awaited()
         assert result.error == "aborted"
     else:
-        assert result.output_path == "partial.mp4"
         assert result.segment_results[-1].status != "ok"
-        ctrl.force_stop_recording.assert_awaited_once()
+        assert ctrl.stop_record_safe.await_count == (0 if failure == "fallback" else 1)
     if failure != "resume":
         ctrl.resume_record_safe.assert_not_awaited()
-        executor.demo_pause.assert_not_awaited()
+        assert all(call.args[1] != "next" for call in bridge.acknowledge.call_args_list)
 
 
 @pytest.mark.parametrize("failure", ["connect", "status"])
@@ -237,18 +188,6 @@ def test_transient_status_failure_does_not_repeat_pause(monkeypatch, clock, fail
     fire.assert_called_once_with("pause_record", "PauseRecord")
     bad.disconnect.assert_called_once()
     good.disconnect.assert_called_once()
-
-
-@pytest.mark.parametrize("cancel", [True, False])
-def test_only_undelivered_playback_key_retries(monkeypatch, clock, cancel):
-    event = asyncio.Event()
-    if cancel:
-        event.set()
-    tap = AsyncMock(side_effect=[False, True])
-    monkeypatch.setattr(executor, "demo_resume_silent_strict", tap)
-    engine = executor.RecordingExecutor(SimpleNamespace(config=None), abort_event=event)
-    assert asyncio.run(engine._resume_demo_for_capture()) is (not cancel)
-    assert tap.await_count == (1 if cancel else 2)
 
 
 def test_missing_active_state_is_not_proof_of_stop():

@@ -617,18 +617,22 @@ def _pad_payload_slots(
 
 
 def _normalize_session_console_commands(
-    commands: Iterable[object] | None,
+    commands: Iterable[object] | None, *, obs: bool = False,
 ) -> list[str]:
     normalized: list[str] = []
     for raw in commands or ():
         command = str(raw or "").strip()
         if not command:
             continue
-        if len(command) > 256 or any(char in command for char in "\r\n;"):
+        if len(command) > (800 if obs else 256) or any(char in command for char in "\r\n"):
             raise DemoVoiceHudError("session console command is unsafe")
-        normalized.append(command)
-        if len(normalized) > 128:
+        if ";" in command:
+            from .recording.obs_observer import normalize_obs_commands
+            if not obs or normalize_obs_commands([command]) != [command]:
+                raise DemoVoiceHudError("session console command is unsafe")
+        if len(normalized) >= (256 if obs else 128):
             raise DemoVoiceHudError("too many session console commands")
+        normalized.append(command)
     return normalized
 
 
@@ -4789,7 +4793,7 @@ def inject_voice_payload(template_vpk: bytes, payload: bytes, *, obs_control=Non
 
 
 def build_recording_controller_vpk(
-    template_vpk_path: str | Path,
+    template_vpk_path: str | Path | bytes,
     *,
     recording_control: Mapping[str, Any],
     session_console_commands: Iterable[object] | None = None,
@@ -4799,7 +4803,9 @@ def build_recording_controller_vpk(
     packed[VOICE_MODE_PAYLOAD_INDEX] = "mute"
     packed[POV_VISUALS_PAYLOAD_INDEX] = 0
     packed[SESSION_CONSOLE_COMMANDS_PAYLOAD_INDEX] = (
-        _normalize_session_console_commands(session_console_commands)
+        _normalize_session_console_commands(
+            session_console_commands, obs=bool(recording_control and not recording_control.get("capture_backend"))
+        )
     )
     packed[INPUT_PRESENTATION_PAYLOAD_INDEX] = [0, "active", 100, 0, 100, 0]
     packed[RECORDING_CONTROL_PAYLOAD_INDEX] = _normalize_recording_control(
@@ -4811,7 +4817,7 @@ def build_recording_controller_vpk(
         ensure_ascii=True,
         separators=(",", ":"),
     ).encode("ascii")
-    template = Path(template_vpk_path).read_bytes()
+    template = template_vpk_path if isinstance(template_vpk_path, bytes) else Path(template_vpk_path).read_bytes()
     return DemoVoiceHudBuild(
         vpk_bytes=inject_voice_payload(template, payload, obs_control=recording_control),
         voice_packets=0,
@@ -5025,7 +5031,7 @@ def _encode_voice_payload(value: Any) -> bytes:
 
 def build_demo_voice_hud_vpk(
     demo_path: str | Path,
-    template_vpk_path: str | Path,
+    template_vpk_path: str | Path | bytes,
     *,
     parser_factory: Callable[[str], Any] | None = None,
     input_track_report: Mapping[str, Any] | None = None,
@@ -5067,9 +5073,11 @@ def build_demo_voice_hud_vpk(
         input_unavailable=input_unavailable,
     )
     resolved_voice_mode = normalize_pov_voice_mode(voice_mode, legacy_voice_disabled=not voice_enabled)
-    commands = _normalize_session_console_commands(session_console_commands)
+    commands = _normalize_session_console_commands(
+        session_console_commands, obs=bool(recording_control and not recording_control.get("capture_backend"))
+    )
     control = _normalize_recording_control(recording_control)
-    template = Path(template_vpk_path).read_bytes()
+    template = template_vpk_path if isinstance(template_vpk_path, bytes) else Path(template_vpk_path).read_bytes()
 
     key = None
     if reuse_allowed and Path(demo_path).is_file():

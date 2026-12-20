@@ -1,13 +1,14 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
+const {controllerSource, csgo} = require('./demo_controller_fixture.cjs');
 
-// VPK inline DATA contains readable stock JavaScript. Exercise the shipped
-// speed handler rather than a reimplementation of its pause/resume rules.
 for (const template of ['pov_voice_template.vpk', 'pov_advanced_playback_template.vpk']) {
-    const source = fs.readFileSync(path.join(__dirname, template)).toString('utf8');
+    if (!csgo) {
+        test.skip(template + ' speed slider requires CS2_INSIGHT_TEST_CSGO', () => {});
+        continue;
+    }
+    const source = controllerSource(template);
     function extract(name) {
         const start = source.indexOf(`function ${name}(`);
         assert.ok(start >= 0, `missing ${name} in ${template}`);

@@ -6,15 +6,13 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, field_validator
-from .models import RecordingRequestDTO, RecordingPlan, RequestType, RecordingOptions
+from .models import RecordingRequestDTO, RecordingPlan, RecordingOptions
 from .plan_builder import build_plan
-from .normalizer import NormalizationError, normalize
+from .normalizer import NormalizationError
 from ..env_utils import OBSConfig, AppConfig, load_config, ensure_cs2_path, resolve_config_path
 from .executor.obs_client import OBSClient, OBSConnectionError
-from .executor.recording_executor import RecordingExecutor, ExecutionResult
 from .executor.kill_markers import enrich_markers_with_events
 from .executor.obs_fade_controller import OBSFadeController, FadeConfig
-from .services.result_writer import write_result
 from ..montage_db import MontageDB
 from ..api_errors import error_detail
 from ..demo_compat_service import compatible_demo_for_read
@@ -420,60 +418,17 @@ async def execute_recording(
     if not any(not segment.disabled for segment in plan.segments):
         return {"request_id": dto.request_id, "success": True, "skipped": True,
                 "warnings": plan.warnings, "segment_results": [], "output_path": None}
-    config = load_config()
-    obs_cfg = config.obs if hasattr(config, "obs") else OBSConfig()
-    obs_client = OBSClient(obs_cfg)
-    global _queue_abort_event
-    abort_ev = asyncio.Event()
-    _queue_abort_event = abort_ev
-    executor = None
-    try:
-        try:
-            await asyncio.to_thread(obs_client.connect)
-            status = await asyncio.to_thread(obs_client.get_record_status)
-            if status["outputActive"]:
-                raise HTTPException(409, "OBS is already recording; stop that recording before starting Insight")
-        except OBSConnectionError as e:
-            raise HTTPException(status_code=503, detail=f"OBS connection failed: {e}")
-
-        fade_config = _resolve_fade_config(dto.options, config)
-        fade_ctrl = OBSFadeController(obs_cfg, fade_config)
-        if not await fade_ctrl.setup():
-            logger.warning("OBS fade transition setup failed or disabled; recording in hard-cut mode")
-
-        executor = RecordingExecutor(
-            obs_client,
-            abort_event=abort_ev,
-            fade_controller=fade_ctrl,
-        )
-        result = await executor.execute(plan)
-    finally:
-        if executor is not None:
-            await executor.stop_owned_recording()
-        await asyncio.to_thread(obs_client.disconnect)
-        if _queue_abort_event is abort_ev:
-            _queue_abort_event = None
-
-    try:
-        write_result(result)
-    except Exception as e:
-        logging.getLogger(__name__).warning("Failed to write result: %s", e)
-
+    # A single request needs the same temporary VPK, observer validation,
+    # OBS ownership and recovery as a queue. Keep the single-response shape.
+    results = await execute_recording_queue(QueueRecordingRequest(requests=[dto]), _runtime_session)
+    result = next((row for row in results if row.get("request_id") == dto.request_id), None)
+    if result is None:
+        raise HTTPException(409, "OBS recording ended without a result")
     return {
-        "success": result.success,
-        "request_id": result.request_id,
-        "output_path": result.output_path,
-        "warnings": result.warnings,
-        "error": result.error,
-        "kill_markers": enrich_markers_with_events(result.kill_markers, dto.events),
-        "segments": [
-            {
-                "segment_index": s.segment_index,
-                "status": s.status,
-                "error": s.error,
-            }
-            for s in result.segment_results
-        ],
+        **result,
+        "kill_markers": enrich_markers_with_events(result.get("kill_markers") or [], dto.events),
+        "segments": [{key: segment.get(key) for key in ("segment_index", "status", "error")}
+                     for segment in result.get("segment_results", [])],
     }
 
 
@@ -513,7 +468,7 @@ async def execute_recording_queue(
     the new RecordingExecutor.
     """
     from pathlib import Path
-    from ..obs_director import OBSDirector, CS2AlreadyRunningError, CS2NotReadyError, RecordingWarmupExtras
+    from ..obs_director import OBSDirector, CS2AlreadyRunningError, CS2NotReadyError, CS2ControllerNotReadyError, RecordingWarmupExtras
     from ..cs2_config_backup import is_cs2_running, is_restore_required
 
     def _merge_obs(payload: Optional[OBSConfig], saved: OBSConfig) -> OBSConfig:
@@ -849,6 +804,8 @@ async def execute_recording_queue(
         raise HTTPException(422, str(e)) from e
     except CS2AlreadyRunningError as e:
         raise HTTPException(409, error_detail("RECORDING_CS2_RUNNING")) from e
+    except CS2ControllerNotReadyError as e:
+        raise HTTPException(409, error_detail("RECORDING_CONTROLLER_NOT_READY")) from e
     except CS2NotReadyError as e:
         raise HTTPException(409, error_detail("RECORDING_GSI_NOT_READY")) from e
     except Exception as e:

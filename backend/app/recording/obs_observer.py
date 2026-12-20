@@ -1,10 +1,37 @@
 """Application-owned OBS observer tracking composed into the session VPK.
 
-Only cuts with a verified offline body timeline use this adapter. HLAE's
-precompiled extension and advanced playback templates are left untouched.
+All cuts seek before selection. BOT cuts additionally follow the offline
+body timeline. Other playback and recording templates are left untouched.
 """
 import json
-import re
+
+
+def normalize_obs_commands(lines):
+    """Preserve ordered setup and never open an interactive console."""
+    result = []
+    for line in lines:
+        # Never turn text inside a quoted bind or alias into a separate command.
+        quoted = False
+        escaped = False
+        start = 0
+        for index, char in enumerate(str(line) + ";"):
+            if char == '"' and not escaped:
+                quoted = not quoted
+            escaped = char == "\\" and not escaped
+            if char != ";" or quoted:
+                continue
+            command = str(line)[start:index].strip()
+            start = index + 1
+            if not command:
+                continue
+            if command.startswith("//"):
+                break
+            name = command.split()[0].strip('"').lower()
+            if name not in {"showconsole", "toggleconsole", "hideconsole"}:
+                result.append(command)
+        if quoted:
+            raise ValueError("OBS 录制指令的引号未闭合")
+    return result
 
 
 def validate_timeline(rows, start, end, slot, pawn):
@@ -54,7 +81,7 @@ OBS_OBSERVER_JS = r'''
 
     function obsObserverReady(state, operation) {
         const rows = obsObserverTargets[operation.operationId];
-        if (!rows) return sameXuid(currentPovXuid(state), operation.targetXuid);
+        if (!rows) return state.nObserverMode === 2 && sameXuid(currentPovXuid(state), operation.targetXuid);
         const tick = Number(state.nTick);
         const body = obsObserverBody(operation, tick)
             || (Math.abs(tick - operation.startTick) <= 4 ? rows[0] : null);
@@ -63,9 +90,9 @@ OBS_OBSERVER_JS = r'''
     }
 
     function obsObserverReselect(state, operation) {
-        if (!obsObserverTargets[operation.operationId] || !obsObserverSelectionPending) return false;
+        if (!obsObserverSelectionPending) return false;
         const body = obsObserverBody(operation, Number(state.nTick))
-            || obsObserverTargets[operation.operationId][0];
+            || {slot:operation.targetSlot};
         if (state.bIsPaused) recordingControlResume();
         GameInterfaceAPI.ConsoleCommand("spec_mode " + operation.mode);
         GameInterfaceAPI.ConsoleCommand("spec_player " + body.slot);
@@ -75,12 +102,12 @@ OBS_OBSERVER_JS = r'''
     }
 
     function obsObserverPrepare(state, operation) {
-        if (!obsObserverTargets[operation.operationId]) return false;
         // The preceding cut can end after this player died. Select only after
         // seeking into this cut, where the offline reader verified a live body.
         if (obsObserverSeekOperation !== operation.operationId) {
             obsObserverSeekOperation = operation.operationId;
             obsObserverRetry = null;
+            obsResetScoreboard();
             recordingControlPause();
             recordingControlGotoTick(operation.startTick);
             return true;
@@ -131,49 +158,224 @@ OBS_OBSERVER_JS = r'''
 '''
 
 
+OBS_CONTROL_JS = r'''
+    let recordingControlIndex = 0;
+    let recordingControlPhase = "boot";
+    let recordingControlPhaseStartedMs = 0;
+    let recordingControlLastCommandMs = 0;
+    let recordingControlStableFrames = 0;
+    let recordingControlStableTick = -1;
+    let obsLastPoll = 0;
+    let obsReadyTick = -1;
+
+    function recordingControlNowMs() { return Date.now(); }
+    function recordingControlOperation() { return recordingControl.segments[recordingControlIndex]; }
+    function recordingControlPause() { controller.SetPaused(true); }
+    function recordingControlResume() { controller.SetPaused(false); }
+    function recordingControlGotoTick(tick) {
+        controller.GotoTick(Math.max(0, Number(tick) | 0));
+        obsObserverSelectionPending = true;
+    }
+    function recordingControlSetPhase(phase) {
+        recordingControlPhase = phase;
+        recordingControlPhaseStartedMs = recordingControlNowMs();
+        recordingControlLastCommandMs = 0;
+        recordingControlStableFrames = 0;
+        recordingControlStableTick = -1;
+        obsLastPoll = 0;
+    }
+    function recordingControlEmit(eventName, operation, state) {
+        const tick = state ? Number(state.nTick) | 0 : -1;
+        const xuid = state ? currentPovXuid(state) : "";
+        $.Msg("CS2I_RC:" + recordingControl.sessionId + ":" + eventName
+            + ":" + (operation ? operation.operationId : "none") + ":" + tick + ":" + xuid
+            + ":body:" + obsObserverPawn(state)
+            + ":" + (state && Number.isInteger(state.nObserverMode) ? state.nObserverMode : -1));
+    }
+
+    // Recording owns the scoreboard only for the lifetime of this Demo.
+    // Half-time can raise it without our input track ever pressing TAB.
+    function obsResetScoreboard() {
+        GameInterfaceAPI.ConsoleCommand("-showscores");
+        mirroredScoreboardActive = false;
+    }
+    function recordingControlFail(code, state) {
+        recordingControlPhase = "failed";
+        try { recordingControlPause(); obsResetScoreboard(); } catch (e) {}
+        $.Msg("[CS2 Insight Recording] controller failure: " + code);
+        recordingControlEmit("ERROR", recordingControlOperation(), state);
+    }
+
+    // Only the current operation's file can release this pause. Its sole
+    // command is demo_resume, published after the matching OBS transition.
+    function obsPoll(operation, gate, now) {
+        if (now - obsLastPoll < 60) return;
+        obsLastPoll = now;
+        GameInterfaceAPI.ConsoleCommand("exec _insight_obs_" + recordingControl.sessionId
+            + "_" + operation.operationId + "_" + gate);
+    }
+
+    function recordingControlTickInner() {
+        if (!recordingControl || recordingControlPhase === "failed" || recordingControlPhase === "complete") return;
+        const state = controller.GetDemoControllerState();
+        if (!state || !isFinite(Number(state.nTick))) return;
+        const now = recordingControlNowMs();
+        const operation = recordingControlOperation();
+        const tick = Number(state.nTick) | 0;
+        if (recordingControlPhase === "boot") {
+            if (sessionConsoleCommands.length && !sessionConsoleCommandPasses) {
+                applySessionConsoleCommandsAfterDemoLoad();
+                return;
+            }
+            controller.style.opacity = "0";
+            controller.hittest = false;
+            controller.hittestchildren = false;
+            const demoHud = controller.GetParent();
+            demoHud.SetHasClass("DemoControllerMinimal", false);
+            demoHud.SetHasClass("DemoControllerFull", false);
+            recordingControlEmit("BOOT", null, state);
+            recordingControlSetPhase("target");
+            return;
+        }
+        if (!operation) {
+            recordingControlEmit("COMPLETE", null, state);
+            recordingControlPhase = "complete";
+            return;
+        }
+        if (recordingControlPhase === "target") {
+            if (now - recordingControlPhaseStartedMs > 12000) return recordingControlFail("target_timeout", state);
+            if (obsObserverPrepare(state, operation)) return;
+            if (obsObserverReady(state, operation)) {
+                recordingControlPause();
+                recordingControlSetPhase("pause_before_seek");
+            } else if (state.bIsPaused) {
+                recordingControlResume();
+            } else if (now - recordingControlLastCommandMs >= 180) {
+                GameInterfaceAPI.ConsoleCommand("spec_mode " + operation.mode);
+                GameInterfaceAPI.ConsoleCommand("spec_player " + operation.targetSlot);
+                recordingControlLastCommandMs = now;
+            }
+            return;
+        }
+        if (recordingControlPhase === "pause_before_seek") {
+            if (!state.bIsPaused) {
+                if (now - recordingControlPhaseStartedMs > 3000) return recordingControlFail("pause_timeout", state);
+                recordingControlPause();
+                return;
+            }
+            recordingControlGotoTick(operation.startTick);
+            recordingControlSetPhase("seek");
+            return;
+        }
+        if (recordingControlPhase === "seek") {
+            if (now - recordingControlPhaseStartedMs > 12000) return recordingControlFail("seek_timeout", state);
+            if (Math.abs(tick - operation.startTick) > 4) {
+                recordingControlStableFrames = 0;
+                if (!state.bIsPaused) recordingControlPause();
+                if (now - recordingControlPhaseStartedMs > 1000 && now - recordingControlLastCommandMs > 1000) {
+                    recordingControlGotoTick(operation.startTick);
+                    recordingControlLastCommandMs = now;
+                }
+                return;
+            }
+            if (obsObserverReselect(state, operation)) return;
+            if (!state.bIsPaused) { recordingControlPause(); return; }
+            if (!obsObserverReady(state, operation)) {
+                recordingControlSetPhase("target");
+                return;
+            }
+            if (tick !== recordingControlStableTick) {
+                recordingControlStableTick = tick;
+                recordingControlStableFrames = 0;
+            }
+            if (++recordingControlStableFrames >= 3) {
+                obsResetScoreboard();
+                for (const command of obsAfterSelection) GameInterfaceAPI.ConsoleCommand(command);
+                obsReadyTick = tick;
+                recordingControlSetPhase("ready");
+                recordingControlEmit("READY", operation, state);
+            }
+            return;
+        }
+        if (recordingControlPhase === "ready") {
+            if (!obsObserverReady(state, operation)) return recordingControlFail("obs_ready_body_changed", state);
+            if (state.bIsPaused) {
+                if (tick !== obsReadyTick) return recordingControlFail("obs_ready_tick_changed", state);
+                obsPoll(operation, "start", now);
+                return;
+            }
+            recordingControlEmit("STARTED", operation, state);
+            recordingControlSetPhase("running");
+            return;
+        }
+        if (recordingControlPhase === "running") {
+            // Compare on the Demo clock. Server ticks have a different origin.
+            if (tick >= operation.endTick || (state.bIsPaused && tick >= operation.endTick - 4)) {
+                recordingControlPause();
+                recordingControlSetPhase("end_pause");
+            } else if (state.bIsPaused) {
+                recordingControlFail("unexpected_pause", state);
+            } else {
+                obsObserverFollow(state, operation);
+            }
+            return;
+        }
+        if (recordingControlPhase === "end_pause") {
+            if (!state.bIsPaused) { recordingControlPause(); return; }
+            recordingControlEmit("ENDED", operation, state);
+            if (recordingControlIndex + 1 === recordingControl.segments.length) {
+                recordingControlEmit("COMPLETE", null, state);
+                recordingControlPhase = "complete";
+            } else {
+                recordingControlSetPhase("await_advance");
+            }
+            return;
+        }
+        if (recordingControlPhase === "await_advance") {
+            if (state.bIsPaused) { obsPoll(operation, "next", now); return; }
+            recordingControlPause();
+            obsResetScoreboard();
+            recordingControlEmit("ADVANCED", operation, state);
+            recordingControlIndex += 1;
+            recordingControlSetPhase("target");
+        }
+    }
+    function recordingControlTick() {
+        try { recordingControlTickInner(); }
+        catch (e) { recordingControlFail(String(e), controller.GetDemoControllerState()); }
+        if (recordingControlPhase !== "failed" && recordingControlPhase !== "complete")
+            $.Schedule(0.01, recordingControlTick);
+    }
+'''
+
+
 def compose_obs_observer(source, control):
     segments = (control or {}).get("segments", [])
+    if not segments:
+        return source
     targets = {s["operation_id"]: validate_timeline(s["obs_body_timeline"],
                s["start_tick"], s["end_tick"], s["target_slot"], s["obs_body_timeline"][0]["pawn"])
                for s in segments if s.get("obs_body_timeline")}
-    if not targets:
-        return source
     if control.get("capture_backend"):
         raise ValueError("OBS observer cannot be composed into native capture")
 
-    def replace(old, new, count=1):
-        nonlocal source
-        if source.count(old) != count:
-            raise ValueError("OBS observer controller boundary changed: " + old[:70])
-        source = source.replace(old, new)
-
-    ready = r"!operation\.targetXuid\s*\|\|\s*sameXuid\(currentPovXuid\(state\), operation.targetXuid\)"
-    source, count = re.subn(ready, "obsObserverReady(state, operation)", source)
-    if count != 3:
-        raise ValueError("OBS observer readiness boundary changed")
-    anchor = "    function recordingControlOperation() {"
-    replace(anchor, "    const obsObserverTargets = " + json.dumps(targets, separators=(",", ":"))
-            + ";\n" + OBS_OBSERVER_JS + "\n" + anchor)
-    seek = "        controller.GotoTick(Math.max(0, Number(tick) | 0));"
-    replace(seek, seek + "\n        obsObserverSelectionPending = true;")
-    boundary = '        if (recordingControlPhase === "target") {'
-    replace(boundary, boundary + "\n            if (obsObserverPrepare(state, operation)) return;")
-    boundary = '        if (recordingControlPhase === "seek") {'
-    replace(boundary, boundary + '''
-            if (Math.abs(Number(state.nTick) - operation.startTick) <= 4
-                    && obsObserverReselect(state, operation)) return;''')
-    boundary = '        if (recordingControlPhase === "ready") {'
-    replace(boundary, boundary + '''
-            if (obsObserverTargets[operation.operationId] && !obsObserverReady(state, operation)) {
-                recordingControlFail("obs_ready_body_changed", state);
-                return;
-            }''')
-    boundary = '        if (recordingControlPhase === "running") {'
-    replace(boundary, boundary + '''
-            if (Number(state.nTick) < operation.endTick && obsObserverFollow(state, operation)) return;''')
-    # Carry the real observer state in the receipt. BOT XUIDs may legitimately
-    # differ from the human controller; never forge/replace the reported XUID.
-    replace('            + ":" + xuid;', '''            + ":" + xuid
-            + ":body:" + obsObserverPawn(state)
-            + ":" + (state && Number.isInteger(state.nObserverMode) ? state.nObserverMode : -1);''')
-    return source
+    start = "    /* OBS_SESSION_CONTROLLER */"
+    end = "    function advancedLocalizedUtilityName"
+    if source.count(start) != 1 or source.count(end) != 1:
+        raise ValueError("OBS controller boundary changed")
+    before, tail = source.split(start)
+    _, after = tail.split(end)
+    # Reapply only commands selected by the director's post-spec allowlist.
+    post = control.get("post_selection", [])
+    if not isinstance(post, list) or any(c not in control.get("warmup", ()) for c in post):
+        raise ValueError("OBS post-selection commands must be part of the warmup")
+    payload = ("    const obsObserverTargets = " + json.dumps(targets, separators=(",", ":"))
+               + ";\n    const obsAfterSelection = " + json.dumps(post) + ";\n")
+    controller = OBS_CONTROL_JS.replace("    function recordingControlNowMs", payload + OBS_OBSERVER_JS
+                                        + "\n    function recordingControlNowMs")
+    source = before + controller + end + after
+    mirror = "    function updateMirroredScoreboard(mask) {"
+    if source.count(mirror) != 1:
+        raise ValueError("OBS scoreboard boundary changed")
+    return source.replace(mirror, mirror + """
+        if (recordingControlPhase !== "running") return;""")

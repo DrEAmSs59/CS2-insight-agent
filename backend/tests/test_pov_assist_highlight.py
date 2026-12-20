@@ -93,6 +93,7 @@ def test_manager_mounts_assist_for_pov_and_advanced_only_and_restores(monkeypatc
     monkeypatch.setattr(manager, 'get_backup_dir', lambda: tmp_path / 'backup')
     monkeypatch.setattr(manager, 'get_project_pov_dir', lambda: ROOT / 'pov')
     template = (ROOT / 'pov/pov_voice_template.vpk').read_bytes()
+    monkeypatch.setattr(manager, "_local_hud", lambda path: template)
     monkeypatch.setattr(pov_hud_manager, 'build_demo_voice_hud_vpk', lambda *a, **k:
         DemoVoiceHudBuild(vpk_bytes=template, voice_packets=0, speakers=0, intervals=0,
                           location_changes=0, payload_bytes=0, location_parse_failed=False))

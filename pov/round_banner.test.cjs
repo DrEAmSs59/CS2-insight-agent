@@ -10,9 +10,9 @@ function harness(ends = [100, 500], clockEvents = [], legacy = false) {
     function panel() { return {style:{}, valid:true, classes:new Set(['WinPanelRoot', 'winpanel-basic-round-result-visible']),
         IsValid(){return this.valid}, BHasClass(c){return this.classes.has(c)},
         RemoveClass(c){this.classes.delete(c)}, ClearPropertyFromCode(p){delete this.style[p]}}; }
-    let root=panel();
+    let root=panel(), board=panel();
     const timer = {visible:false, IsValid:()=>true};
-    const context = {sharedRoundEndTicks:ends,sharedRoundClockEvents:clockEvents,findHudTraverse:id=>id === "TimerText" ? timer : ({IsValid:()=>true,BHasClass:()=>false,GetParent:()=>root}),
+    const context = {sharedRoundEndTicks:ends,sharedRoundClockEvents:clockEvents,findHudTraverse:id=>id === "Scoreboard" ? board : id === "TimerText" ? timer : ({IsValid:()=>true,BHasClass:()=>false,GetParent:()=>root}),
         GameStateAPI:{GetTimeDataJSO:()=>time},
         recordingControlOperation:()=>operation === null ? null : {operationId:operation},
         controller:{GetDemoControllerState:()=>({nTick:tick,bIsPaused:true})},
@@ -20,6 +20,9 @@ function harness(ends = [100, 500], clockEvents = [], legacy = false) {
     if (legacy) delete context.recordingControlOperation;
     vm.runInNewContext(source, context);
     return {update(t,op=operation){tick=t;operation=op;scheduled.shift()()},
+        board:()=>board,
+        rebuildBoard(){board.valid=false;board=panel()},
+        tab(active){context.mirroredScoreboardActive=active},
         jump(){callbacks.PanoramaGameTimeJumpEvent()},
         show(){root.classes.add('winpanel-basic-round-result-visible')},
         timer:()=>timer,time(value){time=value},
@@ -82,4 +85,25 @@ test('legacy OBS and killfeed-only context run without a recording controller',(
     h.update(50);assert.ok(h.hidden());assert.equal(h.timer().text,'0:55');
     h.show();h.update(100);assert.ok(h.visible());
     h.update(30);assert.ok(h.hidden());assert.equal(h.timer().visible,true);
+});
+
+test('rewinding from half-time clears the scoreboard while preserving recorded TAB', () => {
+    const h = harness([100, 500]);
+    h.update(90, 'first');
+    h.update(100);
+    assert.equal(h.board().style.visibility, undefined);
+    h.update(130);
+    h.update(65, 'second');
+    assert.equal(h.board().style.visibility, 'collapse');
+    h.rebuildBoard();
+    h.update(66);
+    assert.equal(h.board().style.visibility, 'collapse');
+    h.tab(true);
+    h.update(67);
+    assert.equal(h.board().style.visibility, undefined);
+    h.tab(false);
+    h.update(68);
+    assert.equal(h.board().style.visibility, 'collapse');
+    h.update(100);
+    assert.equal(h.board().style.visibility, undefined);
 });

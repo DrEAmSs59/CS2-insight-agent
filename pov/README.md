@@ -1,18 +1,21 @@
 # POV HUD resources
 
-`pov_default.vpk` contains the static POV HUD CSS overrides for the teamcounter,
-equipment strip, and radar clip. It deliberately does not replace CS2's
-health/ammo stylesheet. When a demo is known,
-the backend fills one of two physically separate templates with the parsed
-payload and rebuilds its VPK entry CRCs before CS2 starts:
+The three VPKs contain Insight scripts, styles and independent input sounds.
+Run `python tools/rebuild_pov_voice_template.py` to rebuild them. Both packaging
+paths check the staged recipes and reject stock layouts and full session VPKs.
 
-- `pov_voice_template.vpk` is the POV HUD package used by demo POV playback and
-  highlight recording. It retains the teamcounter/equipment/radar styles while
-  leaving health/ammo to the installed CS2 build.
-- `pov_advanced_playback_template.vpk` is used by Advanced playback and by
-  ordinary recordings that need only the independent voice/input overlays. It
-  omits the compiled POV styles so those recordings retain CS2's native
-  spectator HUD.
+At launch, `PovHudManager` reads the configured game's `game/csgo/pak01_dir.vpk`.
+It verifies the entries, builds a temporary session VPK in memory and restores
+the mount after CS2 exits. Missing or incompatible resources stop setup.
+
+- `pov_default.vpk` uses the local alerts layout, radar and team counter styles.
+- `pov_voice_template.vpk` also adds the local Demo controller and match data.
+- `pov_advanced_playback_template.vpk` keeps stock HUD styles. Advanced playback
+  uses the game's own controls. Recording adds an OBS controller to the session
+  even when all optional overlays are off.
+
+Set `CS2_INSIGHT_TEST_CSGO` to the installed `game/csgo` directory to run
+the DemoUI and playback-speed tests against the assembled local controller.
 
 ## Recording skybox layer
 
@@ -28,15 +31,8 @@ them with `python tools/rebuild_skybox_previews.py <compiled-skybox-directory>
 and Python's OpenEXR, NumPy, and Pillow packages. The
 recording preset presents `recording_skybox` alongside POV HUD in the
 experimental-features group while keeping the two selections independent.
-Before each demo starts, the backend composes one of two runtime packages:
-
-- ordinary recording: selected material/texture plus the current map aliases,
-  with no Panorama entries;
-- POV recording: the same sky layer merged into the demo-specific POV VPK.
-
-The supported maps are Dust II, Inferno, Mirage, Nuke, Overpass, Anubis,
-Cache, and Ancient. `default` installs no recording VPK in ordinary mode and
-adds no sky aliases in POV mode, preserving the map's original sky.
+The selected sky layer is composed with the OBS controller and any enabled HUD
+overlays. Selecting `default` preserves the original map sky.
 
 Non-Cartoon resources are not stored in this repository. They are distributed
 separately as an optional resource pack. Users can import only the pairs they
@@ -309,8 +305,8 @@ large tick discontinuities, and keeps clearing while the executor is paused at
 the exact new-segment start. A half-second demo-tick grace covers the final
 cached chat update after playback resumes.
 
-Both POV packages override the stock `hudalerts.vxml_c` layout with an otherwise
-identical layout that loads `hudalerts_insight.js` in the alert panel's own
+The session adds Insight resources to the installed `hudalerts.vxml_c` layout
+using a local copy that loads `hudalerts_insight.js` in the alert panel's own
 Panorama context. On a demo time jump it adds a temporary suppress class, then
 waits three seconds for CS2 to finish rebuilding HUD state and removes that
 class only after the native alert has then remained `AlertHidden` for half a
@@ -319,7 +315,7 @@ alerts later in normal POV playback. The stock `hudalerts.vcss_c` styling
 remains untouched; kill feed and Insight overlays are separate panels. Demo
 playback and OBS Start/Pause/Resume timing are unchanged.
 
-Recording uses `demo_pause` before `demo_gototick`, and CS2 does not reliably
+Recording uses `SetPaused` before `GotoTick`, and CS2 does not reliably
 deliver the time-jump event for that paused path. The persistent demo controller
 therefore also detects the tick discontinuity directly. After `demo_resume` it
 keeps the current alert panel suppressed across the two-second `spec_player`

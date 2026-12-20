@@ -95,6 +95,7 @@ def test_pov_restore_removes_session_backup_and_next_install_uses_fresh_gameinfo
 
     manager = PovHudManager(SimpleNamespace(cs2_path=str(cs2)))
     monkeypatch.setattr(manager, "get_pov_vpk_source_path", lambda _map=None: pov_source)
+    monkeypatch.setattr(manager, "_local_hud", lambda path: path.read_bytes())
 
     manager.install()
     assert "csgo/pov.vpk" in gameinfo.read_text(encoding="utf-8")
@@ -145,14 +146,15 @@ def test_pov_install_rolls_back_when_target_vpk_cannot_be_written(
     pov_source.write_bytes(b"pov")
     manager = PovHudManager(SimpleNamespace(cs2_path=str(cs2)))
     monkeypatch.setattr(manager, "get_pov_vpk_source_path", lambda _map=None: pov_source)
-    original_atomic_copy = pov_hud_manager._atomic_copy
+    monkeypatch.setattr(manager, "_local_hud", lambda path: path.read_bytes())
+    original_write = pov_hud_manager._atomic_write_bytes
 
-    def deny_target_vpk(source: Path, target: Path):
+    def deny_target_vpk(target: Path, data: bytes):
         if target.name == "pov.vpk":
             raise PermissionError("access denied")
-        return original_atomic_copy(source, target)
+        return original_write(target, data)
 
-    monkeypatch.setattr(pov_hud_manager, "_atomic_copy", deny_target_vpk)
+    monkeypatch.setattr(pov_hud_manager, "_atomic_write_bytes", deny_target_vpk)
 
     with pytest.raises(PovHudError, match="无法写入 POV HUD 文件"):
         manager.install()
@@ -186,6 +188,7 @@ def test_pov_install_final_manifest_failure_restores_gameinfo_byte_exact(
     pov_source.write_bytes(b"pov")
     manager = PovHudManager(SimpleNamespace(cs2_path=str(cs2)))
     monkeypatch.setattr(manager, "get_pov_vpk_source_path", lambda _map=None: pov_source)
+    monkeypatch.setattr(manager, "_local_hud", lambda path: path.read_bytes())
 
     real_atomic_write_json = pov_hud_manager._atomic_write_json
     writes = 0
@@ -226,6 +229,7 @@ def test_pov_restore_falls_back_to_semantic_cleanup_for_tampered_backup(monkeypa
 
     manager = PovHudManager(SimpleNamespace(cs2_path=str(cs2)))
     monkeypatch.setattr(manager, "get_pov_vpk_source_path", lambda _map=None: pov_source)
+    monkeypatch.setattr(manager, "_local_hud", lambda path: path.read_bytes())
     manager.install()
     manager.get_backup_gameinfo_path().write_bytes(b"tampered backup")
 

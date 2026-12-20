@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from app.recording.executor import recording_executor as executor
+from app.recording.executor.panorama_control import build_recording_control_payload
 from app.recording.executor.spec_controller import obs_spec_slot
 from app.recording.models import RecordingPlan, RecordingSegment, RecordingRequestDTO
 from app.recording.plan_builder import build_plan
@@ -70,75 +71,40 @@ def test_old_saved_plan_must_be_resolved_again_instead_of_guessing_by_filename()
     assert obs_spec_slot(item, "pvp-test.dem") is None
 
 
-def test_slot_retry_verifies_and_stops_at_matching_player(monkeypatch):
-    select = AsyncMock()
-    monkeypatch.setattr(executor, "spec_by_slot", select)
-    monkeypatch.setattr(executor, "verify_spec_target", AsyncMock(side_effect=[False, True]))
-    result = asyncio.run(executor._spec_by_slot_with_retry(5, "target", "id", [], 0))
-    assert result is True
-    assert [call.args[0] for call in select.call_args_list] == [5, 5]
-
-
-@pytest.mark.parametrize("verified", [False, None])
-def test_gsi_failure_or_silence_never_changes_to_a_neighbor_or_passes(monkeypatch, verified):
-    select = AsyncMock()
-    monkeypatch.setattr(executor, "spec_by_slot", select)
-    monkeypatch.setattr(executor, "verify_spec_target", AsyncMock(return_value=verified))
-    assert asyncio.run(executor._spec_by_slot_with_retry(11, "Lita.", "id", [], 0)) is False
-    assert [call.args[0] for call in select.call_args_list] == [11, 11]
-
-
 @pytest.mark.parametrize("slot,steamid", [(None, "id"), (11, "")])
-def test_unresolved_target_is_not_selected_by_name(monkeypatch, slot, steamid):
-    select = AsyncMock()
-    monkeypatch.setattr(executor, "spec_by_slot", select)
-    assert asyncio.run(executor._spec_by_slot_with_retry(slot, "Lita.", steamid, [], 0)) is False
-    select.assert_not_called()
-
-
-@pytest.mark.parametrize("verify_seconds,expected_seeks", [(0.4, [680]), (5.4, [680, 1000])])
-@pytest.mark.parametrize("gsi_result", [True, False, None])
-def test_executor_uses_real_slot_including_prepare_resync(monkeypatch, verify_seconds, expected_seeks, gsi_result):
-    clock = [10.0]
-    calls = []
-    monkeypatch.setattr(executor, "time", SimpleNamespace(monotonic=lambda: clock[0], time=lambda: clock[0]))
-
-    async def sleep(seconds):
-        clock[0] += seconds
-
-    async def select(slot):
-        calls.append(("slot", slot))
-        return clock[0]
-
-    async def verify(steamid, *, since, max_retries):
-        assert since == clock[0]
-        clock[0] += verify_seconds
-        return gsi_result
-
-    async def seek(tick):
-        calls.append(("seek", tick))
-
-    controller = SimpleNamespace(start_record_safe=AsyncMock(), stop_record_safe=AsyncMock(return_value="test.mp4"), force_stop_recording=AsyncMock())
-    monkeypatch.setattr(executor, "OBSRecordingController", lambda *_: controller)
-    monkeypatch.setattr(executor.asyncio, "sleep", sleep)
-    monkeypatch.setattr(executor, "spec_by_slot", select)
-    monkeypatch.setattr(executor, "gototick", seek)
-    monkeypatch.setattr(executor, "verify_spec_target", verify)
-    for name in ["demo_resume", "demo_pause", "demo_pause_silent_attempt", "demo_pause_silent_strict", "demo_resume_silent_strict"]:
-        monkeypatch.setattr(executor, name, AsyncMock(return_value=True))
-    monkeypatch.setattr(executor, "_record_until_tick", AsyncMock(return_value="ok"))
+def test_unresolved_target_is_not_selected_by_name(slot, steamid):
+    from app.recording.executor.panorama_control import PanoramaControlError
     item = segment()
-    item.metadata["obs_spec_slot_offset"] = 1
-    item.metadata["obs_controller_slot"] = 11
-    plan = RecordingPlan(request_id="slot-test", request_type="highlight", demo_path="hash.dem", tick_rate=64, segments=[item])
-    obs = SimpleNamespace(config=None, get_record_directory=lambda: "output", disconnect=Mock())
-    result = asyncio.run(executor.RecordingExecutor(obs).execute(plan))
-    if gsi_result is not True:
-        assert not result.success
+    item.target_steamid64 = steamid
+    item.metadata["obs_controller_slot"] = slot
+    plan = RecordingPlan(request_id="missing", request_type="highlight", demo_path="hash.dem",
+                         tick_rate=64, segments=[item])
+    with pytest.raises(PanoramaControlError, match="identity"):
+        build_recording_control_payload([plan], session_id="test")
+
+
+@pytest.mark.parametrize("receipt", ["wrong_player", "wrong_mode", "wrong_tick", "matched"])
+def test_executor_checks_actual_paused_target_before_start(monkeypatch, receipt):
+    item = segment()
+    item.metadata.update(obs_controller_slot=11, obs_spec_slot_offset=1)
+    plan = RecordingPlan(request_id="slot-test", request_type="highlight", demo_path="hash.dem",
+                         tick_rate=64, segments=[item])
+    payload = build_recording_control_payload([plan], session_id="test")
+    assert payload["segments"][0]["target_slot"] == 11 and item.target_spec_slot == 4
+    controller = SimpleNamespace(start_record_safe=AsyncMock(), stop_record_safe=AsyncMock(return_value="out.mp4"))
+    monkeypatch.setattr(executor, "OBSRecordingController", lambda *_: controller)
+    bridge = Mock()
+    bridge.is_final.return_value = True
+    bridge.wait_for = AsyncMock(return_value=SimpleNamespace(
+        tick=1020 if receipt == "wrong_tick" else 1000, received_monotonic=1.0,
+        observer_mode=3 if receipt == "wrong_mode" else 2,
+        xuid="0" if receipt == "wrong_player" else item.target_steamid64))
+    obs = SimpleNamespace(config=None, get_record_directory=lambda: "output")
+    result = asyncio.run(executor.RecordingExecutor(obs, panorama_control=bridge).execute(plan))
+    if receipt == "matched":
+        assert result.success
+        bridge.acknowledge.assert_called_once_with("op0", "start")
+    else:
+        assert not result.success and "READY" in result.error
         controller.start_record_safe.assert_not_called()
-        assert [c[1] for c in calls if c[0] == "slot"] == [11, 11]
-        return
-    assert result.success, result.error
-    assert [c[1] for c in calls if c[0] == "seek"] == expected_seeks
-    assert [c[1] for c in calls if c[0] == "slot"] == [11] * len(expected_seeks)
-    assert item.target_spec_slot == 4
+        bridge.acknowledge.assert_not_called()

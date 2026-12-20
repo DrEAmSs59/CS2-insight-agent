@@ -168,6 +168,7 @@ export default {
   "dialog.recordBlockedGoConfig": "前往玩家配置",
   "dialog.recordBlockedGoPov": "前往 POV 恢复",
   "dialog.recordBlockedSubResolution": "录制预热选项未通过校验",
+  "dialog.recordBlockedSubController": "Demo 内录制控制器未就绪",
   "dialog.recordBlockedSubGsi": "CS2 未在限定时间内进入游戏画面",
   "dialog.recordBlockedSubRunning": "当前检测到 CS2 正在运行",
   "dialog.recordBlockedSubAlreadyRecording": "已有录制任务进行中",

@@ -41,6 +41,7 @@ function copyFiltered(name, filter) {
 // MapFX files are verified and installed from Steam Workshop by the backend.
 const workshopRoots = new Set(["map_materials", "weather_effects", "chroma_main_maps", "chroma_skybox_children"]);
 function copyFinalPovResource(rel) {
+  if (/^(?:gameinfo\.gi\..*|hudalerts\.(?:xml|vxml_c)|pov\.vpk)$/i.test(rel)) return false;
   return !workshopRoots.has(rel.split(/[\\/]/, 1)[0].toLowerCase());
 }
 
@@ -84,6 +85,10 @@ rmSync(catalogJson);
 console.log(`[desktop] compressed generated catalog: ${normalizedRelative(destination, catalogGzip)}`);
 writeFileSync(join(destination, "backend", "app", "release_version.txt"), `${appVersion}\n`);
 copyFiltered("pov", copyFinalPovResource);
+const checkedPov = spawnSync(join(destination, "python/python.exe"), [
+  "-I", join(repoRoot, "tools/rebuild_pov_voice_template.py"), "--check", join(destination, "pov"),
+], { cwd: repoRoot, stdio: "inherit", windowsHide: true });
+if (checkedPov.status !== 0) throw new Error("POV recipe validation failed");
 const requiredPovResources = [
   "kill_awards.js",
   "radar_carrier.js",

@@ -10,7 +10,7 @@ export default {
   "api.err.recordingControllerNotReady": "The in-demo recording controller did not become ready in time. Recording was stopped safely.",
   "api.err.recordingFailed": "Recording failed: {err}",
   "api.err.configNoManifest": "No manifest backup found",
-  "api.err.recordingGsiNotReady": "CS2 did not enter the game in time. Recording was aborted to avoid injecting console commands on the loading screen.",
+  "api.err.recordingGsiNotReady": "CS2 did not enter the game in time. Recording was stopped before capture began.",
   "api.err.demoPlaybackCs2Running": "CS2 is running. Close CS2 and try again.",
   "api.err.demoPlaybackBusy": "A demo playback session is starting, running, or cleaning up. Exit CS2 and try again.",
   "api.err.demoPlaybackCs2PathMissing": "No valid CS2 path is configured. Select cs2.exe in Settings first.",

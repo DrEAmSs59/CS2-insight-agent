@@ -835,16 +835,16 @@ def test_checked_in_voice_template_contains_only_an_empty_payload():
     end = script.index(VOICE_DATA_END)
 
     assert script[start:end].rstrip() == b"[[], [], [], []]"
-    assert "panorama/layout/hud/hudalerts.vxml_c" in entries
+    assert "panorama/layout/hud/hudalerts.vxml_c" not in entries
     assert "soundevents/soundevents_addon.vsndevts_c" in entries
     assert len(entries["soundevents/soundevents_addon.vsndevts_c"]) > 2_462
     assert "sounds/cs2_insight/input/keyboard-normal-01.vsnd_c" in entries
     assert "sounds/cs2_insight/input/mouse-down.vsnd_c" in entries
     assert "panorama/styles/hud/hudalerts.vcss_c" not in entries
     assert "panorama/styles/hud/hudhealthammocenter.vcss_c" not in entries
-    assert "panorama/styles/hud/hudradar.vcss_c" in entries
-    assert "panorama/styles/hud/hudteamcounter-equipmentinfo.vcss_c" in entries
-    assert "panorama/styles/hud/hudteamcounter.vcss_c" in entries
+    assert "panorama/styles/hud/hudradar.vcss_c" not in entries
+    assert "panorama/styles/hud/hudteamcounter-equipmentinfo.vcss_c" not in entries
+    assert "panorama/styles/hud/hudteamcounter.vcss_c" not in entries
     assert b"CSGOHudAlerts.CS2InsightSeekSuppress" in alert_style
     assert b"CSGOHudAlerts.CS2InsightPausedSeekSuppress" in alert_style
     assert b"PanoramaGameTimeJumpEvent" in alert_script
@@ -1521,7 +1521,7 @@ def test_advanced_playback_template_uses_native_hot_switchable_hud_styles():
     assert b"return Math.max(0, Math.min(1, white))" in script
     assert b"const afterimage" not in script
     assert b"const screenshot" not in script
-    assert "panorama/layout/hud/hudalerts.vxml_c" in entries
+    assert "panorama/layout/hud/hudalerts.vxml_c" not in entries
     assert "panorama/styles/hud/hudhealthammocenter.vcss_c" not in entries
     assert "panorama/styles/hud/hudradar.vcss_c" not in entries
     assert "panorama/styles/hud/hudteamcounter-equipmentinfo.vcss_c" not in entries
@@ -1714,11 +1714,12 @@ def test_advanced_playback_template_uses_native_hot_switchable_hud_styles():
     assert b'playersRow.style.marginTop = "2px"' in script
 
 
-def test_recording_build_keeps_pov_only_compiled_styles():
+def test_recording_build_keeps_pov_only_compiled_styles(hud_game):
+    from app.pov_local import local_template
     template_path = Path(__file__).resolve().parents[2] / "pov" / "pov_voice_template.vpk"
     build = build_demo_voice_hud_vpk(
         "match.dem",
-        template_path,
+        local_template(template_path.read_bytes(), b"pov", hud_game),
         parser_factory=_FakeParser,
     )
     entries = read_inline_vpk(build.vpk_bytes)
@@ -1737,12 +1738,12 @@ def test_static_pov_package_resets_only_stale_match_alert_toasts():
 
     alert_script = entries["panorama/scripts/hud/hudalerts_insight.vjs_c"]
     alert_style = entries["panorama/styles/hud/hudalerts_insight.vcss_c"]
-    assert "panorama/layout/hud/hudalerts.vxml_c" in entries
+    assert "panorama/layout/hud/hudalerts.vxml_c" not in entries
     assert "panorama/styles/hud/hudalerts.vcss_c" not in entries
     assert "panorama/styles/hud/hudhealthammocenter.vcss_c" not in entries
-    assert "panorama/styles/hud/hudradar.vcss_c" in entries
-    assert "panorama/styles/hud/hudteamcounter-equipmentinfo.vcss_c" in entries
-    assert "panorama/styles/hud/hudteamcounter.vcss_c" in entries
+    assert "panorama/styles/hud/hudradar.vcss_c" not in entries
+    assert "panorama/styles/hud/hudteamcounter-equipmentinfo.vcss_c" not in entries
+    assert "panorama/styles/hud/hudteamcounter.vcss_c" not in entries
     assert b"CSGOHudAlerts.CS2InsightSeekSuppress" in alert_style
     assert b"CSGOHudAlerts.CS2InsightPausedSeekSuppress" in alert_style
     assert b"PanoramaGameTimeJumpEvent" in alert_script
@@ -3028,6 +3029,7 @@ def test_pov_manager_installs_generated_voice_package(monkeypatch, tmp_path: Pat
     input_report = {"format_version": 4, "tracks": []}
     monkeypatch.setattr(pov_hud_manager, "load_input_report", lambda _path: input_report)
     manager = PovHudManager(SimpleNamespace(cs2_path=str(cs2)))
+    monkeypatch.setattr(manager, "_local_hud", lambda path: path)
     monkeypatch.setattr(manager, "get_project_pov_dir", lambda: pov_dir)
     monkeypatch.setattr(manager, "_mapfx_root", lambda: pov_dir)
 

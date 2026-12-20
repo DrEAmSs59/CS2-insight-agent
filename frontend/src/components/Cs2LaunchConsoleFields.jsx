@@ -4,7 +4,7 @@ import { useT } from "../i18n/useT.js";
 import { SettingsRow } from "../pages/settings/SettingsControls.jsx";
 
 /** 程序内置、始终生效、不可删除的启动参数（仅展示，不写配置）。 */
-const FIXED_LAUNCH_ARGS = ["-console", "-novid", "-insecure", "-worldwide", "-allow_third_party_software"];
+const FIXED_LAUNCH_ARGS = ["-novid", "-insecure", "-worldwide", "-allow_third_party_software"];
 export function countInjectConsoleLines(text) {
   return String(text || "").split(/\r?\n/).map(l => l.trim()).filter(l => l && !l.startsWith("//") && !l.startsWith("#")).length;
 }

@@ -184,7 +184,9 @@ def is_cs2_running() -> bool:
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            text=True,
+            # tasklist localizes its no-match message in the Windows code page.
+            # Only the ASCII executable name is used by this probe.
+            text=True, errors="replace",
             timeout=5,
         )
         if "cs2.exe" in (cp.stdout or "").lower():

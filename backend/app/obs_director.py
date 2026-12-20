@@ -25,7 +25,6 @@ from obswebsocket import exceptions as obs_ws_exceptions
 from obswebsocket import obsws, requests as obs_requests
 from obswebsocket.core import RecvThread, ReconnectThread
 
-from .demo_parse_isolation import IsolatedParseError, get_demo_match_summary_isolated
 from .chroma_demo_copy import ChromaDemoCopyReport, prepare_chroma_demo_copy
 from .demo_cache import copy_writable_demo
 from .demo_baseline_compat import repair_recording_baseline
@@ -34,10 +33,6 @@ from .demo_parser import (
     BUFFER_SECONDS_AFTER,
     BUFFER_SECONDS_BEFORE,
     TICK_RATE as DEMO_TICK_RATE,
-    compute_spec_player_slot_one_based,
-    get_demo_spec_calibration_tick,
-    get_player_list,
-    spec_player_extra_offset_for_gsi_failure,
 )
 from .cs2_config_backup import (
     USER_CONFIG_FILENAMES,
@@ -57,10 +52,8 @@ from .env_utils import (
 from .gsi_ready import (
     cleanup_stale_gsi_configs,
     gsi_config_path,
-    gsi_status,
     is_gsi_ready,
     reset_gsi_ready,
-    wait_gsi_payload_after,
 )
 from .anyhud import AnyHudLayout, crosshair_commands
 from .pov_constants import (
@@ -70,7 +63,7 @@ from .pov_constants import (
 )
 from .obs_legacy_sources import cleanup_legacy_overlay_sources
 from .runtime_session import mark_runtime_cs2_launched
-from .win_cs2_console import ensure_cs2_foreground, find_cs2_hwnd, inject_obs_console_sequence as inject_console_sequence, send_cs2_space_taps
+from .win_cs2_console import find_cs2_hwnd
 
 logger = logging.getLogger(__name__)
 
@@ -499,10 +492,6 @@ class CS2UnexpectedExitError(RuntimeError):
     """Insight 管理的录制会话中，CS2 在清理阶段前自行退出。"""
 
 
-class _SpecVerifyAbort(Exception):
-    """spec_player GSI 验证耗尽所有重试次数，中止当前录制 pipeline。"""
-
-
 CS2_RUNNING_MESSAGE = "检测到 CS2 正在运行。为避免踢出对局或污染设置，请先手动退出 CS2 后再开始录制。"
 
 
@@ -518,19 +507,17 @@ class CS2NotReadyError(RuntimeError):
     """
 
 
+class CS2ControllerNotReadyError(CS2NotReadyError):
+    """The in-demo OBS controller did not confirm startup."""
+
+
 TICK_RATE = 64
 PRE_ROLL_TICKS = 300  # ~5 seconds of pre-roll（无 kill_ticks 时的传统 seek）
 # 智能跳跃分段阈值见 ``build_smart_jump_segments`` 内 _env_int 默认值。
 
-# 录制开始时把玩家所有按键解绑并恢复到一组最小默认绑定。配合下面的「文件级用户配置
-# 快照 + 恢复」机制使用：本次 CS2 进程内按键还原为下方默认，让玩家自定义的奇葩 bind
-# 不会在 demo 回放/控制台注入期间触发；录制结束（或异常杀进程后下次启动）时再用
-# 磁盘备份把用户原配置整体回滚。bind 顺序中 toggleconsole / space 必须保留，否则
-# `inject_console_sequence` 与 `send_cs2_space_taps` 会失效。
+# 仅在录制进程使用最小默认绑定，结束后从用户配置快照恢复。
 _RECORDING_KEYBIND_RESET_LINES: tuple[str, ...] = (
     "unbindall",
-    "bind F10 toggleconsole",
-    "bind ` toggleconsole",
     'bind "SPACE" "+jump"',
     'bind "ESCAPE" "cancelselect"',
     'bind "w" "+forward"',
@@ -2035,11 +2022,11 @@ def _filter_post_spec_console_lines(lines) -> list[str]:
         if command_name == "cl_drawhud_force_radar":
             # Replay only the final hide, never a stale force-show or a
             # simplified HUD setting superseded by the POV tail.
-            hide_radar = s.rstrip(";").lower().split() == ["cl_drawhud_force_radar", "-1"]
+            hide_radar = s if s.rstrip(";").lower().split() == ["cl_drawhud_force_radar", "-1"] else None
         if command_name in _POST_SPEC_COMMAND_NAMES:
             out.append(s)
     if hide_radar:
-        out.append("cl_drawhud_force_radar -1")
+        out.append(hide_radar)
     return out
 
 
@@ -2153,7 +2140,6 @@ class OBSDirector:
         self.cs2_path = cs2_path
         self._extra_launch_argv = _parse_cs2_extra_launch_argv(cs2_extra_launch_args)
         self._extra_warmup_console_lines = _parse_record_inject_console_lines(record_inject_console_lines)
-        self._spec_player_verify = spec_player_verify or SpecPlayerVerifyConfig()
         self._ws: Optional[obsws] = None
         self._cs2_process: Optional[subprocess.Popen] = None
         self._on_state_change = on_state_change
@@ -2162,9 +2148,7 @@ class OBSDirector:
         self._copied_cfg: Optional[Path] = None
         self._copied_gsi_cfg: Optional[Path] = None
         self._control_log_path: Optional[Path] = None
-        self._spec_calibration_by_demo: dict[str, dict[str, int]] = {}
-        self._spec_parse_fallback_offset_by_demo: dict[str, int] = {}
-        self._demo_steam_by_name_cache: dict[str, dict[str, str]] = {}
+        self._obs_bridge = None
         self._abort_event = abort_event
         self._cs2_exit_monitor_task: Optional[asyncio.Task] = None
         self._cs2_exit_monitor_stop: Optional[asyncio.Event] = None
@@ -2173,7 +2157,7 @@ class OBSDirector:
         self._last_player_config_restore_result: Optional[dict[str, Any]] = None
         self._player_config_restore_results: list[dict[str, Any]] = []
         self._player_config_snapshot_attempted = False
-        # 实验性 POV：在首次片段预热注入末尾追加强制 cvar
+        # 在首次片段预热末尾追加 POV 设置
         self._pov_enabled = False
         # 启动 CS2 前对用户配置文件做的字节级快照：{Path: bytes | None}。
         # value=None 代表该文件原本不存在，restore 时需要删除 CS2 新建的同名文件。
@@ -2419,6 +2403,9 @@ class OBSDirector:
         return None
 
     def _cleanup_cs2_artifacts(self) -> None:
+        if self._obs_bridge is not None:
+            self._obs_bridge.close()
+            self._obs_bridge = None
         for label, p in (
             ("demo", self._copied_demo),
             ("cfg", self._copied_cfg),
@@ -2521,19 +2508,8 @@ class OBSDirector:
             except OSError as exc:
                 raise RuntimeError(f"could not reset Panorama control log: {exc}") from exc
         # 用 cfg 里 playdemo 比单独 +playdemo 在 CS2 上更稳；路径仅 ASCII
-        console_toggle_key = (os.environ.get("CS2_INSIGHT_CONSOLE_TOGGLE_KEY") or "F10").strip().upper()
-        if console_toggle_key in {"~", "OEM_3"}:
-            console_toggle_key = "`"
-        elif console_toggle_key not in {"`", *{f"F{i}" for i in range(1, 13)}}:
-            console_toggle_key = "F10"
-        console_bind_lines = [f'bind "{console_toggle_key}" "toggleconsole"']
-        if console_toggle_key != "F10":
-            console_bind_lines.append('bind "F10" "toggleconsole"')
         cfg_lines = [
             "cl_spec_show_bindings 0",
-            "con_enable 1",
-            *console_bind_lines,
-            "unbind alt",
             f'playdemo "{stem}.dem"',
         ]
         cfg_path.write_text("\n".join(cfg_lines) + "\n", encoding="ascii")
@@ -2580,7 +2556,7 @@ class OBSDirector:
         # 若调用方确实想强制独占全屏，可经 cs2_extra_launch_args 显式追加。
         argv: List[str] = [
             str(cs2),
-            "-console", "-novid", "-insecure", "-worldwide", "-allow_third_party_software",
+            "-novid", "-insecure", "-worldwide", "-allow_third_party_software",
         ]
 
         if warmup is not None:
@@ -2593,7 +2569,8 @@ class OBSDirector:
                     argv.extend(["+setting.aspectratiomode", str(mode)])
 
         if self._extra_launch_argv:
-            argv.extend(self._extra_launch_argv)
+            argv.extend(arg for arg in self._extra_launch_argv if arg.strip('"').lower() not in
+                        {"-console", "+showconsole", "+toggleconsole"})
 
         if control_log_filename is not None:
             argv.extend(["-con_logfile", str(self._control_log_path)])
@@ -2622,15 +2599,7 @@ class OBSDirector:
         mark_runtime_cs2_launched(self._cs2_process.pid)
 
     async def _await_gsi_startup_gate(self) -> bool:
-        """等待 CS2 真正进入游戏画面（GSI 上报 map/round 等"非 menu/loading"状态）。
-
-        历史上默认 25s 超时后 **静默继续**，玩家若机器较慢仍卡在读条页，
-        我们会在加载界面注入控制台命令导致命令丢失/录制失败。现改为：
-        1) 默认超时拉长到 ``CS2_INSIGHT_GSI_READY_TIMEOUT_SEC``（默认 120s）；
-        2) 超时后 **抛 RuntimeError 中止本次录制**，由上层 finally 走标准
-           cleanup（包含 _kill_cs2 → _restore_user_configs → 删除磁盘备份）。
-        如需老的"超时仍继续"宽松行为，可设 ``CS2_INSIGHT_GSI_TIMEOUT_FATAL=0``。
-        """
+        """GSI 仅确认启动就绪。进入游戏后由 Panorama 校验每段视角。"""
         gsi_timeout = self._env_float("CS2_INSIGHT_GSI_READY_TIMEOUT_SEC", "120.0")
         logger.info("Waiting up to %.1fs for CS2 GSI ready before normal recording startup", gsi_timeout)
         deadline = time.monotonic() + max(0.0, gsi_timeout)
@@ -2648,478 +2617,13 @@ class OBSDirector:
         )
         msg = (
             f"CS2 GSI 在 {gsi_timeout:.0f}s 内未就绪：CS2 仍在加载/未进入游戏画面。"
-            "已中止本次录制以避免在读条页面注入控制台命令。"
+            "已中止本次录制。"
         )
         if fatal:
             logger.error(msg)
             raise CS2NotReadyError(msg)
         logger.warning("CS2 GSI ready timeout after %.1fs; continuing (FATAL=0)", gsi_timeout)
         return False
-
-    @staticmethod
-    def _norm_steam_id(val: object) -> Optional[str]:
-        if val is None:
-            return None
-        try:
-            if isinstance(val, int):
-                i = int(val)
-            else:
-                s = str(val).strip()
-                if not s or s.lower() == "nan":
-                    return None
-                if s.endswith(".0") and s[:-2].isdigit():
-                    s = s[:-2]
-                i = int(s)
-        except (TypeError, ValueError):
-            return None
-        return str(i) if i > 0 else None
-
-    @classmethod
-    def _gsi_current_player_steam_id(cls, payload: dict) -> Optional[str]:
-        if not isinstance(payload, dict):
-            return None
-        player = payload.get("player") if isinstance(payload.get("player"), dict) else {}
-        for key in ("steamid", "steam_id", "xuid", "id"):
-            sid = cls._norm_steam_id(player.get(key))
-            if sid:
-                return sid
-        return None
-
-    @classmethod
-    def _gsi_allplayer_spec_slots(cls, payload: dict, known_steams: set[str]) -> dict[str, int]:
-        if not isinstance(payload, dict):
-            return {}
-        allplayers = payload.get("allplayers") if isinstance(payload.get("allplayers"), dict) else {}
-        raw: dict[str, int] = {}
-        for key, row in allplayers.items():
-            if not isinstance(row, dict):
-                continue
-            sid = cls._norm_steam_id(key)
-            if not sid:
-                for sid_key in ("steamid", "steam_id", "xuid", "id"):
-                    sid = cls._norm_steam_id(row.get(sid_key))
-                    if sid:
-                        break
-            if not sid or sid not in known_steams:
-                continue
-            obs = row.get("observer_slot")
-            if obs is None:
-                obs = row.get("observerSlot")
-            try:
-                slot_raw = int(float(str(obs).strip()))
-            except (TypeError, ValueError):
-                continue
-            if slot_raw >= 0:
-                raw[sid] = slot_raw
-        if not raw:
-            return {}
-        offset = 1 if 0 in set(raw.values()) else 0
-        return {sid: slot + offset for sid, slot in raw.items()}
-
-    @classmethod
-    def _gsi_payload_spec_summary(cls, payload: dict) -> dict:
-        if not isinstance(payload, dict):
-            return {}
-        player = payload.get("player") if isinstance(payload.get("player"), dict) else {}
-        allplayers = payload.get("allplayers") if isinstance(payload.get("allplayers"), dict) else {}
-        sample = []
-        for key, row in list(allplayers.items())[:3]:
-            if isinstance(row, dict):
-                sample.append(
-                    {
-                        "key": str(key),
-                        "name": row.get("name"),
-                        "observer_slot": row.get("observer_slot"),
-                        "keys": sorted(str(k) for k in row.keys()),
-                    },
-                )
-        return {
-            "payload_keys": sorted(str(k) for k in payload.keys()),
-            "player_keys": sorted(str(k) for k in player.keys()),
-            "player_name": player.get("name"),
-            "player_steam": player.get("steamid") or player.get("steam_id") or player.get("xuid") or player.get("id"),
-            "player_activity": player.get("activity"),
-            "allplayers": len(allplayers),
-            "allplayers_sample": sample,
-        }
-
-    def _demo_steam_by_name(self, demo_abs: Path) -> dict[str, str]:
-        key = str(Path(demo_abs).resolve())
-        cached = self._demo_steam_by_name_cache.get(key)
-        if cached is not None:
-            return cached
-        out: dict[str, str] = {}
-        try:
-            for row in get_player_list(str(demo_abs)):
-                name = str(row.get("name") or "").strip()
-                sid = self._norm_steam_id(row.get("steam_id"))
-                if name and sid:
-                    out[name.lower()] = sid
-        except Exception as e:
-            logger.warning("Unable to build demo steam roster for %s: %s", demo_abs, e)
-        self._demo_steam_by_name_cache[key] = out
-        return out
-
-    def _calibrated_spec_slot_for_name(self, demo_abs: Path, player_name: Optional[str]) -> Optional[int]:
-        raw = str(player_name or "").strip()
-        if not raw:
-            return None
-        cal = self._spec_calibration_by_demo.get(str(Path(demo_abs).resolve())) or {}
-        if not cal:
-            return None
-        sid = self._demo_steam_by_name(demo_abs).get(raw.lower())
-        slot = cal.get(sid) if sid else None
-        logger.info(
-            "Spec calibration lookup demo=%s name=%r steam=%s slot=%s calibrated=%s",
-            demo_abs,
-            raw,
-            sid,
-            slot,
-            bool(cal),
-        )
-        return slot
-
-    def _parsed_spec_slot_for_name(self, demo_abs: Path, tick: int, player_name: Optional[str]) -> Optional[int]:
-        raw = str(player_name or "").strip()
-        if not raw:
-            return None
-        slot = compute_spec_player_slot_one_based(demo_abs, tick, raw)
-        if slot is None:
-            return None
-        offset = int(self._spec_parse_fallback_offset_by_demo.get(str(Path(demo_abs).resolve())) or 0)
-        return int(slot) + max(0, offset)
-
-    async def _await_gsi_steam_after(self, since: float, known_steams: set[str], timeout: float) -> Optional[str]:
-        deadline = time.monotonic() + max(0.0, float(timeout))
-        while time.monotonic() < deadline:
-            self._check_abort()
-            snap = await asyncio.to_thread(
-                wait_gsi_payload_after,
-                since,
-                min(0.4, max(0.05, deadline - time.monotonic())),
-            )
-            payload = snap.get("last_payload") if isinstance(snap, dict) else {}
-            sid = self._gsi_current_player_steam_id(payload if isinstance(payload, dict) else {})
-            if sid and sid in known_steams:
-                return sid
-            await asyncio.sleep(0.05)
-        return None
-
-    async def _spec_player_with_gsi_verify(
-        self,
-        demo_abs: Path,
-        target_steam64: str,
-        initial_slot: int,
-        mode: int = 5,
-        *,
-        max_retries: int = 4,
-        per_retry_timeout: float = 0.6,
-        settle: float = 0.12,
-        skip_console_toggle: bool = True,
-        close_console: bool = False,
-    ) -> Optional[int]:
-        """注入 spec_mode+spec_player 并通过 GSI player.steamid 验证是否切准目标玩家。
-
-        若 steamid 不符，slot+1 重试，最多 max_retries 次。
-        成功返回已确认的 slot 编号，全部重试耗尽返回 None。
-        """
-        norm_target = self._norm_steam_id(target_steam64)
-        if not norm_target:
-            logger.warning(
-                "spec_verify: invalid target_steam64=%r, skip verify demo=%s",
-                target_steam64,
-                demo_abs.name,
-            )
-            return initial_slot
-
-        known_steams: set[str] = {norm_target}
-        slot = int(initial_slot)
-        for attempt in range(max_retries):
-            self._check_abort()
-            before = float((gsi_status() or {}).get("last_payload_at") or 0.0)
-            ok = await asyncio.to_thread(
-                inject_console_sequence,
-                [f"spec_mode {mode}", f"spec_player {slot}"],
-                skip_console_toggle=skip_console_toggle,
-                close_console=close_console,
-            )
-            if not ok:
-                logger.warning(
-                    "spec_verify: inject failed slot=%d attempt=%d/%d demo=%s",
-                    slot, attempt + 1, max_retries, demo_abs.name,
-                )
-                slot += 1
-                continue
-            if settle > 0:
-                await self._sleep_abortable(settle)
-            sid = await self._await_gsi_steam_after(before, known_steams, per_retry_timeout)
-            if sid:
-                logger.info(
-                    "spec_verify: confirmed steam=%s slot=%d attempt=%d/%d demo=%s",
-                    sid, slot, attempt + 1, max_retries, demo_abs.name,
-                )
-                return slot
-            payload = (gsi_status() or {}).get("last_payload") or {}
-            got_sid = self._gsi_current_player_steam_id(payload if isinstance(payload, dict) else {})
-            logger.warning(
-                "spec_verify: slot=%d target=%s got=%s attempt=%d/%d; retrying slot+1 demo=%s",
-                slot, norm_target, got_sid, attempt + 1, max_retries, demo_abs.name,
-            )
-            slot += 1
-        logger.error(
-            "spec_verify: all %d retries exhausted for steam=%s initial_slot=%d demo=%s",
-            max_retries, norm_target, initial_slot, demo_abs.name,
-        )
-        return None
-
-    def _pov_goto_delay_extra_sec(self, clip: dict, *, pov_seek_tick: int, clip_max_tick: int) -> float:
-        """主段结束后 OBS 暂停期间，POV ``demo_gototick`` 的额外等待（叠在 jump_cut 基础 GOTO 上）。
-
-        过长会整段写入成片为「击杀后定格」。优先读 ``pacing_override.pov_goto_delay_extra_sec``，
-        其次 ``spec_player_verify.pov_goto_delay_extra_sec``；均为 None 时按倒退 tick 距离自适应。
-        """
-        vpo = clip.get("pacing_override")
-        if isinstance(vpo, dict) and vpo.get("pov_goto_delay_extra_sec") is not None:
-            try:
-                return max(0.0, min(20.0, float(vpo["pov_goto_delay_extra_sec"])))
-            except (TypeError, ValueError):
-                pass
-        forced = self._spec_player_verify.pov_goto_delay_extra_sec
-        if forced is not None:
-            return max(0.0, min(20.0, float(forced)))
-        if clip_max_tick <= 0:
-            return 1.0
-        back_delta = max(0, int(clip_max_tick) - int(pov_seek_tick))
-        if back_delta < 2048:
-            return 0.35
-        if back_delta < 10240:
-            return 1.0
-        return 2.5
-
-    async def _await_gsi_allplayer_slots_after(
-        self,
-        since: float,
-        known_steams: set[str],
-        timeout: float,
-    ) -> dict[str, int]:
-        deadline = time.monotonic() + max(0.0, float(timeout))
-        best: dict[str, int] = {}
-        while time.monotonic() < deadline:
-            self._check_abort()
-            snap = await asyncio.to_thread(
-                wait_gsi_payload_after,
-                since,
-                min(0.4, max(0.05, deadline - time.monotonic())),
-            )
-            payload = snap.get("last_payload") if isinstance(snap, dict) else {}
-            slots = self._gsi_allplayer_spec_slots(payload if isinstance(payload, dict) else {}, known_steams)
-            if len(slots) > len(best):
-                best = slots
-            if len(best) >= len(known_steams):
-                return best
-            await asyncio.sleep(0.05)
-        return best
-
-    async def _calibrate_spec_players_for_demo(self, demo_abs: Path) -> dict[str, int]:
-        demo_key = str(Path(demo_abs).resolve())
-        if demo_key in self._spec_calibration_by_demo:
-            return self._spec_calibration_by_demo[demo_key]
-        self._spec_calibration_by_demo[demo_key] = {}
-        if os.environ.get("CS2_INSIGHT_SPEC_CALIBRATION", "1").strip().lower() in ("0", "false", "no"):
-            return {}
-
-        known_steams = set(self._demo_steam_by_name(demo_abs).values())
-        if not known_steams:
-            logger.info("Spec calibration skipped: no demo steam roster for %s", demo_abs)
-            return {}
-        name_by_steam = {sid: name for name, sid in self._demo_steam_by_name(demo_abs).items()}
-
-        default_max_slot = 16
-        max_slot = _env_int("CS2_INSIGHT_SPEC_CALIBRATION_MAX_SLOT", default_max_slot)
-        per_slot_timeout = self._env_float("CS2_INSIGHT_SPEC_CALIBRATION_SLOT_TIMEOUT", "0.55")
-        settle = self._env_float("CS2_INSIGHT_SPEC_CALIBRATION_SETTLE", "0.12")
-        raw_mode = (os.environ.get("CS2_SPEC_MODE") or "5").strip()
-        try:
-            mode = int(raw_mode)
-        except ValueError:
-            mode = 5
-
-        cal_tick = get_demo_spec_calibration_tick(demo_abs)
-        goto_wait = self._env_float("CS2_INSIGHT_SPEC_CALIBRATION_GOTO_DELAY", "2.0")
-        resume_wait = self._env_float("CS2_INSIGHT_SPEC_CALIBRATION_RESUME_DELAY", "4.0")
-        calibration_timescale = self._env_float("CS2_INSIGHT_SPEC_CALIBRATION_TIMESCALE", "0.05")
-        if calibration_timescale <= 0:
-            calibration_timescale = 0.05
-        logger.info(
-            "Spec calibration seek tick=%d before slot scan demo=%s timescale=%s",
-            cal_tick,
-            demo_abs,
-            calibration_timescale,
-        )
-        before_seek = float((gsi_status() or {}).get("last_payload_at") or 0.0)
-        freeze_playback = os.environ.get("CS2_INSIGHT_SPEC_CALIBRATION_FREEZE_PLAYBACK", "1").strip().lower() not in (
-            "0",
-            "false",
-            "no",
-        )
-        seek_cmds = ["demo_pause", f"demo_gototick {int(cal_tick)}"]
-        if freeze_playback:
-            seek_cmds += [f"demo_timescale {calibration_timescale:g}", "demo_resume"]
-        ok_seek = await asyncio.to_thread(
-            inject_console_sequence,
-            seek_cmds,
-            skip_console_toggle=False,
-            close_console=True,
-        )
-        allplayer_slots: dict[str, int] = {}
-        if ok_seek:
-            await self._sleep_abortable(goto_wait)
-            allplayer_slots = await self._await_gsi_allplayer_slots_after(before_seek, known_steams, resume_wait)
-        else:
-            logger.warning("Spec calibration seek injection failed; scanning at current demo position")
-
-        logger.info(
-            "Spec calibration roster demo=%s players=%s",
-            demo_abs,
-            sorted((name, sid) for name, sid in self._demo_steam_by_name(demo_abs).items()),
-        )
-        allplayer_unique_slots = set(allplayer_slots.values())
-        if allplayer_slots:
-            logger.info(
-                "Spec calibration allplayers observer_slot demo=%s mapped=%d/%d mapping=%s",
-                demo_abs,
-                len(allplayer_slots),
-                len(known_steams),
-                sorted((sid, slot, name_by_steam.get(sid)) for sid, slot in allplayer_slots.items()),
-            )
-        if len(allplayer_slots) >= len(known_steams) and len(allplayer_unique_slots) == len(allplayer_slots):
-            logger.warning(
-                "Spec calibration allplayers observer_slot is complete but not treated as console spec_player demo=%s; using it only as roster-readiness signal",
-                demo_abs,
-            )
-        if allplayer_slots:
-            logger.warning(
-                "Spec calibration allplayers incomplete/duplicate demo=%s mapped=%d/%d unique_slots=%d; falling back to active spec scan",
-                demo_abs,
-                len(allplayer_slots),
-                len(known_steams),
-                len(allplayer_unique_slots),
-            )
-        logger.info("Spec calibration start demo=%s known_steams=%d max_slot=%d", demo_abs, len(known_steams), max_slot)
-        candidates: dict[str, list[int]] = {}
-        samples: dict[int, str] = {}
-        for slot in range(1, max(1, max_slot) + 1):
-            self._check_abort()
-            before = float((gsi_status() or {}).get("last_payload_at") or 0.0)
-            ok = await asyncio.to_thread(
-                inject_console_sequence,
-                [f"spec_mode {mode}", f"spec_player {slot}"],
-                skip_console_toggle=False,
-                close_console=True,
-            )
-            if not ok:
-                logger.debug("Spec calibration inject failed slot=%d", slot)
-                continue
-            if settle > 0:
-                await self._sleep_abortable(settle)
-            sid = await self._await_gsi_steam_after(before, known_steams, per_slot_timeout)
-            if sid:
-                samples[slot] = sid
-                candidates.setdefault(sid, []).append(slot)
-                logger.info(
-                    "Spec calibration sample slot=%d steam=%s name=%s candidates=%s",
-                    slot,
-                    sid,
-                    name_by_steam.get(sid),
-                    candidates.get(sid),
-                )
-            else:
-                payload = (gsi_status() or {}).get("last_payload") or {}
-                logger.info(
-                    "Spec calibration sample slot=%d steam=None payload=%s",
-                    slot,
-                    self._gsi_payload_spec_summary(payload if isinstance(payload, dict) else {}),
-                )
-
-        player_count = max(1, len(known_steams))
-        window_len = min(player_count, max(1, max_slot))
-        best_start = 1
-        best_score: tuple[int, int, int, int] = (-1, -9999, -1, -9999)
-        best_values: list[str] = []
-        for start in range(1, max(1, max_slot - window_len + 2)):
-            vals = [
-                sid
-                for slot in range(start, start + window_len)
-                for sid in [samples.get(slot)]
-                if sid and sid in known_steams
-            ]
-            unique = set(vals)
-            duplicate_count = max(0, len(vals) - len(unique))
-            score = (len(unique), -duplicate_count, len(vals), -start)
-            if score > best_score:
-                best_score = score
-                best_start = start
-                best_values = vals
-
-        best_unique_count = len(set(best_values))
-        out: dict[str, int] = {}
-        if len(known_steams) > 1 and best_unique_count <= 1:
-            logger.warning(
-                "Spec calibration rejected degenerate samples demo=%s unique=%d/%d raw_candidates=%s",
-                demo_abs,
-                best_unique_count,
-                len(known_steams),
-                sorted((sid, slots, name_by_steam.get(sid)) for sid, slots in candidates.items()),
-            )
-            payload = (gsi_status() or {}).get("last_payload") or {}
-            allplayers = payload.get("allplayers") if isinstance(payload, dict) and isinstance(payload.get("allplayers"), dict) else {}
-            player = payload.get("player") if isinstance(payload, dict) and isinstance(payload.get("player"), dict) else {}
-            if 0 < len(allplayers) <= len(known_steams) and not player:
-                extra_offset = spec_player_extra_offset_for_gsi_failure(demo_abs, cal_tick)
-                self._spec_parse_fallback_offset_by_demo[demo_key] = extra_offset
-                logger.warning(
-                    "Spec calibration marked parsed fallback offset demo=%s offset=%d reason=unusable allplayers %d/%d",
-                    demo_abs,
-                    extra_offset,
-                    len(allplayers),
-                    len(known_steams),
-                )
-        else:
-            for slot in range(best_start, best_start + window_len):
-                sid = samples.get(slot)
-                if sid and sid in known_steams and sid not in out:
-                    out[sid] = slot
-
-        logger.info(
-            "Spec calibration selected window demo=%s start=%d end=%d unique=%d/%d samples=%s raw_candidates=%s",
-            demo_abs,
-            best_start,
-            best_start + window_len - 1,
-            best_unique_count,
-            len(known_steams),
-            [(slot, samples.get(slot), name_by_steam.get(samples.get(slot) or "")) for slot in range(best_start, best_start + window_len)],
-            sorted((sid, slots, name_by_steam.get(sid)) for sid, slots in candidates.items()),
-        )
-        if freeze_playback:
-            await asyncio.to_thread(
-                inject_console_sequence,
-                ["demo_timescale 1", "demo_pause"],
-                skip_console_toggle=False,
-                close_console=True,
-            )
-        self._spec_calibration_by_demo[demo_key] = out
-        logger.info(
-            "Spec calibration final steam_to_slot demo=%s mapping=%s",
-            demo_abs,
-            sorted((sid, slot, name_by_steam.get(sid)) for sid, slot in out.items()),
-        )
-        logger.info(
-            "Spec calibration final name_to_slot demo=%s mapping=%s",
-            demo_abs,
-            sorted((name_by_steam.get(sid), slot, sid) for sid, slot in out.items()),
-        )
-        logger.info("Spec calibration done demo=%s mapped=%d/%d", demo_abs, len(out), len(known_steams))
-        return out
 
     # ── 用户配置保护 ────────────────────────────────────────────
     # 录制期间 CS2 会把被修改的 archive cvar（fps_max / hud_showtargetid /
@@ -3412,22 +2916,15 @@ class OBSDirector:
                 self._player_config_snapshot_attempted = False
 
     async def _await_cs2_window(self, timeout: float = 45.0) -> bool:
-        """录制前等待 CS2 主窗口出现（便于后续 SendInput 注入 demo_gototick）。"""
+        """Wait for CS2 without stealing focus or sending keyboard input."""
         if sys.platform != "win32":
-            logger.warning("非 Windows 无法自动注入 demo_gototick，tick 跳转已跳过")
             return True
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             self._check_abort()
             if find_cs2_hwnd():
-                focus_timeout = self._env_float("CS2_INSIGHT_FOREGROUND_TIMEOUT_SEC", "4.0")
-                if not await asyncio.to_thread(ensure_cs2_foreground, focus_timeout):
-                    logger.warning("CS2 窗口已出现，但未能切到前台；继续等待")
-                    await asyncio.sleep(0.4)
-                    continue
                 return True
             await asyncio.sleep(0.4)
-        logger.error("等待 CS2 窗口超时，无法注入 demo_gototick")
         return False
 
     def _env_float(self, key: str, default: str) -> float:
@@ -3624,14 +3121,7 @@ class OBSDirector:
         *,
         pov_enabled: bool = False,
     ) -> list[str]:
-        """录制会话首次 seek 前注入的观战 cvar（与空格预热后的控制台批次合并）。
-
-        在所有 cvar 之前注入 ``unbindall`` + 一组最小默认绑定，把玩家自定义
-        按键统一恢复为安全默认；用户原 ``config.cfg`` / ``cs2_user_keys.cfg`` 等
-        已被 ``_snapshot_user_configs`` 落盘，录制结束 / 进程崩溃后都能完整还原。
-        ``unbindall`` 必须在第一行：避免玩家把 toggleconsole 改绑到非常规键时，
-        我们 SendInput 投到默认 F10 / ``~`` 失效。
-        """
+        """由 Panorama 在首次跳转前按顺序执行录制设置。"""
         if w.console_cmds:
             cmds = _without_voice_console_lines(w.console_cmds)
             # Older clients/saved jobs may provide console_cmds without this option.
@@ -3721,19 +3211,14 @@ class OBSDirector:
         warmup: "Optional[RecordingWarmupExtras]" = None,
         fade_controller=None,
     ) -> "list[dict]":
-        """
-        [RecordingV3] Execute a list of RecordingRequestDTOs using the new
-        build_plan → RecordingExecutor pipeline. CS2 launch/GSI/cleanup are
-        handled by the same battle-tested OBSDirector infrastructure as the
-        legacy pipeline; only the per-segment recording loop is new.
-        """
+        """Group requests by demo, bind the session controller and coordinate OBS."""
         from .recording.plan_builder import build_plan
         from .recording.obs_targets import prepare_obs_plan_targets
+        from .recording.obs_observer import normalize_obs_commands
         from .recording.executor.panorama_control import PanoramaControlBridge, PanoramaControlError, build_recording_control_payload
         from .recording.executor.recording_executor import RecordingExecutor
         from .recording.executor.obs_client import OBSClient, OBSConnectionError
         from .recording.services.result_writer import write_result
-        from .recording.normalizer import NormalizationError
         from .pov_hud_manager import (
             PovHudError,
             PovHudManager,
@@ -3827,16 +3312,13 @@ class OBSDirector:
         visual_layer_on_v3 = skybox_on_v3 or map_material_on_v3 or weather_on_v3
         anyhud_v3 = warmup.anyhud if warmup and warmup.anyhud and warmup.anyhud.enabled else None
         persistent_killfeed_v3 = bool(warmup and warmup.persistent_killfeed)
-        panorama_fast_path_enabled = os.environ.get("CS2_INSIGHT_PANORAMA_FAST_PATH", "0").lower() in {"1", "true", "yes", "on"}
-        recording_vpk_on_v3 = recording_hud_on_v3 or visual_layer_on_v3 or persistent_killfeed_v3 or panorama_fast_path_enabled or anyhud_v3 is not None
         pov_install_attempted = False
         pov_expected_gameinfo_sha256: Optional[str] = None
         pov_restoration: Optional[dict[str, Any]] = None
 
         def _recording_session_commands() -> list[str]:
-            key_bindings = ["bind KP_5 demo_pause", "bind KP_6 demo_resume"]
             if warmup is None:
-                return [*key_bindings, "snd_voipvolume 0", "mp_forcecamera 0"]
+                return self._append_config_warmup_console_lines(["snd_voipvolume 0", "mp_forcecamera 0"])
             commands = self._recording_warmup_console_lines(
                 warmup,
                 pov_enabled=recording_hud_on_v3,
@@ -3845,7 +3327,6 @@ class OBSDirector:
                 map_material_id=map_material_id_v3,
                 weather_effect_id=weather_effect_id_v3,
             ))
-            commands.extend(key_bindings)
             if pov_on_v3:
                 commands.extend(POV_CORE_FORCED_COMMANDS)
                 commands.extend(
@@ -3871,40 +3352,29 @@ class OBSDirector:
                 try:
                     _plan_cache[dto.request_id] = await asyncio.to_thread(build_plan, dto, end_ticks=end_ticks)
                 except Exception as _bp_e:
+                    all_results.append({"request_id": dto.request_id, "success": False, "error": str(_bp_e),
+                                        "segment_results": [], "warnings": []})
                     logger.warning("[RecordingV3] pre-build plan failed %s: %s", dto.request_id, _bp_e)
 
             # An abort may arrive while plans are being built.
             # Do not continue into POV installation or launch CS2 after that.
             self._check_abort()
 
-            # Even an all-off session must remove a previous interrupted
-            # session's package before CS2 reads gameinfo.gi again.
-            if recording_vpk_on_v3 or self.cs2_path:
-                try:
-                    from .env_utils import load_config as _load_cfg
-                    _app_cfg = _load_cfg()
-                    pov_mgr_v3 = PovHudManager(_app_cfg)
-                    if not recording_vpk_on_v3:
-                        stale_status = pov_mgr_v3.status()
-                        if stale_status.get("needs_restore"):
-                            pov_install_attempted = True
-                            pov_expected_gameinfo_sha256 = str(
-                                stale_status.get("original_gameinfo_sha256") or ""
-                            ).strip().lower() or None
-                            pov_restoration = await asyncio.to_thread(
-                                restore_pov_after_cs2_exit,
-                                pov_mgr_v3,
-                                pov_expected_gameinfo_sha256,
-                                is_running=is_cs2_running,
-                                logger=logger,
-                            )
-                            if not pov_restoration.get("verified"):
-                                raise PovHudError(
-                                    "上次录制 VPK 恢复校验失败："
-                                    f"{pov_restoration.get('error') or '未通过校验'}"
-                                )
-                except PovHudError as _pov_e:
-                    raise PovHudError(f"录制 VPK 初始化失败：{_pov_e}") from _pov_e
+            from .env_utils import load_config as _load_cfg
+            pov_mgr_v3 = PovHudManager(_load_cfg())
+            stale_status = pov_mgr_v3.status()
+            if stale_status.get("needs_restore"):
+                pov_install_attempted = True
+                pov_expected_gameinfo_sha256 = str(
+                    stale_status.get("original_gameinfo_sha256") or ""
+                ).strip().lower() or None
+                pov_restoration = await asyncio.to_thread(
+                    restore_pov_after_cs2_exit, pov_mgr_v3, pov_expected_gameinfo_sha256,
+                    is_running=is_cs2_running, logger=logger,
+                )
+                if not pov_restoration.get("verified"):
+                    raise PovHudError(f"上次录制 VPK 恢复校验失败：{pov_restoration.get('error') or '未通过校验'}")
+                pov_install_attempted = False
 
             for job_idx, (demo_key, demo_requests) in enumerate(demo_groups.items()):
                 demo_abs = demo_abs_map[demo_key]
@@ -3913,8 +3383,6 @@ class OBSDirector:
                             job_idx + 1, len(demo_groups), demo_name, len(demo_requests))
                 self._check_abort()
 
-                # A complete plan is required only for the optional controller.
-                # The established executor retains its own per-request error path.
                 group_plans = [_plan_cache.get(dto.request_id) for dto in demo_requests]
                 # Resolve the repaired/aliased playback source before either OBS
                 # controller payloads or a CS2 session are built. The disposable
@@ -3929,7 +3397,9 @@ class OBSDirector:
                     pending_requests = []
                     for dto in demo_requests:
                         prepared = _plan_cache.get(dto.request_id)
-                        if prepared is not None and not any(not s.disabled for s in prepared.segments):
+                        if prepared is None:
+                            continue
+                        if not any(not s.disabled for s in prepared.segments):
                             all_results.append({"request_id": dto.request_id, "success": True, "skipped": True,
                                                 "segment_results": [], "warnings": prepared.warnings,
                                                 "error": None})
@@ -3952,53 +3422,29 @@ class OBSDirector:
                 killfeed_ranges = [{"start_tick": segment.start_tick, "end_tick": segment.end_tick}
                     for plan in group_plans if plan is not None
                     for segment in plan.segments if not segment.disabled] if persistent_killfeed_v3 else []
-                takeover_for_job = any(segment.metadata.get("obs_body_timeline")
-                    for plan in group_plans if plan is not None for segment in plan.segments if not segment.disabled)
-                fast_path_for_job = (panorama_fast_path_enabled or takeover_for_job) and all(group_plans)
-                if takeover_for_job:
-                    if not fast_path_for_job:
-                        raise PanoramaControlError("OBS BOT 接管录制需要完整的 Panorama 计划")
-                    recording_vpk_on_v3 = True
-                    if pov_mgr_v3 is None:
-                        from .env_utils import load_config as _load_cfg
-                        pov_mgr_v3 = PovHudManager(_load_cfg())
-                panorama_bridge: Optional[PanoramaControlBridge] = None
-                recording_control_payload: Optional[dict[str, Any]] = None
-                control_log_filename: Optional[str] = None
-                if fast_path_for_job:
-                    try:
-                        control_session_id = uuid.uuid4().hex
-                        control_log_filename = f"_insight_control_{control_session_id}.log"
-                        game_root = self._game_root_from_cs2_exe(Path(self.cs2_path))
-                        if game_root is None:
-                            raise PanoramaControlError(
-                                "cannot resolve CS2 game root for Panorama control log"
-                            )
-                        panorama_bridge = PanoramaControlBridge(
-                            game_root / "csgo" / control_log_filename,
-                            control_session_id,
-                            abort_event=self._abort_event,
-                        )
-                        recording_control_payload = build_recording_control_payload(
-                            group_plans,
-                            session_id=control_session_id,
-                        )
-                    except Exception as exc:
-                        if takeover_for_job:
-                            raise PanoramaControlError(f"OBS BOT 接管控制器准备失败：{exc}") from exc
-                        logger.warning(
-                            "[RecordingV3][Panorama] fast path is not eligible; "
-                            "using the original pipeline: %s",
-                            exc,
-                        )
-                        fast_path_for_job = False
-                        panorama_bridge = None
-                        recording_control_payload = None
-                        control_log_filename = None
+                control_session_id = uuid.uuid4().hex
+                control_log_filename = f"_insight_control_{control_session_id}.log"
+                game_root = self._game_root_from_cs2_exe(Path(self.cs2_path))
+                if game_root is None:
+                    raise PanoramaControlError(
+                        "cannot resolve CS2 game root for Panorama control log"
+                    )
+                panorama_bridge = PanoramaControlBridge(
+                    game_root / "csgo" / control_log_filename,
+                    control_session_id,
+                    abort_event=self._abort_event,
+                )
+                recording_control_payload = build_recording_control_payload(
+                    group_plans,
+                    session_id=control_session_id,
+                )
+                effective_warmup_cmds = normalize_obs_commands(effective_warmup_cmds)
+                recording_control_payload["post_selection"] = _filter_post_spec_console_lines(effective_warmup_cmds)
+                recording_control_payload["warmup"] = effective_warmup_cmds
 
                 # The speaking schedule is demo-specific. CS2 is stopped between
                 # groups, so restore/reinstall the package with this demo's data.
-                if recording_vpk_on_v3 and pov_mgr_v3 is not None:
+                if pov_mgr_v3 is not None:
                     try:
                         if pov_install_attempted:
                             # Shutdown can finish before Windows releases VPK handles.
@@ -4040,53 +3486,38 @@ class OBSDirector:
                             demo_map_name,
                         )
                         pov_install_attempted = True
-                        if recording_hud_on_v3 or persistent_killfeed_v3 or fast_path_for_job or anyhud_v3 is not None:
-                            killfeed_ranges = [
-                                {"start_tick": segment.start_tick, "end_tick": segment.end_tick}
-                                for dto in demo_requests
-                                for plan in [_plan_cache.get(dto.request_id)] if plan is not None
-                                for segment in plan.segments if not segment.disabled
-                            ] if persistent_killfeed_v3 else []
-                            await _install_recording_hud(
-                                pov_mgr_v3,
-                                anyhud_layout=anyhud_v3.model_dump() if anyhud_v3 else None,
-                                map_name=demo_map_name,
-                                demo_path=demo_abs,
-                                require_demo_hud=True,
-                                voice_mode=pov_voice_mode_v3,
-                                pov_visuals_enabled=pov_on_v3,
-                                recording_round_banner_reset=True,
-                                persistent_killfeed=persistent_killfeed_v3,
-                                killfeed_only=not recording_hud_on_v3,
-                                **({"recording_control": recording_control_payload,
-                                    "recording_controller_only": not recording_hud_on_v3,
-                                    "session_console_commands": effective_warmup_cmds} if fast_path_for_job else {}),
-                                persistent_killfeed_target_xuid=(
-                                    demo_requests[0].target_player.steamid64 if persistent_killfeed_v3 else ""
-                                ),
-                                persistent_killfeed_segments=killfeed_ranges,
-                                hide_killfeed_clan_tags=bool(warmup is None or warmup.hide_clan_tags),
-                                skybox_id=skybox_id_v3,
-                                map_material_id=map_material_id_v3,
-                                weather_effect_id=weather_effect_id_v3,
-                                input_hud_enabled=input_hud_enabled_v3,
-                                input_hud_display_mode=input_hud_display_mode_v3,
-                                input_hud_scale_percent=100,
-                                input_hud_position=input_hud_position_v3,
-                                input_audio_enabled=input_audio_enabled_v3,
-                                input_audio_volume_percent=100,
-                                combat_stats_enabled=(
-                                    combat_stats_hud_enabled_v3 if pov_on_v3 else False
-                                ),
-                            )
-                        else:
-                            await _install_recording_hud(
-                                pov_mgr_v3,
-                                map_name=demo_map_name,
-                                skybox_id=skybox_id_v3,
-                                map_material_id=map_material_id_v3,
-                                weather_effect_id=weather_effect_id_v3,
-                            )
+                        await _install_recording_hud(
+                            pov_mgr_v3,
+                            anyhud_layout=anyhud_v3.model_dump() if anyhud_v3 else None,
+                            map_name=demo_map_name,
+                            demo_path=demo_abs,
+                            require_demo_hud=True,
+                            voice_mode=pov_voice_mode_v3,
+                            pov_visuals_enabled=pov_on_v3,
+                            recording_round_banner_reset=True,
+                            persistent_killfeed=persistent_killfeed_v3,
+                            killfeed_only=not recording_hud_on_v3,
+                            recording_control=recording_control_payload,
+                            recording_controller_only=not recording_hud_on_v3,
+                            session_console_commands=effective_warmup_cmds,
+                            persistent_killfeed_target_xuid=(
+                                demo_requests[0].target_player.steamid64 if persistent_killfeed_v3 else ""
+                            ),
+                            persistent_killfeed_segments=killfeed_ranges,
+                            hide_killfeed_clan_tags=bool(warmup is None or warmup.hide_clan_tags),
+                            skybox_id=skybox_id_v3,
+                            map_material_id=map_material_id_v3,
+                            weather_effect_id=weather_effect_id_v3,
+                            input_hud_enabled=input_hud_enabled_v3,
+                            input_hud_display_mode=input_hud_display_mode_v3,
+                            input_hud_scale_percent=100,
+                            input_hud_position=input_hud_position_v3,
+                            input_audio_enabled=input_audio_enabled_v3,
+                            input_audio_volume_percent=100,
+                            combat_stats_enabled=(
+                                combat_stats_hud_enabled_v3 if pov_on_v3 else False
+                            ),
+                        )
                         installed_status = pov_mgr_v3.status()
                         pov_expected_gameinfo_sha256 = str(
                             installed_status.get("original_gameinfo_sha256") or ""
@@ -4110,10 +3541,12 @@ class OBSDirector:
                             demo_abs,
                             warmup,
                             chroma_demo_map_name=demo_map_name,
-                            **({"control_log_filename": control_log_filename} if fast_path_for_job else {}),
+                            control_log_filename=control_log_filename,
                         )
                     else:
-                        self._launch_cs2(demo_abs, warmup, **({"control_log_filename": control_log_filename} if fast_path_for_job else {}))
+                        self._launch_cs2(demo_abs, warmup, control_log_filename=control_log_filename)
+                    self._obs_bridge = panorama_bridge
+                    panorama_bridge.prepare(len(recording_control_payload["segments"]))
                 except CS2AlreadyRunningError:
                     raise
                 except CS2NotReadyError:
@@ -4135,7 +3568,6 @@ class OBSDirector:
                 try:
                     self._set_state(DirectorState.LOADING_DEMO, str(demo_abs))
                     await self._await_gsi_startup_gate()
-                    await self._sleep_abortable(8.0)
                     await self._await_cs2_window(40.0)
                     self._check_abort()
                     if job_idx > 0:
@@ -4148,64 +3580,13 @@ class OBSDirector:
                     await self._run_cleanup_step("CS2 artifact cleanup after GSI timeout", self._cleanup_cs2_artifacts, timeout=8.0)
                     raise
 
-                # Once installed, the controller may already own seek/pause.
-                # Missing BOOT must fail closed: a late controller cannot safely
-                # share the same demo with the console executor.
-                if fast_path_for_job and panorama_bridge is not None:
-                    try:
-                        boot_timeout = self._env_float(
-                            "CS2_INSIGHT_PANORAMA_BOOT_PROBE_SEC", "2.0"
-                        )
-                        await panorama_bridge.wait_for("BOOT", timeout_sec=boot_timeout)
-                    except PanoramaControlError as exc:
-                        self._check_abort()
-                        raise CS2NotReadyError(str(exc)) from exc
-
-                # The original console warmup remains authoritative whenever
-                # the optional controller was not positively armed.
-                if not fast_path_for_job:
-                    warmup_inject_ok = False
-                    if effective_warmup_cmds:
-                        logger.info(
-                            "[RecordingV3] applying original warmup console commands: %d",
-                            len(effective_warmup_cmds),
-                        )
-                        try:
-                            warmup_inject_ok = bool(
-                                await asyncio.to_thread(
-                                    inject_console_sequence,
-                                    effective_warmup_cmds,
-                                )
-                            )
-                        except Exception as exc:
-                            logger.warning(
-                                "[RecordingV3] warmup console inject failed: %s", exc
-                            )
-                    if not warmup_inject_ok:
-                        error = (
-                            "voice isolation warmup injection failed; "
-                            "recording aborted fail-closed"
-                        )
-                        logger.error("[RecordingV3] %s", error)
-                        for dto in demo_requests:
-                            all_results.append({
-                                "request_id": dto.request_id,
-                                "success": False,
-                                "error": error,
-                                "segment_results": [],
-                                "warnings": [],
-                            })
-                        await self._run_cleanup_step(
-                            "CS2 shutdown after recording voice policy failure",
-                            self._kill_cs2,
-                            timeout=30.0,
-                        )
-                        await self._run_cleanup_step(
-                            "CS2 artifact cleanup after recording voice policy failure",
-                            self._cleanup_cs2_artifacts,
-                            timeout=8.0,
-                        )
-                        continue
+                # The session controller must confirm it is running before OBS starts.
+                try:
+                    boot_timeout = self._env_float("CS2_INSIGHT_PANORAMA_BOOT_PROBE_SEC", "15.0")
+                    await panorama_bridge.wait_for("BOOT", timeout_sec=boot_timeout)
+                except PanoramaControlError as exc:
+                    self._check_abort()
+                    raise CS2ControllerNotReadyError(str(exc)) from exc
 
                 # ── Connect OBS right before recording (fresh connection avoids dead recv thread)
                 if obs_client.is_connected():
@@ -4230,42 +3611,23 @@ class OBSDirector:
                 # Filter the exact command batch that was applied above. This
                 # includes built-in recording options, extra warmup console lines,
                 # and final POV overrides, preserving their effective order.
-                post_spec_lines = _filter_post_spec_console_lines(effective_warmup_cmds)
                 executor = RecordingExecutor(
                     obs_client,
                     abort_event=self._abort_event,
                     fade_controller=fade_controller,
-                    post_spec_console_lines=[] if fast_path_for_job else post_spec_lines,
-                    panorama_control=panorama_bridge if fast_path_for_job else None,
+                    panorama_control=panorama_bridge,
                 )
+                session_failed = False
                 for dto in demo_requests:
                     self._check_abort()
+                    if session_failed:
+                        all_results.append({"request_id": dto.request_id, "success": False,
+                                            "error": "上一段 OBS 录制失败，已停止当前 Demo 的后续片段",
+                                            "segment_results": [], "warnings": []})
+                        continue
 
-                    # 优先使用预构建的 plan，避免重复 build_plan
-                    plan = _plan_cache.get(dto.request_id)
-                    if plan is None:
-                        logger.info("[RecordingV3] build plan (fallback): request_id=%s type=%s",
-                                    dto.request_id, dto.request_type.value)
-                        try:
-                            plan = await asyncio.to_thread(build_plan, dto, end_ticks=end_ticks)
-                            plan = (await asyncio.to_thread(prepare_obs_plan_targets, [plan], demo_abs))[0]
-                        except NormalizationError as e:
-                            logger.warning("[RecordingV3] Normalization failed: %s", e)
-                            all_results.append({
-                                "request_id": dto.request_id, "success": False,
-                                "error": str(e), "segment_results": [], "warnings": [],
-                            })
-                            continue
-                        except Exception as e:
-                            logger.error("[RecordingV3] build_plan error: %s", e)
-                            all_results.append({
-                                "request_id": dto.request_id, "success": False,
-                                "error": str(e), "segment_results": [], "warnings": [],
-                            })
-                            continue
-                    else:
-                        logger.info("[RecordingV3] using pre-built plan: request_id=%s type=%s",
-                                    dto.request_id, dto.request_type.value)
+                    # The plan is already bound to this session's operation ids.
+                    plan = _plan_cache[dto.request_id]
 
                     # POV owns its dynamic audience mask; non-POV uses only the
                     # one-time global volume mute. Never inject per-segment masks.
@@ -4274,11 +3636,16 @@ class OBSDirector:
                     logger.info("[RecordingV3] execute plan: %d active segments", len(plan.segments))
                     _pre_execute_wall = time.time()
                     try:
-                        result = await executor.execute(plan)
+                        try:
+                            result = await executor.execute(plan)
+                            session_failed = not result.success
+                        finally:
+                            panorama_bridge.clear_acknowledgement()
                         self._check_abort()
                     except (CS2UnexpectedExitError, RecordingAborted):
                         raise
                     except Exception as e:
+                        session_failed = True
                         logger.error("[RecordingV3] executor error: %s", e)
                         all_results.append({
                             "request_id": dto.request_id, "success": False,
@@ -4526,7 +3893,7 @@ class OBSDirector:
                 "pov_restore_verified": pov_restore_checked if pov_on_v3 else True,
                 "pov_restored": pov_restore_ok if pov_on_v3 else True,
             }
-            if recording_vpk_on_v3 or pov_install_attempted:
+            if pov_install_attempted:
                 recovery.update(
                     {
                         "recording_vpk_enabled": True,

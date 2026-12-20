@@ -130,9 +130,9 @@ def test_controller_only_vpk_embeds_plan_without_demo_parsing():
     ]
     assert b"function recordingControlTickInner()" in script
     assert b"mirv_" not in script
-    assert b'sessionConsoleCommands.join(";")' in script
+    assert b'for (const cmd of sessionConsoleCommands)' in script
     assert b"const SESSION_CONSOLE_COMMAND_PASSES = 1" in script
-    assert b"recordingControlGotoTick(recordingControlSeekTick(operation))" in script
+    assert b"recordingControlGotoTick(operation.startTick)" in script
     assert b"controller.GotoTick(Math.max(0, Number(tick) | 0))" in script
     assert b'GameInterfaceAPI.ConsoleCommand("spec_player " + operation.targetSlot)' in script
 
@@ -219,6 +219,15 @@ def test_executor_advances_two_segments_without_console_seek_or_gsi(monkeypatch,
             segment.metadata["obs_body_timeline"] = [{"tick": segment.start_tick, "slot": 7, "pawn": 1625}]
 
     class FakeBridge:
+        def acknowledge(self, operation_id, phase):
+            calls.append(f"ack:{phase}:{operation_id}")
+
+        def is_final(self, operation_id):
+            return operation_id == "op1"
+
+        def clear_acknowledgement(self):
+            calls.append("clear")
+
         async def wait_for(self, event_name, *, operation_id=None, timeout_sec):
             del timeout_sec
             calls.append(f"wait:{event_name}:{operation_id}")
@@ -262,40 +271,7 @@ def test_executor_advances_two_segments_without_console_seek_or_gsi(monkeypatch,
         async def force_stop_recording(self):
             calls.append("obs:force-stop")
 
-    async def acknowledge_panorama():
-        calls.append("panorama:ack")
-        return True
-
-    async def pause_panorama():
-        calls.append("panorama:pause")
-        return True
-
-    async def forbidden_async(*_args, **_kwargs):
-        pytest.fail("legacy console/GSI demo control must not run in Panorama mode")
-
-    def forbidden_sync(*_args, **_kwargs):
-        pytest.fail("legacy console/GSI demo control must not run in Panorama mode")
-
-    monkeypatch.setattr(
-        recording_executor_module,
-        "OBSRecordingController",
-        FakeRecordingController,
-    )
-    monkeypatch.setattr(
-        recording_executor_module,
-        "demo_resume_silent_strict",
-        acknowledge_panorama,
-    )
-    monkeypatch.setattr(recording_executor_module, "gototick", forbidden_async)
-    monkeypatch.setattr(recording_executor_module, "demo_pause_silent_strict", pause_panorama)
-    monkeypatch.setattr(recording_executor_module, "spec_by_slot", forbidden_async)
-    monkeypatch.setattr(recording_executor_module, "verify_spec_target", forbidden_async)
-    monkeypatch.setattr(
-        recording_executor_module,
-        "inject_console_sequence",
-        forbidden_sync,
-    )
-
+    monkeypatch.setattr(recording_executor_module, "OBSRecordingController", FakeRecordingController)
     result = asyncio.run(
         recording_executor_module.RecordingExecutor(
             FakeObsClient(),
@@ -308,7 +284,7 @@ def test_executor_advances_two_segments_without_console_seek_or_gsi(monkeypatch,
         assert "takeover observer mismatch" in result.error
         assert calls.count("obs:start") == calls.count("obs:stop") == 1
         assert "obs:resume" not in calls
-        assert "panorama:pause" in calls
+        assert "ack:next:op0" not in calls and "clear" in calls
         return
     if body_receipt == "missing_output":
         assert result.success is False
@@ -327,18 +303,20 @@ def test_executor_advances_two_segments_without_console_seek_or_gsi(monkeypatch,
     assert calls == [
         "wait:READY:op0",
         "obs:start",
-        "panorama:ack",
+        "ack:start:op0",
         "wait:STARTED:op0",
         "wait:ENDED:op0",
         "obs:pause",
-        "panorama:ack",
+        "ack:next:op0",
+        "wait:ADVANCED:op0",
         "wait:READY:op1",
         "obs:resume",
-        "panorama:ack",
+        "ack:start:op1",
         "wait:STARTED:op1",
         "wait:ENDED:op1",
         "obs:stop",
-        "panorama:ack",
+        "wait:COMPLETE:None",
+        "clear",
     ]
 
 
@@ -360,7 +338,7 @@ def test_takeover_cannot_fall_back_to_the_legacy_executor(monkeypatch):
     assert "Panorama" in result.error
 
 
-def test_panorama_launch_keeps_console_and_gsi_fallback(monkeypatch, tmp_path):
+def test_panorama_launch_omits_console_and_keeps_gsi_startup(monkeypatch, tmp_path):
     game_root = tmp_path / "game"
     cs2_path = game_root / "bin" / "win64" / "cs2.exe"
     csgo_dir = game_root / "csgo"
@@ -404,7 +382,7 @@ def test_panorama_launch_keeps_console_and_gsi_fallback(monkeypatch, tmp_path):
     assert len(launches) == 1
     assert launched_pids == [process.pid]
     argv, launch_kwargs = launches[0]
-    assert "-console" in argv
+    assert "-console" not in argv
     assert argv[-2] == "+exec"
     assert launch_kwargs["cwd"] == str(game_root)
     cfg_text = director._copied_cfg.read_text(encoding="ascii")
@@ -413,3 +391,36 @@ def test_panorama_launch_keeps_console_and_gsi_fallback(monkeypatch, tmp_path):
     assert cfg_text.count("playdemo ") == 1
     assert reset_calls == [True]
     assert list((csgo_dir / "cfg").glob("gamestate_integration*.cfg"))
+
+@pytest.mark.parametrize("failure", [None, "early", "cancel"])
+def test_obs_gate_requires_ordered_acknowledgements_and_cleans_up(tmp_path, failure):
+    from app.recording.executor.panorama_control import PanoramaControlAborted
+    session = "a" * 32
+    abort = asyncio.Event()
+    log = tmp_path / "control.log"
+    bridge = PanoramaControlBridge(log, session, abort_event=abort)
+    bridge.prepare(2)
+    gate = tmp_path / "cfg" / f"_insight_obs_{session}_op0_start.cfg"
+    assert b"demo_resume" not in gate.read_bytes()
+    with pytest.raises(PanoramaControlError):
+        bridge.acknowledge("op1", "start")
+    if failure == "early":
+        log.write_text(f"CS2I_RC:{session}:STARTED:op0:100:1\n")
+        with pytest.raises(PanoramaControlError, match="before OBS"):
+            bridge.acknowledge("op0", "start")
+    elif failure == "cancel":
+        abort.set()
+        with pytest.raises(PanoramaControlAborted):
+            bridge.acknowledge("op0", "start")
+    else:
+        bridge.acknowledge("op0", "start")
+        assert gate.read_bytes() == b"demo_resume\n"
+        with pytest.raises(PanoramaControlError):
+            bridge.acknowledge("op0", "next")
+        log.write_text(f"CS2I_RC:{session}:STARTED:op0:100:1\n")
+        asyncio.run(bridge.wait_for("STARTED", operation_id="op0", timeout_sec=.1))
+        assert not gate.exists()
+        bridge.acknowledge("op0", "next")
+        assert bridge.is_final("op1")
+    bridge.close()
+    assert not list(gate.parent.iterdir())

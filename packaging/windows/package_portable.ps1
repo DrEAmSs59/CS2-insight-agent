@@ -333,7 +333,6 @@ if ($LASTEXITCODE -ge 8) { throw "robocopy web failed (exit $LASTEXITCODE)" }
 # --- Recording assets: compiled skybox pairs and experimental POV HUD ---
 $PovSrc = Join-Path $Root "pov"
 $PovHasAssets = (
-    (Test-Path (Join-Path $PovSrc "pov.vpk")) -or
     (Test-Path (Join-Path $PovSrc "pov_default.vpk")) -or
     (Test-Path (Join-Path $PovSrc "skyboxes"))
 )
@@ -343,8 +342,10 @@ if ($PovHasAssets) {
     $WorkshopRoots = @("weather_effects", "map_materials", "chroma_main_maps", "chroma_skybox_children")
     $PovExcludedDirectories = @($WorkshopRoots | ForEach-Object { Join-Path $PovSrc $_ })
     robocopy $PovSrc $DestPov /E /NFL /NDL /NJH /NJS /nc /ns /np `
-        /XD $PovExcludedDirectories | Out-Null
+        /XD $PovExcludedDirectories /XF gameinfo.gi.* hudalerts.xml hudalerts.vxml_c pov.vpk | Out-Null
     if ($LASTEXITCODE -ge 8) { throw "robocopy pov failed (exit $LASTEXITCODE)" }
+    & python (Join-Path $Root "tools/rebuild_pov_voice_template.py") --check $DestPov
+    if ($LASTEXITCODE -ne 0) { throw "POV recipe validation failed" }
     foreach ($Folder in $WorkshopRoots) {
         if (Test-Path -LiteralPath (Join-Path $DestPov $Folder)) {
             throw "Unexpected bundled MapFX folder: $Folder"

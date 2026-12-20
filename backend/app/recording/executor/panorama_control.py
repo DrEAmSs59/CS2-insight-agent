@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 
 _EVENT_RE = re.compile(
     r"CS2I_RC:(?P<session>[A-Za-z0-9_-]+):"
-    r"(?P<event>BOOT|READY|STARTED|ENDED|COMPLETE|ERROR):"
+    r"(?P<event>BOOT|READY|STARTED|ENDED|ADVANCED|COMPLETE|ERROR):"
     r"(?P<operation>[A-Za-z0-9_-]+):"
     r"(?P<tick>-?\d+):(?P<xuid>\d*)"
     r"(?::body:(?P<pawn>\d+):(?P<mode>-?\d+))?"
@@ -111,6 +111,73 @@ class PanoramaControlBridge:
         self._offset = 0
         self._partial = b""
         self._events: list[PanoramaControlEvent] = []
+        self._gate: Path | None = None
+        self._pending: Path | None = None
+        self._operations = 0
+
+    def _gate_path(self, operation_id: str, phase: str) -> Path:
+        if (not re.fullmatch(r"[a-z0-9]{32}", self.session_id)
+                or not re.fullmatch(r"op[0-9]+", operation_id) or phase not in ("start", "next")):
+            raise PanoramaControlError("Invalid OBS acknowledgement")
+        return self.log_path.parent / "cfg" / f"_insight_obs_{self.session_id}_{operation_id}_{phase}.cfg"
+
+    def _arm(self, operation_id: str, phase: str) -> None:
+        path = self._gate_path(operation_id, phase)
+        with path.open("xb") as stream:
+            self._pending = path
+            stream.write(b"// waiting for OBS\n")
+
+    def prepare(self, count: int) -> None:
+        if count < 1 or self._pending is not None or self._gate is not None:
+            raise PanoramaControlError("Invalid OBS segment count or pending acknowledgement")
+        (self.log_path.parent / "cfg").mkdir(parents=True, exist_ok=True)
+        self._operations = count
+        self._arm("op0", "start")
+
+    def is_final(self, operation_id: str) -> bool:
+        return operation_id == f"op{self._operations - 1}"
+
+    def acknowledge(self, operation_id: str, phase: str) -> None:
+        """Release a single paused Panorama phase after OBS confirms its transition."""
+        if self._abort_event is not None and self._abort_event.is_set():
+            raise PanoramaControlAborted("recording aborted")
+        path = self._gate_path(operation_id, phase)
+        if self._gate is not None:
+            raise PanoramaControlError("OBS acknowledgement is still pending")
+        self._read_new_events()
+        expected = "STARTED" if phase == "start" else "ADVANCED"
+        if self._pop_matching(expected, operation_id) is not None:
+            raise PanoramaControlError("Unexpected playback before OBS acknowledgement")
+        if self._pending != path:
+            raise PanoramaControlError("Unexpected OBS operation or phase")
+        self._pending = None
+        self._gate = path
+        if phase == "start":
+            if not self.is_final(operation_id):
+                self._arm(operation_id, "next")
+        else:
+            self._arm(f"op{int(operation_id[2:]) + 1}", "start")
+        # Never publish a partial command to CS2. All paths are scoped to
+        # the unique session and only a fixed resume command can be written.
+        import tempfile
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+            pending = Path(tmp.name)
+            tmp.write(b"demo_resume\n")
+        try:
+            pending.replace(path)
+        finally:
+            pending.unlink(missing_ok=True)
+
+    def close(self) -> None:
+        self.clear_acknowledgement()
+        if self._pending is not None:
+            self._pending.unlink(missing_ok=True)
+            self._pending = None
+
+    def clear_acknowledgement(self) -> None:
+        if self._gate is not None:
+            self._gate.unlink(missing_ok=True)
+            self._gate = None
 
     def _read_new_events(self) -> None:
         try:
@@ -189,6 +256,8 @@ class PanoramaControlBridge:
             self._read_new_events()
             event = self._pop_matching(event_name, operation_id)
             if event is not None:
+                if event_name in ("STARTED", "ADVANCED"):
+                    self.clear_acknowledgement()
                 return event
             remaining = deadline - time.monotonic()
             if remaining <= 0:

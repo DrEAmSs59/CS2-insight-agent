@@ -55,6 +55,7 @@ def _manager_fixture(
     manager = PovHudManager(SimpleNamespace(cs2_path=str(cs2)))
     monkeypatch.setattr(manager, "get_project_pov_dir", lambda: pov_dir)
     monkeypatch.setattr(manager, "_mapfx_root", lambda: pov_dir)
+    monkeypatch.setattr(manager, "_local_hud", lambda path: path.read_bytes() if path.name == "pov_default.vpk" else path)
     return manager, pov_dir, csgo, gameinfo
 
 

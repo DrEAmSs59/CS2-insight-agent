@@ -10,7 +10,7 @@ export default {
   "api.err.recordingControllerNotReady": "Demo 内录制控制器未在限定时间内就绪，已安全中止本次录制。",
   "api.err.recordingFailed": "录制失败：{err}",
   "api.err.configNoManifest": "无 manifest 备份",
-  "api.err.recordingGsiNotReady": "CS2 未在限定时间内进入游戏画面，已中止本次录制以避免在读条页面注入控制台命令。",
+  "api.err.recordingGsiNotReady": "CS2 未在限定时间内进入游戏画面，已中止本次录制。",
   "api.err.demoPlaybackCs2Running": "检测到 CS2 正在运行，请关闭 CS2 后重试。",
   "api.err.demoPlaybackBusy": "已有 Demo 播放会话正在启动、运行或清理，请先退出 CS2 后重试。",
   "api.err.demoPlaybackCs2PathMissing": "未配置有效的 CS2 路径，请先在设置中选择 cs2.exe。",

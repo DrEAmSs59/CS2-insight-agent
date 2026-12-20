@@ -28,7 +28,7 @@ git checkout -b feat/my-change
 | OBS 控制 | obs-websocket-py（分段 `StartRecord` / `PauseRecord` jump-cut；可选场景转场淡入淡出） |
 | 合辑导出 | FFmpeg（`montage_encoder` 自动探测 NVENC / QSV / AMF / libx264） |
 | Demo 库 | aiosqlite + watchdog（目录监听 + SSE 推送） |
-| CS2 集成 | Game State Integration（录制就绪门控）+ `win_cs2_console` 控制台注入 |
+| CS2 集成 | GSI 启动就绪检查与 Panorama 会话控制器 |
 
 ---
 
@@ -46,7 +46,7 @@ CS2-insight-agent/
 │       │   ├── normalizer.py          # 请求规范化、参数校验
 │       │   ├── planners/              # highlight / fail / timeline / compilation / round POV
 │       │   ├── postprocess/           # 末回合保护、段禁用与 warnings 汇总
-│       │   ├── executor/              # RecordingExecutor、OBS 控制、demo seek、GSI 观战校验
+│       │   ├── executor/              # RecordingExecutor、OBS 控制、Panorama 跳转、选人回执校验
 │       │   └── services/              # 单次录制结果落盘
 │       ├── obs_director.py            # CS2 启停、GSI 门控、预热 cvar、批量队列 execute_plan_queue
 │       ├── demo_parser.py             # 高光 / 下饭 / 梗死亡 / 合集判定入口
@@ -58,7 +58,7 @@ CS2-insight-agent/
 │       ├── montage_db.py              # 已录片段 & 合辑工程（SQLite recorded_clips / projects）
 │       ├── montage_encoder.py         # FFmpeg H.264 编码器探测
 │       ├── video_composer.py          # 合辑时间轴合成导出
-│       ├── win_cs2_console.py         # Windows CS2 控制台注入（SendInput / WM_CHAR）
+│       ├── win_cs2_console.py         # CS2 窗口识别和旧工具函数
 │       ├── gsi_ready.py               # GSI HTTP sink（录制就绪门控）
 │       ├── cs2_config_backup.py       # 玩家 config 备份与回滚
 │       ├── demo_db.py / demo_watcher.py / demo_library_hub.py
@@ -89,12 +89,17 @@ CS2-insight-agent/
 
 ### 录制数据流（V3）
 
+OBS 单条与队列录制都由 Panorama 执行预热、跳转、选人和暂停恢复。关闭 HUD 时仍挂载最小控制器。每段先跳回目标存活的时间点再选人，收到匹配的暂停位置和第一人称身份回执后才启动 OBS。BOT 接管校验实际身体。OBS 确认开始或暂停后，主程序更新当前会话和片段专用的临时 CFG，由 Panorama 读取并继续播放。录制无需打开控制台或模拟按键。失去回执时停止当前会话，退出清理临时文件并校验恢复。
+
+录制与高级播放均从玩家配置的 CS2 路径读取 HUD 原件，具体模板见 [POV 资源说明](../pov/README.md)。录制跳转后清理上个回合遗留的计分板，保留选手主动按 Tab 的显示。高级播放保留游戏原生控制条。
+
+
 ```
 前端队列项 → recording/buildDtoFromQueueItem → RecordingRequestDTO
     → POST /api/recording/queue
     → plan_builder（planners + postprocess）→ RecordingPlan[]
-    → obs_director.execute_plan_queue（按 demo 分组启 CS2、注入预热 cvar）
-    → RecordingExecutor（逐段 seek / spec / OBS 录停 / jump-cut）
+    → obs_director.execute_plan_queue（按 Demo 组装本机 HUD 并启动 CS2）
+    → RecordingExecutor（等待 Panorama 回执并控制 OBS 录停和换段）
     → 成片重命名 + montage_db 入库（合辑工作台可选用）
 ```
 

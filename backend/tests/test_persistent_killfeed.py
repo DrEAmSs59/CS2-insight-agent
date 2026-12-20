@@ -109,7 +109,7 @@ def test_killfeed_only_has_no_voice_input_or_pov_side_effects():
 
 
 @pytest.mark.parametrize('hud', [False, True])
-def test_manager_composes_killfeed_and_restores_game_files(monkeypatch, tmp_path, hud):
+def test_manager_composes_killfeed_and_restores_game_files(monkeypatch, tmp_path, hud, hud_game):
     from app import pov_hud_manager, persistent_killfeed
     from app.demo_voice_hud import DemoVoiceHudBuild
     monkeypatch.setattr(pov_hud_manager.sys, 'platform', 'win32')
@@ -120,6 +120,7 @@ def test_manager_composes_killfeed_and_restores_game_files(monkeypatch, tmp_path
     csgo = tmp_path / 'game/csgo'; csgo.mkdir()
     original = b'FileSystem\n{\n SearchPaths\n {\n Game csgo\n }\n}\n'
     (csgo / 'gameinfo.gi').write_bytes(original)
+    (csgo / "pak01_dir.vpk").write_bytes((hud_game / "pak01_dir.vpk").read_bytes())
     manager = pov_hud_manager.PovHudManager(SimpleNamespace(cs2_path=str(cs2)))
     monkeypatch.setattr(manager, 'get_backup_dir', lambda: tmp_path / 'backup')
     monkeypatch.setattr(manager, 'get_project_pov_dir', lambda: ROOT / 'pov')

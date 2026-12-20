@@ -168,6 +168,7 @@ export default {
   "dialog.recordBlockedGoConfig": "Go to player config",
   "dialog.recordBlockedGoPov": "Go to POV recovery",
   "dialog.recordBlockedSubResolution": "Warmup options failed validation",
+  "dialog.recordBlockedSubController": "The in-demo recording controller is not ready",
   "dialog.recordBlockedSubGsi": "CS2 did not enter the game within the timeout",
   "dialog.recordBlockedSubRunning": "CS2 is currently detected as running",
   "dialog.recordBlockedSubAlreadyRecording": "A recording task is already in progress",

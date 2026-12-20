@@ -2,6 +2,27 @@
 function createRoundBannerReset(roundEnds, findPanel, clockEvents, findTimer, getTimeData) {
     let lastTick = null, lastOperation = null, pendingJump = false;
     let suppressUntil = null, hiddenPanel = null;
+    // The half-time scoreboard belongs to the engine. Releasing +showscores
+    // cannot dismiss it after a rewind. Use the same seek window as the MVP
+    // panel, yielding to recorded TAB presses and the next real round_end.
+    let hiddenScoreboard = null;
+    function releaseScoreboard() {
+        if (hiddenScoreboard && hiddenScoreboard.IsValid())
+            hiddenScoreboard.ClearPropertyFromCode("visibility");
+        hiddenScoreboard = null;
+    }
+    function resetScoreboard() {
+        if (typeof mirroredScoreboardActive !== "undefined" && mirroredScoreboardActive) {
+            releaseScoreboard();
+            return;
+        }
+        const board = findHudTraverse("Scoreboard");
+        if (board !== hiddenScoreboard) releaseScoreboard();
+        if (board && board.IsValid() && board.style && !hiddenScoreboard) {
+            board.style.visibility = "collapse";
+            hiddenScoreboard = board;
+        }
+    }
     function release() {
         if (hiddenPanel && hiddenPanel.IsValid()) hiddenPanel.ClearPropertyFromCode("opacity");
         hiddenPanel = null;
@@ -26,9 +47,11 @@ function createRoundBannerReset(roundEnds, findPanel, clockEvents, findTimer, ge
             lastOperation = operation;
             if (suppressUntil === null || tick >= suppressUntil) {
                 suppressUntil = null;
+                releaseScoreboard();
                 release();
                 return;
             }
+            resetScoreboard();
             // round_end collapses TimerText and stops its native text updates.
             // A rewind can retain both. Use the current game clock in the stock
             // label, never wall time or a separately reconstructed HUD.
@@ -60,7 +83,7 @@ function createRoundBannerReset(roundEnds, findPanel, clockEvents, findTimer, ge
             panel.style.opacity = "0";
             hiddenPanel = panel;
         },
-        dispose: release,
+        dispose: function () { releaseScoreboard(); release(); },
     };
 }
 function findSharedRoundBanner() {
@@ -75,7 +98,7 @@ const sharedRoundBanner = createRoundBannerReset(sharedRoundEndTicks, findShared
     sharedRoundClockEvents, function () { return findHudTraverse("TimerText"); },
     function () { return GameStateAPI.GetTimeDataJSO(); });
 // Paused GotoTick does not always dispatch this event, so also inspect the
-// controller tick and operation in every frame (including legacy OBS seeks).
+// controller tick and operation in every frame (including paused OBS seeks).
 $.RegisterForUnhandledEvent("PanoramaGameTimeJumpEvent", function () { sharedRoundBanner.seek(); });
 function updateSharedRoundBanner() {
     try {
