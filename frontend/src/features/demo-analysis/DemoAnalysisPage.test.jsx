@@ -406,6 +406,20 @@ describe("DemoAnalysisPage Insight Agent flow", () => {
     expect(avatarFrame?.textContent).toContain("Z");
   });
 
+  test("a failed match does not block completed results after batch parsing", () => {
+    const shell = buildShell({
+      parsingByIndex: {}, anyDemoParsing: false, parsing: false,
+      analysisInlineProgress: { active: false, text: "1 failed" },
+      matchTabsData: [
+        { filename: "one.dem", parsed: true },
+        { filename: "two.dem", parsed: false },
+      ],
+    });
+    const view = renderPage(shell);
+    expect(view.container.querySelector('[aria-busy="true"]')).toBeNull();
+    expect(view.container.querySelector('[data-testid="demo-analysis-header-container"]')).toBeTruthy();
+  });
+
   test("keeps batch parsing inside the upload box until every demo is ready", () => {
     const shell = buildShell({
       parsingByIndex: { 0: true },

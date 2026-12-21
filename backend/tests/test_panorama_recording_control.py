@@ -206,7 +206,7 @@ def test_log_bridge_fails_on_session_error_even_with_buffered_ready(tmp_path):
         asyncio.run(bridge.wait_for("READY", operation_id="op0", timeout_sec=0.1))
 
 
-@pytest.mark.parametrize("body_receipt", ["ordinary", "valid", "wrong_pawn", "wrong_mode", "missing", "runtime_error", "missing_output"])
+@pytest.mark.parametrize("body_receipt", ["ordinary", "ordinary_swapped", "ordinary_wrong_id", "valid", "wrong_pawn", "wrong_mode", "missing", "runtime_error", "missing_output"])
 def test_executor_advances_two_segments_without_console_seek_or_gsi(monkeypatch, body_receipt):
     calls: list[str] = []
     first = _segment(0, 100, 200)
@@ -214,7 +214,10 @@ def test_executor_advances_two_segments_without_console_seek_or_gsi(monkeypatch,
     first.metadata["panorama_operation_id"] = "op0"
     second.metadata["panorama_operation_id"] = "op1"
     plan = _plan(first, second)
-    if body_receipt != "ordinary":
+    if body_receipt.startswith("ordinary"):
+        for segment in (first, second):
+            segment.metadata["obs_controller_pawn"] = 77 if body_receipt == "ordinary_swapped" else 1625
+    else:
         for segment in (first, second):
             segment.metadata["obs_body_timeline"] = [{"tick": segment.start_tick, "slot": 7, "pawn": 1625}]
 
@@ -228,7 +231,7 @@ def test_executor_advances_two_segments_without_console_seek_or_gsi(monkeypatch,
             tick = segment.start_tick if event_name in {"READY", "STARTED"} else segment.end_tick
             return type("Event", (), {
                 "tick": tick,
-                "xuid": segment.target_steamid64 if body_receipt == "ordinary" else "0",
+                "xuid": segment.target_steamid64 if body_receipt in {"ordinary", "ordinary_swapped"} else "0",
                 "observer_pawn": 77 if body_receipt == "wrong_pawn" else None if body_receipt == "missing" else 1625,
                 "observer_mode": 3 if body_receipt == "wrong_mode" else 2,
                 "received_monotonic": 1.0,
@@ -316,7 +319,7 @@ def test_executor_advances_two_segments_without_console_seek_or_gsi(monkeypatch,
         assert "confirmed output path" in result.error
         assert calls.count("obs:stop") == 1
         return
-    if body_receipt in {"wrong_pawn", "wrong_mode", "missing"}:
+    if body_receipt in {"ordinary_swapped", "ordinary_wrong_id", "wrong_pawn", "wrong_mode", "missing"}:
         assert result.success is False
         assert "READY" in result.error
         assert "obs:start" not in calls

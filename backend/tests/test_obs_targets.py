@@ -65,6 +65,7 @@ def test_real_controller_overrides_old_cache_without_mutating_shared_plan(filena
     assert len(calls) == 1 and calls[0][0] == filename
     payload = build_recording_control_payload([prepared], session_id="test")
     assert payload["segments"][0]["target_slot"] == 11
+    assert payload["segments"][0]["obs_start_pawn"] == 2819
 
 
 def test_resolves_all_players_and_cuts_in_one_batch_from_the_alias_demo():
@@ -110,7 +111,7 @@ def test_name_only_target_acquires_id_for_gsi_but_idless_demo_is_rejected():
         obs_targets.resolve_obs_targets("demo.dem", [target(steamid64="")], parser=parser([row(1000, sid="0")]))
 
 
-@pytest.mark.parametrize("preroll", [row(680, alive=False), row(680, slot=9), row(680, sid=OTHER)])
+@pytest.mark.parametrize("preroll", [row(680, alive=False), row(680, slot=9), row(680, sid=OTHER), row(680, pawn=901)])
 def test_dead_missing_or_reconnected_preroll_prepares_at_verified_start(preroll):
     result = obs_targets.resolve_obs_targets("demo.dem", [target()], parser=parser([preroll, row(1000)]))
     assert result[0]["seek_tick"] == 1000
@@ -285,7 +286,7 @@ def test_queue_resolves_before_launch_and_never_launches_on_resolution_failure(m
     assert original.segments[0].target_spec_slot == 12
 
 
-@pytest.mark.parametrize("cleanup_ok", [True, False])
+@pytest.mark.parametrize("cleanup_ok", [True, False, None])
 @pytest.mark.parametrize("raises", [True, False])
 def test_queue_settles_owned_recording_before_next_request(monkeypatch, tmp_path, cleanup_ok, raises):
     from app import demo_parse_isolation, pov_hud_manager
@@ -345,6 +346,13 @@ def test_queue_settles_owned_recording_before_next_request(monkeypatch, tmp_path
     async def run():
         return await director.execute_plan_queue(requests, warmup=RecordingWarmupExtras(
             pov_hud_enabled=False, recording_hud_enabled=False, input_hud_enabled=False, pov_voice_mode="mute"))
+    if cleanup_ok is None:
+        from app.obs_director import CS2NotReadyError
+        director._await_cs2_window.return_value = False
+        with pytest.raises(CS2NotReadyError, match="前台"):
+            asyncio.run(run())
+        assert "first" not in events
+        return
     if cleanup_ok:
         results = asyncio.run(run())
         assert events[:4] == ["first", "cleanup", "second", "cleanup"]
@@ -354,3 +362,28 @@ def test_queue_settles_owned_recording_before_next_request(monkeypatch, tmp_path
             asyncio.run(run())
         assert "second" not in events
         assert events[:2] == ["first", "cleanup"]
+
+
+def test_old_warmup_alias_uses_rename_event_but_never_overrides_an_account():
+    reader = parser([row(680, name="alias", pawn=77), row(1000, name="live")])
+    reader.parse_event = Mock(return_value={"oldname": ["alias"], "newname": ["live"], "user_steamid": [SID]})
+    original = target(name="alias", steamid64="")
+    result = obs_targets.resolve_obs_targets("test.dem", [original], parser=reader)[0]
+    assert result["steamid64"] == SID and result["seek_tick"] == 1000
+    assert original["steamid64"] == ""
+    reader.parse_event.assert_called_once_with("player_changename")
+    reader.parse_event.reset_mock()
+    with pytest.raises(ValueError, match="控制器"):
+        obs_targets.resolve_obs_targets("test.dem", [target(name="alias", steamid64=OTHER)], parser=reader)
+    reader.parse_event.assert_not_called()
+
+
+def test_reused_warmup_alias_fails_closed():
+    reader = parser([row(1000, name="live"), row(1000, name="alias", slot=12, pawn=3000, sid=OTHER)])
+    alias = target(name="alias", steamid64="")
+    reader.parse_event = Mock(return_value={"oldname": ["alias"], "user_steamid": [SID]})
+    with pytest.raises(ValueError, match="冲突"):
+        obs_targets.resolve_obs_targets("test.dem", [alias], parser=reader)
+    reader.parse_event.return_value = {"oldname": ["alias", "ALIAS"], "user_steamid": [SID, OTHER]}
+    with pytest.raises(ValueError, match="多个账号"):
+        obs_targets.resolve_obs_targets("test.dem", [alias], parser=reader)

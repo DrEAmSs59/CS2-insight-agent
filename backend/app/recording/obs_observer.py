@@ -1,6 +1,6 @@
 """Application-owned OBS observer tracking composed into the session VPK.
 
-Only cuts with a verified offline body timeline use this adapter. HLAE's
+Ordinary cuts verify the opening pawn and account. BOT control follows a timeline. HLAE's
 precompiled extension and advanced playback templates are left untouched.
 """
 import json
@@ -35,6 +35,11 @@ OBS_OBSERVER_JS = r'''
     let obsObserverSeekOperation = "";
     let obsObserverSelectionPending = false;
     let obsObserverRetry = null;
+    let obsObserverRelocated = false;
+
+    function obsObserverEnabled(operation) {
+        return Boolean(obsObserverStarts[operation.operationId] || obsObserverTargets[operation.operationId]);
+    }
 
     function obsObserverBody(operation, tick) {
         const rows = obsObserverTargets[operation.operationId];
@@ -54,7 +59,12 @@ OBS_OBSERVER_JS = r'''
 
     function obsObserverReady(state, operation) {
         const rows = obsObserverTargets[operation.operationId];
-        if (!rows) return sameXuid(currentPovXuid(state), operation.targetXuid);
+        if (!rows) {
+            const pawn = obsObserverStarts[operation.operationId];
+            if (!pawn) return sameXuid(currentPovXuid(state), operation.targetXuid);
+            return state.nObserverMode === 2 && obsObserverPawn(state) === pawn
+                && currentPovXuid(state) === operation.targetXuid;
+        }
         const tick = Number(state.nTick);
         const body = obsObserverBody(operation, tick)
             || (Math.abs(tick - operation.startTick) <= 4 ? rows[0] : null);
@@ -63,9 +73,12 @@ OBS_OBSERVER_JS = r'''
     }
 
     function obsObserverReselect(state, operation) {
-        if (!obsObserverTargets[operation.operationId] || !obsObserverSelectionPending) return false;
-        const body = obsObserverBody(operation, Number(state.nTick))
-            || obsObserverTargets[operation.operationId][0];
+        if (!obsObserverEnabled(operation) || !obsObserverSelectionPending) return false;
+        const body = obsObserverBody(operation, Number(state.nTick)) || {slot: operation.targetSlot};
+        if (obsObserverStarts[operation.operationId] && obsObserverReady(state, operation)) {
+            obsObserverSelectionPending = false;
+            return false;
+        }
         if (state.bIsPaused) recordingControlResume();
         GameInterfaceAPI.ConsoleCommand("spec_mode " + operation.mode);
         GameInterfaceAPI.ConsoleCommand("spec_player " + body.slot);
@@ -75,19 +88,30 @@ OBS_OBSERVER_JS = r'''
     }
 
     function obsObserverPrepare(state, operation) {
-        if (!obsObserverTargets[operation.operationId]) return false;
+        if (!obsObserverEnabled(operation)) return false;
         // The preceding cut can end after this player died. Select only after
         // seeking into this cut, where the offline reader verified a live body.
         if (obsObserverSeekOperation !== operation.operationId) {
             obsObserverSeekOperation = operation.operationId;
             obsObserverRetry = null;
+            obsObserverRelocated = false;
+            recordingControlPause();
+            recordingControlGotoTick(operation.startTick);
+            return true;
+        }
+        // A slow or missed selection can play beyond the intended body.
+        // Retry once at the original cut without extending the target deadline.
+        const elapsed = recordingControlNowMs() - recordingControlPhaseStartedMs;
+        if (obsObserverStarts[operation.operationId] && !obsObserverRelocated
+                && elapsed > 3000 && elapsed < 12000 && !obsObserverReady(state, operation)) {
+            obsObserverRelocated = true;
             recordingControlPause();
             recordingControlGotoTick(operation.startTick);
             return true;
         }
         if (obsObserverSelectionPending) {
             if (Math.abs(Number(state.nTick) - operation.startTick) > 4) {
-                if (recordingControlNowMs() - recordingControlPhaseStartedMs > 12000) {
+                if (elapsed > 12000) {
                     recordingControlFail("obs_target_seek_timeout", state);
                 }
                 return true;
@@ -136,7 +160,15 @@ def compose_obs_observer(source, control):
     targets = {s["operation_id"]: validate_timeline(s["obs_body_timeline"],
                s["start_tick"], s["end_tick"], s["target_slot"], s["obs_body_timeline"][0]["pawn"])
                for s in segments if s.get("obs_body_timeline")}
-    if not targets:
+    starts = {}
+    for segment in segments:
+        if "obs_start_pawn" not in segment or segment.get("obs_body_timeline"):
+            continue
+        pawn = segment["obs_start_pawn"]
+        if type(pawn) is not int or not 0 < pawn < 0x4000 or not segment.get("target_xuid"):
+            raise ValueError("OBS 录制起点缺少有效账号或身体")
+        starts[segment["operation_id"]] = pawn
+    if not targets and not starts:
         return source
     if control.get("capture_backend"):
         raise ValueError("OBS observer cannot be composed into native capture")
@@ -152,7 +184,8 @@ def compose_obs_observer(source, control):
     if count != 3:
         raise ValueError("OBS observer readiness boundary changed")
     anchor = "    function recordingControlOperation() {"
-    replace(anchor, "    const obsObserverTargets = " + json.dumps(targets, separators=(",", ":"))
+    replace(anchor, "    const obsObserverStarts = " + json.dumps(starts, separators=(",", ":"))
+            + ";\n    const obsObserverTargets = " + json.dumps(targets, separators=(",", ":"))
             + ";\n" + OBS_OBSERVER_JS + "\n" + anchor)
     seek = "        controller.GotoTick(Math.max(0, Number(tick) | 0));"
     replace(seek, seek + "\n        obsObserverSelectionPending = true;")
@@ -164,7 +197,7 @@ def compose_obs_observer(source, control):
                     && obsObserverReselect(state, operation)) return;''')
     boundary = '        if (recordingControlPhase === "ready") {'
     replace(boundary, boundary + '''
-            if (obsObserverTargets[operation.operationId] && !obsObserverReady(state, operation)) {
+            if (obsObserverEnabled(operation) && !obsObserverReady(state, operation)) {
                 recordingControlFail("obs_ready_body_changed", state);
                 return;
             }''')

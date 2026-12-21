@@ -142,3 +142,19 @@ def test_executor_uses_real_slot_including_prepare_resync(monkeypatch, verify_se
     assert [c[1] for c in calls if c[0] == "seek"] == expected_seeks
     assert [c[1] for c in calls if c[0] == "slot"] == [11] * len(expected_seeks)
     assert item.target_spec_slot == 4
+
+
+@pytest.mark.parametrize("first_answer", [False, None])
+def test_missed_target_reseeks_before_second_selection(monkeypatch, first_answer):
+    events = []
+    async def select(slot):
+        events.append(slot)
+        return 1.0
+
+    async def reprepare():
+        events.append("seek")
+
+    monkeypatch.setattr(executor, "spec_by_slot", select)
+    monkeypatch.setattr(executor, "verify_spec_target", AsyncMock(side_effect=[first_answer, True]))
+    assert asyncio.run(executor._spec_by_slot_with_retry(11, "renamed", "id", [], 0, reprepare=reprepare))
+    assert events == [11, "seek", 11]
