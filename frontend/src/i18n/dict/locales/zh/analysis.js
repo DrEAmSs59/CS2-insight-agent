@@ -127,6 +127,7 @@ export default {
   "analysis.cosmetics.seed": "模板编号",
   "analysis.cosmetics.assetId": "物品资产 ID",
   "analysis.cosmetics.finishUnavailable": "Demo 保留了物品资产 ID、基型与磨损，但没有保留具体涂装和模板；这里不会猜测款式。",
+  "analysis.cosmetics.finishUnlisted": "饰品目录暂未收录此涂装，图片仅展示刀型。仍可自定义换肤。",
   "analysis.cosmetics.exterior.factoryNew": "崭新出厂",
   "analysis.cosmetics.exterior.minimalWear": "略有磨损",
   "analysis.cosmetics.exterior.fieldTested": "久经沙场",

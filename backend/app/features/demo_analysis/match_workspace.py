@@ -42,7 +42,7 @@ _KILL_NUMERALS = {2: "双", 3: "三", 4: "四", 5: "五"}
 
 # Bump this together with DEMO_ANALYSIS_WORKSPACE_ALGORITHM_VERSION so cached
 # analysis results are rebuilt (keyboard carrier probe, clip/workspace changes).
-MATCH_WORKSPACE_ALGORITHM_VERSION = "match-workspace-2026.11.07-posthumous-kills-v1"
+MATCH_WORKSPACE_ALGORITHM_VERSION = "match-workspace-2026.12.25-knife-sides-free-v1"
 
 
 def _clean_name(value: object) -> str:
@@ -1365,7 +1365,7 @@ def build_match_workspace(
         "players": stats,
         "rounds": rounds_out,
         "cosmetics": {
-            "version": 11,
+            "version": 12,
             "ownership_source": "demo_economy_entities",
             "weapon_ownership_gate": "purchase_provenance_or_default_pistol",
             "players": player_cosmetics,

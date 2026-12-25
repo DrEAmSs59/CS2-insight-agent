@@ -736,6 +736,43 @@ def test_post_reuses_persisted_team_provenance_after_reanalysis_drift(api_env, m
     assert response.json()["ok"] is True
 
 
+@pytest.mark.parametrize("paint, known", [(1478, True), (99999, False)])
+def test_restore_demo_only_knife_after_reload_skips_unwritable_finish(api_env, monkeypatch, paint, known):
+    client, db, original = api_env["client"], api_env["db"], api_env["original"]
+    url = f"/api/demos/{api_env['demo_id']}/cosmetics/custom-plan"
+    m9 = _inventory_row(type="melee", def_index=508, paint_index=paint, observed_teams=["ct", "t"],
+                        catalog_exact=False, catalog_id=0, finish_known=known)
+    butterfly = _replacement(type="melee", def_index=515, paint_index=568, catalog_id=None)
+
+    def analyze(rows):
+        asyncio.run(db.save_result(str(original), {
+            "analysis_workspace": {"cosmetics": {"players": {STEAM_ID: rows}}},
+        }))
+
+    def rewrite(*, input_dem, output_dem, items, **kwargs):
+        assert Path(input_dem).read_bytes() == b"ORIGINAL-DEMO"
+        assert len(items) == 1 and items[0]["team"] == "CT"
+        assert items[0]["definition_index"] == 508 and items[0]["replacement_definition_index"] == 515
+        Path(output_dem).write_bytes(b"REWRITTEN")
+        return {"ok": True, "succeeded": items, "failed": []}
+
+    monkeypatch.setattr(cosmetics_skin, "run_rewrite_owned_batch", rewrite)
+    analyze([m9])
+    response = client.post(url, json={"steamid": STEAM_ID, "replacements": {"ct:id:10": butterfly}})
+    assert response.status_code == 200, response.text
+    assert api_env["cached"].read_bytes() == b"REWRITTEN"
+    analyze([{**butterfly, "item_id": 10, "observed_teams": ["ct"]}, {**m9, "observed_teams": ["t"]}])
+    restored = client.get(url, params={"steamid": STEAM_ID}).json()["plan"]["items"][0]["original"]
+    assert restored["finish_known"] is known and restored["catalog_exact"] is False
+    assert restored["catalog_id"] == 0 and restored["paint_index"] == paint
+    invalid = {**restored, "paint_index": 99998}
+    assert client.post(url, json={"steamid": STEAM_ID, "replacements": {"ct:id:10": invalid}}).status_code == 400
+    response = client.post(url, json={"steamid": STEAM_ID, "replacements": {"ct:id:10": restored}})
+    assert response.status_code == 200, response.text
+    assert response.json()["plan"]["items"] == []
+    assert api_env["cached"].read_bytes() == original.read_bytes() == b"ORIGINAL-DEMO"
+
+
 def test_post_rejects_catalog_invalid_wear_without_calling_skin_core(api_env, monkeypatch):
     client = api_env["client"]
     demo_id = api_env["demo_id"]

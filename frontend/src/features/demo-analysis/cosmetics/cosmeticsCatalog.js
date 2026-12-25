@@ -118,7 +118,7 @@ export function imageUrlForWear(imageUrl, wear, item = null) {
   // Glove cards use the original inventory icon, without an equipped hand.
   if (item?.type === "glove") return base;
   // Vanilla/default art has no wear variants on the CDN.
-  if (item && (item.is_placeholder || item.is_base || !(Number(item.paint_index) > 0))) {
+  if (item && (item.is_placeholder || item.is_base || item.finish_known === false || !(Number(item.paint_index) > 0))) {
     return base.includes(".webp") ? base : url;
   }
   const wearNum = Number(wear);
@@ -139,17 +139,22 @@ export function splitSkinName(fullName) {
 export function craftNameParts(item, locale) {
   const chinese = String(item?.name_zh || "").trim();
   const english = String(item?.name_en || "").trim();
-  const full = String(locale || "").toLowerCase().startsWith("zh")
+  const zh = String(locale || "").toLowerCase().startsWith("zh");
+  const full = zh
     ? chinese || english
     : english || chinese;
-  const { model, finish } = splitSkinName(full);
+  const { model, finish: namedFinish } = splitSkinName(full);
   const isMelee = String(item?.type || "") === "melee";
+  let finish = namedFinish;
+  if (isMelee && item.finish_known === false && Number(item.paint_index) > 0) {
+    finish = `${zh ? "未知涂装" : "Unknown finish"} #${item.paint_index}`;
+  }
   const modelClean = model.replace(/^★\s*/, "");
   return {
     model: modelClean ? `${isMelee ? "★ " : ""}${modelClean}` : "",
     finish,
     alt: String(item?.alt_name || "").trim(),
-    full,
+    full: finish && finish !== namedFinish ? `${model} | ${finish}` : full,
   };
 }
 

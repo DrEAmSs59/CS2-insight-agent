@@ -127,6 +127,7 @@ export default {
   "analysis.cosmetics.seed": "Pattern template",
   "analysis.cosmetics.assetId": "Item asset ID",
   "analysis.cosmetics.finishUnavailable": "The demo retained the asset ID, base item and wear, but not its finish or pattern. No finish is guessed here.",
+  "analysis.cosmetics.finishUnlisted": "This finish is missing from the catalog. The image shows the knife model only. You can still choose a different skin.",
   "analysis.cosmetics.exterior.factoryNew": "Factory New",
   "analysis.cosmetics.exterior.minimalWear": "Minimal Wear",
   "analysis.cosmetics.exterior.fieldTested": "Field-Tested",

@@ -180,6 +180,22 @@ def resolve_cs2_item(def_index: object, paint_index: object) -> dict[str, Any] |
     return item
 
 
+# Some demos use knife-specific paint kits for finishes that cs2-lib
+# indexes under the original shared paint. Use the same model's metadata
+# only for display. Never remap a write target or the recorded paint ID.
+_DEMO_KNIFE_PAINTS = {1478: 5, 1479: 12, 1480: 42, 1481: 43, 1482: 44, 1483: 77}
+
+
+def _demo_knife_finish(item: dict[str, Any]) -> dict[str, Any]:
+    shared_paint = _DEMO_KNIFE_PAINTS.get(item["paint"])
+    if shared_paint is None:
+        return item
+    finish = resolve_cs2_item(item["def"], shared_paint)
+    if not finish or not finish["catalog_exact"] or finish["type"] != "melee":
+        return item
+    return {**finish, "paint": item["paint"], "catalog_exact": False, "finish_known": True}
+
+
 @lru_cache(maxsize=1)
 def _cs2_items_by_catalog_id() -> dict[int, tuple[int, int]]:
     """Index generated finish rows by cs2-lib catalog id."""
@@ -435,6 +451,8 @@ def _skin_entry(row: Mapping[str, Any]) -> dict[str, Any] | None:
     if not item:
         return None
     item_type = str(item.get("type") or "")
+    if item_type == "melee" and not item["catalog_exact"]:
+        item = _demo_knife_finish(item)
     model = str(item.get("model") or f"{item_type}_{item.get('def', '')}")
     entry = {
         "catalog_id": int(item.get("id") or 0),
@@ -462,6 +480,10 @@ def _skin_entry(row: Mapping[str, Any]) -> dict[str, Any] | None:
         "catalog_version": str(item.get("catalog_version") or ""),
         "finish_known": item_type not in {"glove", "melee", "weapon"} or int(item["paint"]) > 0,
     }
+    if item_type == "melee" and not item["catalog_exact"]:
+        # The base supplies the model and thumbnail, never a replacement ID
+        # for an unrecognised paint kit.
+        entry.update(catalog_id=0, finish_known=bool(item.get("finish_known")))
     collection_path = str(item.get("collection_image") or "")
     if collection_path.startswith("/"):
         image_base = str(load_cs2_item_catalog().get("image_base_url") or "").rstrip("/")
@@ -523,6 +545,7 @@ def _sample_player_context(
         "music_kit_teams": {},
         "item_stickers": {},
         "observed_items": {},
+        "observed_knives": {},
         "default_weapons": {},
         "pawn_gloves": {},
         "agents": {},
@@ -574,7 +597,7 @@ def _sample_player_context(
     music_kits: dict[str, set[int]] = {}
     music_kit_teams: dict[tuple[str, int], set[str]] = {}
     item_stickers: dict[tuple[str, int], list[dict[str, Any]]] = {}
-    observed_items: dict[tuple[str, int], dict[str, Any]] = {}
+    observations: dict[tuple[str, int, str], dict[str, Any]] = {}
     default_weapons: dict[tuple[str, int], dict[str, Any]] = {}
     pawn_gloves: dict[tuple[str, int], dict[str, Any]] = {}
     agents: dict[tuple[str, int], dict[str, Any]] = {}
@@ -708,7 +731,15 @@ def _sample_player_context(
                     "item_id": item_id,
                     "custom_name": None,
                 })
-                if observed_entry and observed_entry.get("catalog_exact"):
+                # A rewrite can keep the same economy ID but give each side a
+                # different knife. Only owner-held snapshots identify its side.
+                # The paint catalog is optional evidence for a known knife model.
+                is_knife = observed_entry and observed_entry["type"] == "melee"
+                if observed_entry and (
+                    (owner_team and observed_entry["paint_index"] >= 0)
+                    if is_knife else observed_entry["catalog_exact"]
+                ):
+                    observation_key = (account_owner, item_id, owner_team if is_knife else "")
                     observed_entry.update({
                         "owner_steamid64": account_owner,
                         "ownership_evidence": "weapon_account_id",
@@ -718,9 +749,9 @@ def _sample_player_context(
                         "_owner_observation_ticks": set(),
                         "_snapshot_tick": tick,
                     })
-                    previous = observed_items.get(key)
+                    previous = observations.get(observation_key)
                     if previous is None:
-                        observed_items[key] = observed_entry
+                        observations[observation_key] = observed_entry
                         previous = observed_entry
                     else:
                         observed_teams = set(previous.get("observed_teams") or [])
@@ -739,7 +770,7 @@ def _sample_player_context(
                             observed_entry["_owner_observation_ticks"] = observation_ticks
                             if len(previous_stickers) > len(resolved_stickers):
                                 observed_entry["stickers"] = previous_stickers
-                            observed_items[key] = observed_entry
+                            observations[observation_key] = observed_entry
                             previous = observed_entry
                         elif len(resolved_stickers) > len(previous_stickers):
                             previous["stickers"] = resolved_stickers
@@ -906,14 +937,17 @@ def _sample_player_context(
         for key, stickers in item_stickers.items()
         if item_accounts.get(key[1]) == key[0]
     }
-    observed_items = {
-        key: entry
-        for key, entry in observed_items.items()
-        if item_accounts.get(key[1]) == key[0]
-    }
-    for entry in observed_items.values():
-        entry["evidence_observations"] = len(entry.pop("_owner_observation_ticks", set()))
+    observed_items = {}
+    observed_knives: dict[tuple[str, int], dict[str, dict[str, Any]]] = {}
+    for (owner, asset, side), entry in observations.items():
+        if item_accounts.get(asset) != owner:
+            continue
         entry.pop("_snapshot_tick", None)
+        if side:
+            observed_knives.setdefault((owner, asset), {})[side] = entry
+        else:
+            entry["evidence_observations"] = len(entry.pop("_owner_observation_ticks"))
+            observed_items[owner, asset] = entry
     for entry in default_weapons.values():
         entry["evidence_observations"] = len(entry.pop("_owner_observation_ticks", set()))
     for collection in (pawn_gloves, agents):
@@ -942,6 +976,7 @@ def _sample_player_context(
         "music_kit_teams": music_kit_teams,
         "item_stickers": item_stickers,
         "observed_items": observed_items,
+        "observed_knives": observed_knives,
         "default_weapons": default_weapons,
         "pawn_gloves": pawn_gloves,
         "agents": agents,
@@ -1151,6 +1186,43 @@ def _zero_id_weapon_is_purchase_backed(
     return not purchase_team or not team or purchase_team == team
 
 
+def _merge_knife_sides(
+    entries: dict[tuple[Any, ...], dict[str, Any]],
+    asset: int,
+    sides: dict[str, dict[str, Any]],
+) -> None:
+    # Ownership is a property of the asset. Without a skin-table row,
+    # require two distinct owner-held ticks, even across the halftime swap.
+    baseline = entries.get(("item", asset))
+    ticks = {side: entry.pop("_owner_observation_ticks") for side, entry in sides.items()}
+    all_ticks = set().union(*ticks.values())
+    if baseline is None and len(all_ticks) < 2:
+        return
+    if baseline:
+        # The table has no side. Its name can fill a missing name, but it
+        # must never overwrite the definition or paint of either snapshot.
+        if baseline.get("custom_name"):
+            for entry in sides.values():
+                entry.setdefault("custom_name", baseline["custom_name"])
+        remaining = [side for side in baseline["observed_teams"] if side not in sides]
+        if remaining:
+            baseline["observed_teams"] = remaining
+        else:
+            entries.pop(("item", asset))
+
+    for entry in sides.values():
+        entry.pop("observed_teams")
+        entry.pop("evidence_observations")
+    if len(sides) == 2 and sides["t"] == sides["ct"]:
+        entry = sides["t"]
+        entry.update(observed_teams=["t", "ct"], evidence_observations=len(all_ticks))
+        entries["knife", asset] = entry
+    else:
+        for side, entry in sides.items():
+            entry.update(observed_teams=[side], evidence_observations=len(ticks[side]))
+            entries["knife", asset, side] = entry
+
+
 def build_player_cosmetic_inventory(
     parser: object,
     *,
@@ -1314,12 +1386,7 @@ def build_player_cosmetic_inventory(
             if len(prior_stickers) > len(matching.get("stickers") or []):
                 matching["stickers"] = prior_stickers
             continue
-        # A real asset ID plus its economy account is sufficient for weapons.
-        # Melee additionally needs that account's player to hold the asset at two
-        # sampled ticks, filtering one-off pickups and transient server state.
-        item_type = str(observed_entry.get("type") or "")
-        observations = int(observed_entry.get("evidence_observations") or 0)
-        if item_type == "weapon" or (item_type == "melee" and observations >= 2):
+        if observed_entry.get("type") == "weapon":
             owner_entries.setdefault(("item", item_id), observed_entry)
 
     # Direct drops can remain absent from active-weapon snapshots altogether.
@@ -1441,6 +1508,9 @@ def build_player_cosmetic_inventory(
                 "stickers": [],
             })
             grouped.setdefault(steamid, {})[("musickit", music_id)] = music_entry
+
+    for (owner, asset), sides in context["observed_knives"].items():
+        _merge_knife_sides(grouped.setdefault(owner, {}), asset, sides)
 
     priority = {"melee": 0, "glove": 1, "weapon": 2, "utility": 3, "agent": 4, "musickit": 5}
     return {

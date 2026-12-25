@@ -222,29 +222,29 @@ def _split_team_slot_key(value: Any) -> tuple[str | None, str]:
     return None, key
 
 
-def _trusted_scoped_slot_keys(plan_json: dict[str, Any] | None) -> frozenset[str]:
-    """Return normalized T/CT slot keys backed by a server-persisted plan.
+def _trusted_slot_originals(plan_json: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
+    """Index original rows by exact slot key in a server-persisted plan.
 
     A rewritten demo can leave the original owned entity in inventory with an
     empty ``observed_teams`` list while the replacement entity carries the
     side.  The persisted plan is the durable provenance for that original
-    slot.  Only exact scoped keys are trusted; callers must never pass an
+    slot. Only exact scoped keys establish a side; callers must never pass an
     untrusted request body as ``trusted_plan``.
     """
     if not isinstance(plan_json, dict):
-        return frozenset()
+        return {}
     items = plan_json.get("items")
     if not isinstance(items, list):
-        return frozenset()
-    keys: set[str] = set()
+        return {}
+    sources = {}
     for entry in items:
         if not isinstance(entry, dict):
             continue
         key = str(entry.get("slot_key") or "").strip().lower()
-        scoped_team, base_key = _split_team_slot_key(key)
-        if scoped_team and base_key:
-            keys.add(key)
-    return frozenset(keys)
+        original = entry.get("original")
+        if key and isinstance(original, dict):
+            sources[key] = original
+    return sources
 
 
 def _normalized_team(value: Any) -> str | None:
@@ -254,25 +254,6 @@ def _normalized_team(value: Any) -> str | None:
     if text in {"ct", "3", "counter-terrorist", "counterterrorist"}:
         return "CT"
     return None
-
-
-def _trusted_zero_id_sources(plan_json: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
-    """Recover original weapon rows removed by a previously saved rewrite.
-
-    Only server-persisted, exactly matching scoped source keys are eligible.
-    Client originals are display snapshots, not proof that a source existed.
-    """
-    sources = {}
-    for entry in (plan_json or {}).get("items", []):
-        if not isinstance(entry, dict):
-            continue
-        key = str(entry.get("slot_key") or "").strip().lower()
-        team, base = _split_team_slot_key(key)
-        original = entry.get("original")
-        if (team and base.startswith("def:") and isinstance(original, dict)
-                and _finite_item_id(original) is None and slot_key(original) == base):
-            sources[key] = original
-    return sources
 
 
 def _entry_team(entry: dict[str, Any], original: dict[str, Any]) -> str | None:
@@ -285,6 +266,8 @@ def _display_fields(row: dict[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for key in (
         "catalog_id",
+        "catalog_exact",
+        "finish_known",
         "def_index",
         "paint_index",
         "paint_seed",
@@ -389,19 +372,18 @@ def build_batch_and_plan(
         raise CosmeticsSkinPlanError("replacements must be a non-empty object")
 
     rows = list(inventory_rows or [])
-    by_key: dict[str, dict[str, Any]] = {}
+    by_key: dict[str, list[dict[str, Any]]] = {}
     for row in rows:
         if not isinstance(row, dict):
             continue
-        by_key[slot_key(row)] = row
+        by_key.setdefault(slot_key(row), []).append(row)
 
     originals_by_key = {
         str(key): value
         for key, value in (originals or {}).items()
         if isinstance(value, dict)
     }
-    trusted_scoped_keys = _trusted_scoped_slot_keys(trusted_plan)
-    trusted_zero_id_sources = _trusted_zero_id_sources(trusted_plan)
+    trusted_sources = _trusted_slot_originals(trusted_plan)
     replacements = _restore_materialized_slots(replacements, originals_by_key, rows, trusted_plan)
 
     batch_items: list[dict[str, Any]] = []
@@ -411,30 +393,38 @@ def build_batch_and_plan(
         if not isinstance(repl, dict):
             raise CosmeticsSkinPlanError(f"invalid replacement for slot {key!r}")
         scoped_team, base_key = _split_team_slot_key(key)
-        inventory_row = by_key.get(base_key)
+        saved_source = trusted_sources.get(str(key).strip().lower())
+        candidates = by_key.get(base_key, [])
         # Old browser sessions rendered uint64 IDs through Number.toString().
         # Resolve that lossy key only if one owned inventory identity matches.
         # The batch always uses the server's exact ID, never the rounded input.
-        if inventory_row is None and base_key.startswith("id:"):
+        if not candidates and base_key.startswith("id:"):
             legacy_id = _finite_item_id({"item_id": base_key[3:]})
             if legacy_id is not None and legacy_id > JS_MAX_SAFE_INTEGER:
-                matches = [row for row in by_key.values()
-                           if (exact_id := _finite_item_id(row)) is not None
+                matches = [group for group in by_key.values()
+                           if (exact_id := _finite_item_id(group[0])) is not None
                            and float(exact_id) == float(legacy_id)]
                 if len(matches) == 1:
-                    inventory_row = matches[0]
+                    candidates = matches[0]
+        # Rewritten knives keep their Econ ID even when the two sides now
+        # have different models. Never let inventory order choose the source.
+        if len(candidates) > 1:
+            candidates = [row for row in candidates if scoped_team and _batch_team(row) == scoped_team]
+            if len(candidates) != 1:
+                raise CosmeticsSkinPlanError(f"ambiguous inventory slot: {key}")
+        inventory_row = candidates[0] if candidates else None
         client_original = (
             originals_by_key.get(str(key))
             or originals_by_key.get(base_key)
             or {}
         )
         if inventory_row is None:
-            restored_source = trusted_zero_id_sources.get(str(key).strip().lower())
-            if restored_source is not None:
+            if (scoped_team and base_key.startswith("def:") and saved_source is not None
+                    and slot_key(saved_source) == base_key):
                 # The cache now contains a synthetic item ID, but every save
                 # rewrites the library original where this source still has ID 0.
-                inventory_row = restored_source
-                client_original = restored_source
+                inventory_row = saved_source
+                client_original = saved_source
         if inventory_row is None and base_key.startswith("placeholder:"):
             try:
                 source_def = int(
@@ -473,8 +463,7 @@ def build_batch_and_plan(
                 # synthetic replacement entity and leave this original owned
                 # item with [].  Preserve only exact server-persisted slot
                 # provenance; new/untrusted slots still fail closed here.
-                trusted_after_rewrite = str(key).strip().lower() in trusted_scoped_keys
-                if side not in normalized and not trusted_after_rewrite:
+                if side not in normalized and saved_source is None:
                     raise CosmeticsSkinPlanError(
                         f"slot {key!r} was not observed for team {scoped_team}"
                     )
@@ -493,6 +482,16 @@ def build_batch_and_plan(
             )
 
         item_id = _finite_item_id(inventory_row)
+        if item_id is not None and item_type == "melee":
+            # Every edit starts from the library demo. After a cross-model
+            # rewrite the analyzed definition belongs to the cache only.
+            # Persist the server's first observation, never a client snapshot.
+            if (saved_source is not None and saved_source.get("type") == "melee"
+                    and _finite_item_id(saved_source) == item_id):
+                inventory_row = {**saved_source, "item_id": inventory_row["item_id"]}
+                if scoped_team:
+                    inventory_row["observed_teams"] = [scoped_team.lower()]
+            client_original = {}
         definition_index = _require_int(inventory_row.get("def_index"), "definition_index")
         # Vanilla / placeholder slots use item_id64 "0" for skin-core materialize.
         item_id64 = str(item_id) if item_id is not None else "0"
@@ -500,6 +499,16 @@ def build_batch_and_plan(
         paint_kit = _require_int(repl.get("paint_index"), "paint_kit")
         pattern_seed = _require_float(repl.get("paint_seed"), "pattern_seed")
         replacement_definition_index = definition_index
+        if (
+            item_type == "melee" and item_id is not None
+            and inventory_row.get("catalog_exact") is False
+            and repl.get("def_index") == definition_index and paint_kit == inventory_row.get("paint_index")
+            and pattern_seed == _js_number(inventory_row.get("paint_seed"))
+            and repl.get("paint_wear") == _js_number(inventory_row.get("paint_wear"))
+        ):
+            # A demo-only finish is not a writable target. Dropping its
+            # overlay restores the library's exact original on this side.
+            continue
         if item_type in _CROSS_MODEL_TYPES:
             replacement_definition_index = _require_replacement_definition(
                 repl,

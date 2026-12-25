@@ -659,6 +659,43 @@ def test_build_batch_multiple_slots():
     assert len(plan["items"]) == 2
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+def test_same_id_different_knives_are_resolved_by_team(reverse):
+    rows = [
+        inventory_row(item_id=10, def_index=508, observed_teams=["t"]),
+        inventory_row(item_id=10, def_index=515, observed_teams=["ct"]),
+    ]
+    if reverse:
+        rows.reverse()
+    edits = {"ct:id:10": replacement(), "t:id:10": replacement()}
+    batch, plan = build_batch_and_plan(STEAM_ID, rows, edits)
+    assert [(item["team"], item["definition_index"]) for item in batch] == [("CT", 515), ("T", 508)]
+    assert [entry["original"]["def_index"] for entry in plan["items"]] == [515, 508]
+    assert build_batch_from_plan_json(plan, rows) == batch
+    with pytest.raises(CosmeticsSkinPlanError, match="ambiguous"):
+        build_batch_and_plan(STEAM_ID, rows, {"id:10": replacement()})
+
+
+def test_replay_after_knife_model_changes_keeps_the_demo_source_on_both_sides():
+    original = inventory_row(item_id=10, def_index=508, paint_index=1478, catalog_exact=False, catalog_id=0)
+    edits = {
+        "ct:id:10": replacement(def_index=515, paint_index=568, catalog_id=None),
+        "t:id:10": replacement(def_index=507, paint_index=418, catalog_id=None),
+    }
+    forged = {"ct:id:10": inventory_row(item_id=11, def_index=500)}
+    batch, plan = build_batch_and_plan(STEAM_ID, [original], edits, originals=forged)
+    assert [row["definition_index"] for row in batch] == [508, 508]
+    assert [row["replacement_definition_index"] for row in batch] == [515, 507]
+    cached = [{**edit, "item_id": 10, "observed_teams": [key.split(":")[0]]} for key, edit in edits.items()]
+    assert build_batch_from_plan_json(plan, cached) == batch
+    next_batch, next_plan = build_batch_and_plan(
+        STEAM_ID, cached, {"ct:id:10": replacement()}, originals=forged, trusted_plan=plan,
+    )
+    assert next_batch[0]["definition_index"] == 508
+    assert "replacement_definition_index" not in next_batch[0]
+    assert next_plan["items"][0]["original"] == plan["items"][0]["original"]
+
+
 def test_shared_item_id_builds_independent_t_ct_pawn_rules():
     inv = [inventory_row(item_id=53009600926, observed_teams=["t", "ct"])]
     replacements = {

@@ -20,6 +20,27 @@ from app.features.demo_analysis.cs2_item_catalog import (
 STEAM_ID64_INDIVIDUAL_BASE = 76561197960265728
 
 
+@pytest.mark.parametrize("paint, shared", [
+    (1478, 5), (1479, 12), (1480, 42), (1481, 43), (1482, 44), (1483, 77),
+])
+def test_demo_knife_finish_uses_same_model_metadata_without_rewriting_identity(paint, shared):
+    catalog = catalog_module.load_cs2_item_catalog()
+    knives = [item for item in catalog["items"].values()
+              if item["type"] == "melee" and item["paint"] == shared]
+    assert any(item["def"] == 508 for item in knives)
+    for knife in knives:
+        definition = knife["def"]
+        entry = catalog_module._skin_entry({"def_index": definition, "paint_index": paint})
+        assert entry["paint_index"] == paint
+        assert entry["finish_known"] and entry["name_zh"] == knife["name_zh"]
+        assert entry["image_url"].endswith(knife["image"])
+        assert not entry["catalog_exact"] and not entry["catalog_id"]
+        assert resolve_cs2_item_by_catalog_id(knife["id"])["paint"] == shared
+    for definition in (42, 59):
+        default = catalog_module._skin_entry({"def_index": definition, "paint_index": paint})
+        assert not default["finish_known"]
+
+
 def test_catalog_loader_accepts_packaged_gzip(tmp_path, monkeypatch):
     payload = {"schema_version": 2, "aliases": {}, "bases": {}, "items": {}, "stickers": {}}
     json_path = tmp_path / "catalog.json"
@@ -395,6 +416,81 @@ def test_weapon_account_adds_weapons_but_requires_repeated_owner_held_knife_evid
     assert knife["paint_seed"] == 960
     assert knife["evidence_observations"] == 2
     assert knife["ownership_evidence"] == "weapon_account_id"
+
+
+def _sample_knife_sides(samples, *, table=False):
+    owner = "76561198000000001"
+    asset = 14204636884736196609
+    identity = {
+        "item_id_high": asset >> 32,
+        "item_id_low": asset & 0xFFFFFFFF,
+    }
+
+    class Parser:
+        def parse_skins(self):
+            if not table:
+                return []
+            return [{
+                "steamid": owner, "item_id": asset, "def_index": 507,
+                "paint_index": 421, "custom_name": "table",
+            }]
+
+        def parse_ticks(self, _wanted, *, ticks):
+            return [
+                {
+                    **identity, "steamid": owner, "tick": tick, "team_num": team,
+                    "Weapon.m_iAccountID": account_id(owner), "item_def_idx": definition,
+                    "weapon_skin_id": paint, "weapon_paint_seed": seed, "weapon_float": wear,
+                }
+                for tick, team, definition, paint, seed, wear in samples
+            ]
+
+    inventory = build_player_cosmetic_inventory(Parser(), sample_ticks=[s[0] for s in samples])
+    return inventory.get(owner, [])
+
+
+def test_unknown_knife_paint_keeps_the_owner_model_without_claiming_a_catalog_finish():
+    first = (10, 2, 508, 987654, 696, 0.329596)
+    second = (20, 3, 508, 987654, 696, 0.329596)
+    assert _sample_knife_sides([first, first]) == []
+    knife, = _sample_knife_sides([first, second])
+    assert knife["observed_teams"] == ["t", "ct"]
+    assert knife["evidence_observations"] == 2
+    assert knife["item_id"] == "14204636884736196609"
+    assert knife["model"] == "knife_m9_bayonet"
+    assert (knife["def_index"], knife["paint_index"]) == (508, 987654)
+    assert (knife["paint_seed"], knife["paint_wear"]) == (696, 0.329596)
+    assert knife["catalog_exact"] is False
+    assert knife["finish_known"] is False
+    assert knife["catalog_id"] == 0
+
+
+@pytest.mark.parametrize("table", [True, False])
+@pytest.mark.parametrize("ct_finish", [
+    (515, 568, 7, 0.01),  # cross-model rewrite
+    (508, 987654, 7, 0.01),  # future paint
+    (508, 415, 9, 0.01),  # different seed only
+    (508, 415, 7, 0.02),  # different wear only
+])
+def test_one_knife_asset_keeps_the_latest_finish_per_side_after_reanalysis(table, ct_finish):
+    samples = [
+        (30, 3, *ct_finish),
+        (10, 2, 508, 0, 0, 0.0),
+        (20, 2, 508, 415, 7, 0.01),
+        (25, 3, 507, 421, 0, 0.0),
+    ]
+    knives = _sample_knife_sides(samples, table=table)
+    assert len(knives) == 2
+    assert {knife["item_id"] for knife in knives} == {"14204636884736196609"}
+    assert {
+        tuple(knife["observed_teams"]): (
+            knife["def_index"], knife["paint_index"], knife["paint_seed"], knife["paint_wear"],
+        )
+        for knife in knives
+    } == {("t",): (508, 415, 7, 0.01), ("ct",): ct_finish}
+    assert all(knife["evidence_observations"] == 2 for knife in knives)
+    if table:
+        assert all(knife["custom_name"] == "table" for knife in knives)
 
 
 def test_weapon_account_rehomes_a_skin_table_knife_instead_of_trusting_the_wrong_row_owner():

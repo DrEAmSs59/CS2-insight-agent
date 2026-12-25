@@ -285,6 +285,71 @@ describe("CosmeticsView", () => {
     });
   });
 
+  test("preserves the selected side's unknown knife finish when both sides share one asset", async () => {
+    const ct = cosmetic({ item_id: 10, observed_teams: ["ct"], def_index: 515, paint_index: 568,
+      name_zh: "蝴蝶刀 | 伽玛多普勒", name_en: "Butterfly Knife | Gamma Doppler" });
+    const t = cosmetic({ item_id: 10, observed_teams: ["t"], def_index: 508, paint_index: 9999,
+      name_zh: "M9 刺刀", name_en: "M9 Bayonet", catalog_exact: false, finish_known: false,
+      catalog_id: 0, image_url: "https://cdn.cstrike.app/images/m9.webp" });
+    vi.mocked(saveCustomSkinPlan).mockClear();
+    vi.mocked(loadCustomSkinPlan).mockResolvedValueOnce({ ok: true, plan: null });
+    render(
+      <CosmeticsView
+        demoId={42}
+        selectedPlayer={{ name: "JW", steamid: STEAM_ID }}
+        workspace={{ cosmetics: { players: { [STEAM_ID]: [ct, t] } } }}
+        onlineAssetsEnabled
+      />,
+    );
+    const ctRow = screen.getByTestId("cosmetics-row-ct");
+    const tRow = screen.getByTestId("cosmetics-row-t");
+    expect(within(ctRow).getByRole("button", { name: /蝴蝶刀/ })).toBeTruthy();
+    const knife = within(tRow).getByRole("button", { name: /M9 刺刀.*未知涂装 #9999/ });
+    expect(within(knife).getByRole("img").getAttribute("src")).toBe(t.image_url);
+    fireEvent.pointerEnter(knife);
+    const hover = within(screen.getByRole("tooltip"));
+    expect(hover.getByText("9999")).toBeTruthy();
+    expect(hover.getByText(/未收录|missing from the catalog/i)).toBeTruthy();
+    fireEvent.pointerLeave(knife);
+    fireEvent.click(screen.getByRole("button", { name: /自定义饰品|Customize skins/i }));
+    fireEvent.click(knife);
+    fireEvent.click(within(screen.getByTestId("skin-candidate-list")).getAllByRole("button")[0]);
+    fireEvent.click(screen.getByRole("button", { name: /确认|Confirm/i }));
+    expect(within(ctRow).queryByText(/→/)).toBeNull();
+    expect(within(tRow).getByText(/未知涂装 #9999/)).toBeTruthy();
+    fireEvent.click(screen.getByTestId("cosmetics-save-plan"));
+    await waitFor(() => expect(saveCustomSkinPlan).toHaveBeenCalledWith(expect.objectContaining({
+      replacements: { "t:id:10": expect.objectContaining({ type: "melee" }) },
+      originals: { "t:id:10": expect.objectContaining({
+        item_id: 10, def_index: 508, paint_index: 9999, finish_known: false, observed_teams: ["t"],
+      }) },
+    })));
+  });
+
+  test("reopens a CT knife plan without covering the T finish on the same asset", async () => {
+    const t = cosmetic({ item_id: 10, observed_teams: ["t"], paint_index: 1478, catalog_id: 0,
+      catalog_exact: false, finish_known: true, name_zh: "M9 刺刀 | 森林 DDPAT" });
+    const ct = cosmetic({ item_id: 10, observed_teams: ["ct"], def_index: 515, paint_index: 568,
+      name_zh: "蝴蝶刀 | 伽玛多普勒" });
+    vi.mocked(loadCustomSkinPlan).mockResolvedValueOnce({ ok: true, plan: { items: [{
+      slot_key: "ct:id:10", original: { ...t, observed_teams: ["ct"] }, replacement: ct,
+    }] } });
+    render(
+      <CosmeticsView
+        demoId={42}
+        selectedPlayer={{ name: "JW", steamid: STEAM_ID }}
+        workspace={{ cosmetics: { players: { [STEAM_ID]: [t, ct] } } }}
+      />,
+    );
+    const ctRow = within(screen.getByTestId("cosmetics-row-ct"));
+    const tRow = within(screen.getByTestId("cosmetics-row-t"));
+    await ctRow.findByText(/→.*蝴蝶刀.*伽玛多普勒/);
+    expect(ctRow.getByText("森林 DDPAT")).toBeTruthy();
+    expect(tRow.queryByText(/→|蝴蝶刀|未知涂装/)).toBeNull();
+    fireEvent.pointerEnter(tRow.getByRole("button", { name: /森林 DDPAT/ }));
+    expect(within(screen.getByRole("tooltip")).getByText("1478")).toBeTruthy();
+  });
+
   test("replaces evidence count with customize entry and removes card team dots", () => {
     const { container } = render(
       <CosmeticsView
