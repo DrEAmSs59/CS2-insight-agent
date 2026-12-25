@@ -25,6 +25,15 @@ function demo(overrides = {}) {
 }
 
 describe("demo analysis cache coverage", () => {
+  test("rebuilds a persisted index that merged gun and glove finishes across sides", () => {
+    const stale = demo({ analysis_index: {
+      algorithm_version: "match-workspace-2026.12.25-knife-sides-free-v1",
+      players: ["Alpha", "Bravo"],
+    } });
+    expect(hasCompleteCachedDemoAnalysis(stale)).toBe(false);
+    expect(buildPendingDemoAnalysisSpecs([stale])).toHaveLength(1);
+  });
+
   test("reuses a complete persisted multi-player workspace", () => {
     const cached = demo();
     expect(hasCompleteCachedDemoAnalysis(cached)).toBe(true);

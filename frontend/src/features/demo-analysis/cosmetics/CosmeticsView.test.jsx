@@ -350,6 +350,65 @@ describe("CosmeticsView", () => {
     expect(within(screen.getByRole("tooltip")).getByText("1478")).toBeTruthy();
   });
 
+  test.each([
+    { type: "weapon", model: "deagle", def_index: 1, name_zh: "沙漠之鹰" },
+    { type: "glove", model: "sporty_gloves", def_index: 5030, name_zh: "运动手套" },
+  ])("can replace and restore an unlisted $type without changing the other side", async (base) => {
+    const original = cosmetic({ ...base, item_id: 11, observed_teams: ["t"], paint_index: 99999,
+      catalog_id: 0, catalog_exact: false, finish_known: false, paint_seed: 987, paint_wear: 0.314159 });
+    const ct = { ...original, observed_teams: ["ct"], paint_index: 99998 };
+    vi.mocked(saveCustomSkinPlan).mockClear();
+    vi.mocked(loadCustomSkinPlan).mockResolvedValueOnce({ ok: true, plan: null });
+    render(<CosmeticsView demoId={42} selectedPlayer={{ name: "JW", steamid: STEAM_ID }}
+      workspace={{ cosmetics: { players: { [STEAM_ID]: [ct, original] } } }} />);
+    fireEvent.click(screen.getByRole("button", { name: /自定义饰品|Customize skins/i }));
+    const t = within(screen.getByTestId("cosmetics-row-t"));
+    const card = t.getByRole("button", { name: /未知涂装 #99999/ });
+    expect(card.textContent).toContain(base.name_zh);
+    fireEvent.click(card);
+    expect(screen.queryByRole("button", { name: /编辑当前武器贴纸|Edit current weapon stickers/ })).toBeNull();
+    fireEvent.click(within(screen.getByTestId("skin-candidate-list")).getAllByRole("button")[0]);
+    fireEvent.click(screen.getByRole("button", { name: /确认|Confirm/i }));
+    expect(t.getByText(/→/)).toBeTruthy();
+    expect(within(screen.getByTestId("cosmetics-row-ct")).getByText(/未知涂装 #99998/)).toBeTruthy();
+    fireEvent.click(t.getByTestId("cosmetics-clear-replacement"));
+    fireEvent.click(screen.getByTestId("cosmetics-save-plan"));
+    await waitFor(() => expect(saveCustomSkinPlan).toHaveBeenCalledWith(expect.objectContaining({
+      replacements: { "t:id:11": expect.objectContaining({ ...base, paint_index: 99999, paint_seed: 987, paint_wear: 0.314159 }) },
+      originals: { "t:id:11": expect.objectContaining({ item_id: 11, observed_teams: ["t"], paint_index: 99999 }) },
+    })));
+  });
+
+  test("edits and restores the original glove slot once after re-analysis assigns a synthetic ID", async () => {
+    const original = cosmetic({ item_id: 91, type: "glove", def_index: 4725, paint_index: 99999,
+      catalog_id: 0, catalog_exact: false, finish_known: false, name_zh: "狂牙手套", observed_teams: ["ct"] });
+    const applied = cosmetic({ item_id: "9007199254740997", type: "glove", def_index: 5030,
+      paint_index: 10019, paint_seed: 12, paint_wear: 0.1, name_zh: "运动手套 | 干旱", observed_teams: ["ct"] });
+    const t = { ...original, paint_index: 88888, observed_teams: ["t"] };
+    vi.mocked(saveCustomSkinPlan).mockClear();
+    vi.mocked(loadCustomSkinPlan).mockResolvedValueOnce({ ok: true, plan: { items: [
+      { slot_key: "ct:id:91", original, replacement: applied },
+      // An old plan could also contain the cache-only visible slot.
+      { slot_key: "ct:id:9007199254740997", original, replacement: applied },
+    ] } });
+    render(<CosmeticsView demoId={42} selectedPlayer={{ name: "JW", steamid: STEAM_ID }}
+      workspace={{ cosmetics: { players: { [STEAM_ID]: [t, applied] } } }} />);
+    const ct = within(screen.getByTestId("cosmetics-row-ct"));
+    await ct.findByText(/→.*干旱/);
+    fireEvent.click(screen.getByRole("button", { name: /自定义饰品|Customize skins/i }));
+    fireEvent.click(ct.getByRole("button", { name: /未知涂装 #99999/ }));
+    fireEvent.click(within(screen.getByTestId("skin-candidate-list")).getAllByRole("button")[0]);
+    fireEvent.click(screen.getByRole("button", { name: /确认|Confirm/i }));
+    fireEvent.click(ct.getByTestId("cosmetics-clear-replacement"));
+    expect(ct.queryByText(/→/)).toBeNull();
+    expect(within(screen.getByTestId("cosmetics-row-t")).getByText(/未知涂装 #88888/)).toBeTruthy();
+    fireEvent.click(screen.getByTestId("cosmetics-save-plan"));
+    await waitFor(() => expect(saveCustomSkinPlan).toHaveBeenCalledWith(expect.objectContaining({
+      replacements: { "ct:id:91": expect.objectContaining({ def_index: 4725, paint_index: 99999 }) },
+      originals: { "ct:id:91": expect.objectContaining({ item_id: 91, observed_teams: ["ct"] }) },
+    })));
+  });
+
   test("replaces evidence count with customize entry and removes card team dots", () => {
     const { container } = render(
       <CosmeticsView

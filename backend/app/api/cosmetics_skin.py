@@ -319,6 +319,7 @@ async def post_custom_skin_plan(
             body.replacements,
             originals=body.originals,
             trusted_plan=trusted_plan,
+            source_gloves=source_gloves,
         ) if body.replacements else ([], {"steamid": steamid, "items": []})
         if not body.replacements and (trusted_plan or {}).get("items"):
             batch_items = replay_glove_plan(trusted_plan, inventory, source_gloves)

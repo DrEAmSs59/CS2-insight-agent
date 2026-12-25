@@ -418,7 +418,7 @@ def test_weapon_account_adds_weapons_but_requires_repeated_owner_held_knife_evid
     assert knife["ownership_evidence"] == "weapon_account_id"
 
 
-def _sample_knife_sides(samples, *, table=False):
+def _sample_weapon_sides(samples, *, table=False, stickers=None):
     owner = "76561198000000001"
     asset = 14204636884736196609
     identity = {
@@ -430,9 +430,10 @@ def _sample_knife_sides(samples, *, table=False):
         def parse_skins(self):
             if not table:
                 return []
+            definition, paint = (7, 282) if samples[0][2] == 7 else (507, 421)
             return [{
-                "steamid": owner, "item_id": asset, "def_index": 507,
-                "paint_index": 421, "custom_name": "table",
+                "steamid": owner, "item_id": asset, "def_index": definition,
+                "paint_index": paint, "custom_name": "table",
             }]
 
         def parse_ticks(self, _wanted, *, ticks):
@@ -441,6 +442,7 @@ def _sample_knife_sides(samples, *, table=False):
                     **identity, "steamid": owner, "tick": tick, "team_num": team,
                     "Weapon.m_iAccountID": account_id(owner), "item_def_idx": definition,
                     "weapon_skin_id": paint, "weapon_paint_seed": seed, "weapon_float": wear,
+                    "weapon_stickers": stickers.get(team, []) if stickers else [],
                 }
                 for tick, team, definition, paint, seed, wear in samples
             ]
@@ -452,8 +454,8 @@ def _sample_knife_sides(samples, *, table=False):
 def test_unknown_knife_paint_keeps_the_owner_model_without_claiming_a_catalog_finish():
     first = (10, 2, 508, 987654, 696, 0.329596)
     second = (20, 3, 508, 987654, 696, 0.329596)
-    assert _sample_knife_sides([first, first]) == []
-    knife, = _sample_knife_sides([first, second])
+    assert _sample_weapon_sides([first, first]) == []
+    knife, = _sample_weapon_sides([first, second])
     assert knife["observed_teams"] == ["t", "ct"]
     assert knife["evidence_observations"] == 2
     assert knife["item_id"] == "14204636884736196609"
@@ -479,7 +481,7 @@ def test_one_knife_asset_keeps_the_latest_finish_per_side_after_reanalysis(table
         (20, 2, 508, 415, 7, 0.01),
         (25, 3, 507, 421, 0, 0.0),
     ]
-    knives = _sample_knife_sides(samples, table=table)
+    knives = _sample_weapon_sides(samples, table=table)
     assert len(knives) == 2
     assert {knife["item_id"] for knife in knives} == {"14204636884736196609"}
     assert {
@@ -491,6 +493,98 @@ def test_one_knife_asset_keeps_the_latest_finish_per_side_after_reanalysis(table
     assert all(knife["evidence_observations"] == 2 for knife in knives)
     if table:
         assert all(knife["custom_name"] == "table" for knife in knives)
+
+
+def test_unknown_gun_paint_survives_stale_table_and_merges_only_identical_sides():
+    t = (10, 2, 7, 987654, 39, 0.2)
+    ct = (20, 3, 7, 987654, 39, 0.2)
+    gun, = _sample_weapon_sides([t, ct], table=True)
+    assert gun["observed_teams"] == ["t", "ct"]
+    assert gun["item_id"] == "14204636884736196609"
+    assert (gun["def_index"], gun["paint_index"], gun["paint_seed"], gun["paint_wear"]) == (7, 987654, 39, 0.2)
+    assert gun["catalog_exact"] is gun["finish_known"] is False
+    assert gun["catalog_id"] == 0
+    items = _sample_weapon_sides([t, ct], table=True, stickers={2: [{"id": 37}]})
+    assert {tuple(k["observed_teams"]): len(k["stickers"]) for k in items} == {
+        ("t",): 1, ("ct",): 0,
+    }
+    items = _sample_weapon_sides([t, ct, (30, 3, 7, 724, 10, 0.01)], table=True)
+    assert {tuple(k["observed_teams"]): k["paint_index"] for k in items} == {
+        ("t",): 987654, ("ct",): 724,
+    }
+
+
+def _sample_glove_sides(samples):
+    owner = "76561198000000001"
+    asset = 14204636884736196609
+
+    class Parser:
+        def parse_skins(self):
+            return [{
+                "steamid": owner, "item_id": asset, "def_index": 5034,
+                "paint_index": 10033, "paint_seed": 11, "paint_wear": 0.11,
+            }]
+
+        def parse_ticks(self, _wanted, *, ticks):
+            return [
+                {
+                    "steamid": owner, "tick": tick, "team_num": team,
+                    "CCSPlayerPawn.m_iItemIDHigh": asset >> 32,
+                    "CCSPlayerPawn.m_iItemIDLow": asset & 0xFFFFFFFF,
+                    "CCSPlayerPawn.m_iItemDefinitionIndex": definition,
+                    "glove_paint_id": paint, "glove_paint_seed": seed, "glove_paint_float": wear,
+                }
+                for tick, team, definition, paint, seed, wear in samples
+            ]
+
+    return build_player_cosmetic_inventory(Parser(), sample_ticks=[s[0] for s in samples])[owner]
+
+
+@pytest.mark.parametrize("ct_finish", [
+    (5032, 987654, 8, 0.12),
+    (5034, 10033, 8, 0.12),
+    (5034, 10063, 9, 0.12),
+    (5034, 10063, 8, 0.24),
+])
+def test_pawn_gloves_use_latest_complete_appearance_per_side(ct_finish):
+    gloves = _sample_glove_sides([
+        (10, 2, 5034, None, None, None),
+        (50, 3, *ct_finish),
+        (30, 2, 5034, 10063, 8, 0.12),
+        (20, 2, 5034, 10033, 12, 0.5),
+        (60, 3, ct_finish[0], 0, None, 0.8),
+    ])
+    assert len(gloves) == 2
+    assert {item["item_id"] for item in gloves} == {"14204636884736196609"}
+    assert {
+        tuple(item["observed_teams"]): (
+            item["def_index"], item["paint_index"], item["paint_seed"], item["paint_wear"],
+        )
+        for item in gloves
+    } == {("t",): (5034, 10063, 8, 0.12), ("ct",): ct_finish}
+    if ct_finish[1] == 987654:
+        unknown = next(item for item in gloves if item["observed_teams"] == ["ct"])
+        assert unknown["catalog_exact"] is unknown["finish_known"] is False
+        assert unknown["catalog_id"] == 0
+
+
+def test_gloves_merge_identical_sides_and_only_fall_back_to_the_same_base_model():
+    merged, = _sample_glove_sides([
+        (10, 2, 5034, 10063, 8, 0.12),
+        (20, 3, 5034, 10063, 8, 0.12),
+    ])
+    assert merged["observed_teams"] == ["t", "ct"]
+    assert merged["paint_index"] == 10063
+    gloves = _sample_glove_sides([
+        (10, 2, 5034, None, None, 0.19),
+        (20, 3, 5032, None, None, 0.25),
+    ])
+    assert {
+        tuple(item["observed_teams"]): (item["paint_index"], item["paint_wear"])
+        for item in gloves
+    } == {
+        ("t",): (10033, 0.19), ("ct",): (0, 0.25),
+    }
 
 
 def test_weapon_account_rehomes_a_skin_table_knife_instead_of_trusting_the_wrong_row_owner():
@@ -1167,6 +1261,35 @@ def test_spawn_loadout_pistols_bypass_purchase_without_attributing_pickups():
     assert glock_defs == {4}
     assert inventory[usp_owner][0]["item_id"] == usp_id
     assert not any(row.get("item_id") == p2000_id for row in inventory[usp_owner])
+
+
+def test_spawn_pistol_selection_preserves_the_other_sides_distinct_finish():
+    owner = "76561198000000001"
+    item_id = 41090984121
+
+    class Parser:
+        def parse_event(self, name):
+            if name == "player_spawn":
+                return [{"tick": 99, "user_steamid": owner}]
+            return []
+
+        def parse_ticks(self, _wanted, *, ticks):
+            return [
+                {
+                    "steamid": owner, "tick": tick, "team_num": team,
+                    "inventory": ["Knife", "USP-S"],
+                    "item_id_high": item_id >> 32, "item_id_low": item_id & 0xFFFFFFFF,
+                    "Weapon.m_iAccountID": account_id(owner), "item_def_idx": 61,
+                    "weapon_skin_id": paint,
+                }
+                for tick, team, paint in [(100, 3, 504), (1000, 2, 987654)]
+            ]
+
+    items = build_player_cosmetic_inventory(Parser(), sample_ticks=[1000], match_start_tick=100)[owner]
+    assert {
+        tuple(item["observed_teams"]): item["paint_index"]
+        for item in items if item.get("item_id") == item_id
+    } == {("ct",): 504, ("t",): 987654}
 
 
 def test_spawn_pistol_window_handles_missing_spawn_plus_one_tick():

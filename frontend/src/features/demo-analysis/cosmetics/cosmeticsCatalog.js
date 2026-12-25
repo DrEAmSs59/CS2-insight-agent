@@ -146,7 +146,7 @@ export function craftNameParts(item, locale) {
   const { model, finish: namedFinish } = splitSkinName(full);
   const isMelee = String(item?.type || "") === "melee";
   let finish = namedFinish;
-  if (isMelee && item.finish_known === false && Number(item.paint_index) > 0) {
+  if (item?.finish_known === false && Number(item.paint_index) > 0) {
     finish = `${zh ? "未知涂装" : "Unknown finish"} #${item.paint_index}`;
   }
   const modelClean = model.replace(/^★\s*/, "");

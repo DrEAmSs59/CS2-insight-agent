@@ -832,6 +832,31 @@ def test_status_and_partial_plan_match_same_item_id_by_team():
     assert [entry["slot_key"] for entry in filtered["items"]] == ["ct:id:10"]
 
 
+def test_unknown_gun_replay_and_restore_preserve_server_source_and_other_edits():
+    source = inventory_row(type="weapon", item_id=10, def_index=7, paint_index=99999,
+                           catalog_id=0, finish_known=False, catalog_exact=False, observed_teams=["ct"])
+    known = replacement(type="weapon", def_index=7, paint_index=340, paint_seed=7)
+    other = inventory_row(item_id=11, observed_teams=["t"])
+    key, other_key = "ct:id:10", "t:id:11"
+    edits = {key: known, other_key: replacement()}
+    forged = {key: {**source, "def_index": 9, "item_id": 22, "paint_index": 44, "stickers": []}}
+    batch, plan = build_batch_and_plan(STEAM_ID, [source, other], edits, originals=forged)
+    original = plan["items"][0]["original"]
+    assert original["paint_index"] == 99999 and original["catalog_exact"] is False
+    assert original["item_id"] == 10 and original["stickers"] == source["stickers"]
+    assert batch[0]["paint_kit"] == 340
+    cached = [{**known, "item_id": 10, "observed_teams": ["ct"]}, other]
+    assert build_batch_from_plan_json(plan, cached) == batch
+    restore = dict(original)
+    with pytest.raises(CosmeticsSkinPlanError, match="unknown weapon paint"):
+        build_batch_and_plan(STEAM_ID, cached, {key: {**restore, "paint_index": 99998}}, trusted_plan=plan)
+    restored, remaining = build_batch_and_plan(
+        STEAM_ID, cached, {key: restore, other_key: edits[other_key]}, originals=forged, trusted_plan=plan,
+    )
+    assert restored == batch[1:]
+    assert [item["slot_key"] for item in remaining["items"]] == [other_key]
+
+
 def test_build_batch_prefers_client_originals_for_plan_display():
     """After a prior rewrite, inventory is already the new skin — keep UI 原皮 from client."""
     inv = [

@@ -292,7 +292,7 @@ def _display_fields(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def _restore_materialized_slots(replacements, originals, rows, trusted_plan):
-    """Rebase synthetic cache entities onto their server-recorded zero-ID source.
+    """Rebase synthetic cache entities onto the original saved slot.
 
     Rewrites start from the original demo. IDs created by a previous rewrite
     exist only in its cache, so sending them to the core cannot find an owner.
@@ -306,7 +306,12 @@ def _restore_materialized_slots(replacements, originals, rows, trusted_plan):
         if not isinstance(original, dict) or not isinstance(applied, dict):
             continue
         team, base = _split_team_slot_key(entry.get("slot_key"))
-        if not team or not base.startswith(("placeholder:", "def:")) or _finite_item_id(original):
+        zero_source = base.startswith(("placeholder:", "def:")) and not _finite_item_id(original)
+        # A glove rewrite can assign each Pawn a new synthetic identity even
+        # when both sides started with the same, positive Econ item ID.
+        glove_source = (base.startswith("id:") and original.get("type") == applied.get("type") == "glove"
+                        and _finite_item_id(original) is not None)
+        if not team or not (zero_source or glove_source):
             continue
         candidates = [row for row in rows if isinstance(row, dict)
                       and _finite_item_id(row) is not None
@@ -318,6 +323,11 @@ def _restore_materialized_slots(replacements, originals, rows, trusted_plan):
                       and abs(_js_number(row.get("paint_wear")) - _js_number(applied.get("paint_wear"))) < 0.00001]
         if len(candidates) == 1:
             aliases.setdefault((team, _finite_item_id(candidates[0])), []).append(entry)
+    matched_gloves = {
+        entries[0]["slot_key"]: entries[0]["original"] for entries in aliases.values()
+        if len(entries) == 1 and entries[0]["original"].get("type") == "glove"
+        and _finite_item_id(entries[0]["original"]) is not None
+    }
     normalized = dict(replacements)
     for key, replacement in replacements.items():
         team, base = _split_team_slot_key(key)
@@ -338,7 +348,7 @@ def _restore_materialized_slots(replacements, originals, rows, trusted_plan):
         # the same plan's hidden original-slot entry rather than duplicating it.
         normalized[source_key] = replacement
         originals[source_key] = source["original"]
-    return normalized
+    return normalized, matched_gloves
 
 
 def build_batch_and_plan(
@@ -348,6 +358,7 @@ def build_batch_and_plan(
     originals: dict[str, Any] | None = None,
     *,
     trusted_plan: dict[str, Any] | None = None,
+    source_gloves: list[dict[str, Any]] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Resolve frontend replacements against inventory into batch items + plan_json.
 
@@ -384,7 +395,9 @@ def build_batch_and_plan(
         if isinstance(value, dict)
     }
     trusted_sources = _trusted_slot_originals(trusted_plan)
-    replacements = _restore_materialized_slots(replacements, originals_by_key, rows, trusted_plan)
+    replacements, matched_gloves = _restore_materialized_slots(
+        replacements, originals_by_key, rows, trusted_plan,
+    )
 
     batch_items: list[dict[str, Any]] = []
     plan_entries: list[dict[str, Any]] = []
@@ -406,13 +419,25 @@ def build_batch_and_plan(
                            and float(exact_id) == float(legacy_id)]
                 if len(matches) == 1:
                     candidates = matches[0]
-        # Rewritten knives keep their Econ ID even when the two sides now
-        # have different models. Never let inventory order choose the source.
+        # The same Econ ID can have different appearances on the two
+        # sides. Never let inventory order choose the source.
         if len(candidates) > 1:
             candidates = [row for row in candidates if scoped_team and _batch_team(row) == scoped_team]
             if len(candidates) != 1:
                 raise CosmeticsSkinPlanError(f"ambiguous inventory slot: {key}")
-        inventory_row = candidates[0] if candidates else None
+        # The original glove can disappear entirely from a rewritten demo.
+        # A unique same-side match against the persisted finish proves its alias.
+        inventory_row = matched_gloves.get(key) or (candidates[0] if candidates else None)
+        if (inventory_row is None and scoped_team and source_gloves and saved_source
+                and saved_source.get("type") == "glove" and _finite_item_id(saved_source) is not None):
+            # Another save without reanalysis leaves stale alias finishes in
+            # the cache. Require the exact saved asset on the original Pawn.
+            sources = [row for row in source_gloves
+                       if row.get("type") == "glove" and _finite_item_id(row) == _finite_item_id(saved_source)
+                       and row.get("def_index") == saved_source.get("def_index")
+                       and scoped_team.lower() in (row.get("observed_teams") or [])]
+            if len(sources) == 1:
+                inventory_row = sources[0]
         client_original = (
             originals_by_key.get(str(key))
             or originals_by_key.get(base_key)
@@ -482,12 +507,16 @@ def build_batch_and_plan(
             )
 
         item_id = _finite_item_id(inventory_row)
-        if item_id is not None and item_type == "melee":
+        if item_id is not None and (
+            item_type in {"melee", "glove"} or inventory_row.get("catalog_exact") is False
+            or (saved_source or {}).get("catalog_exact") is False or client_original.get("catalog_exact") is False
+        ):
             # Every edit starts from the library demo. After a cross-model
             # rewrite the analyzed definition belongs to the cache only.
             # Persist the server's first observation, never a client snapshot.
-            if (saved_source is not None and saved_source.get("type") == "melee"
-                    and _finite_item_id(saved_source) == item_id):
+            if (saved_source is not None and saved_source.get("type") == item_type
+                    and _finite_item_id(saved_source) == item_id
+                    and (item_type != "weapon" or saved_source.get("def_index") == inventory_row.get("def_index"))):
                 inventory_row = {**saved_source, "item_id": inventory_row["item_id"]}
                 if scoped_team:
                     inventory_row["observed_teams"] = [scoped_team.lower()]
@@ -500,8 +529,7 @@ def build_batch_and_plan(
         pattern_seed = _require_float(repl.get("paint_seed"), "pattern_seed")
         replacement_definition_index = definition_index
         if (
-            item_type == "melee" and item_id is not None
-            and inventory_row.get("catalog_exact") is False
+            item_id is not None and inventory_row.get("catalog_exact") is False
             and repl.get("def_index") == definition_index and paint_kit == inventory_row.get("paint_index")
             and pattern_seed == _js_number(inventory_row.get("paint_seed"))
             and repl.get("paint_wear") == _js_number(inventory_row.get("paint_wear"))
@@ -509,6 +537,11 @@ def build_batch_and_plan(
             # A demo-only finish is not a writable target. Dropping its
             # overlay restores the library's exact original on this side.
             continue
+        if (item_type == "weapon"
+                and (inventory_row.get("catalog_exact") is False or repl.get("catalog_exact") is False)):
+            target = resolve_cs2_item(definition_index, paint_kit)
+            if not target or not target.get("catalog_exact"):
+                raise CosmeticsSkinPlanError("unknown weapon paint cannot be written")
         if item_type in _CROSS_MODEL_TYPES:
             replacement_definition_index = _require_replacement_definition(
                 repl,
