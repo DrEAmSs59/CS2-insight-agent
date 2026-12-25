@@ -32,6 +32,13 @@ class Scene:
     bolt: int
 
     @property
+    def needs_frost_variant(self) -> bool:
+        # Rain takes precedence over player frost, even under winter lighting.
+        winter = self.light == "snow"
+        frost = not self.rain and (winter or self.snow > 0 or self.ground == "snow")
+        return frost != winter
+
+    @property
     def host_flags(self) -> int:
         # Both flake groups and the lightning host stay in the verified map.
         # Rain additionally switches engine rain traces, requiring a second map.
@@ -128,6 +135,16 @@ def compose_scene(root: Path, scene: Scene, name: str, base: bytes | None,
     return write_inline_vpk(entries)
 
 
+def _scene_variant(catalog: dict, scene: Scene) -> dict:
+    if not scene.needs_frost_variant or "frost_variants" not in catalog:
+        return catalog
+    variants = catalog["frost_variants"]
+    if not isinstance(variants, dict) or variants.get("schema_version") != 1:
+        raise ValueError("请更新结霜资源 / Update the MapFX frost resources")
+    # Entity and final VPK identity must always come from the same catalog.
+    return variants
+
+
 @contextmanager
 def scene_profile(root: Path, scene: Scene, name: str, *, winter_root: Path | None = None):
     if name not in SNOW_MAPS:
@@ -138,9 +155,10 @@ def scene_profile(root: Path, scene: Scene, name: str, *, winter_root: Path | No
     catalog = json.loads(file.read_bytes())
     pair = f"{scene.light}-{scene.ground}"
     mask = scene.host_flags | (8 if scene.ground == "snow" else 0)
-    entity = catalog["entities"][f"{scene.light}-{mask}"]
+    variant = _scene_variant(catalog, scene)
+    entity = variant["entities"][f"{scene.light}-{mask}"]
     rows = [entity, *catalog["ground"][pair]]
-    output = dict(catalog["outputs"][f"{pair}-{scene.host_flags}"])
+    output = dict(variant["outputs"][f"{pair}-{scene.host_flags}"])
     profile = {
         "status": output.pop("status", "candidate_requires_in_game_gate"),
         "main_source": {**catalog["source"], **output},
