@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import API from "../../api/api";
+import { desktopBridge } from "../../desktop/desktopBridge";
 import { useLocaleStore } from "../../i18n/localeStore";
 import { ensureClientClipUidsOnClips } from "../../utils/clipClientUid";
 import {
@@ -73,7 +74,9 @@ export function useDemoAnalysisWorkflows({
   }
   useEffect(() => {
     setParsingByIndex(Object.fromEntries([...parseRequestsRef.current]
-      .filter(([, request]) => request.demos === uploadedDemos).map(([index]) => [index, true])));
+      .filter(([, request]) => request.demos === uploadedDemos
+        && request.session === sessionRef.current && !request.finished)
+      .map(([index]) => [index, true])));
     setAiReviewingPlayers({});
     setAnalysisInlineProgress(null);
   }, [uploadedDemos]);
@@ -92,7 +95,7 @@ export function useDemoAnalysisWorkflows({
     setParsing(true);
 
     try {
-      const sourcePaths = list.map((file) => {
+      let sourcePaths = list.map((file) => {
         if (typeof file === "string") return file;
         try {
           return window.electron?.getPathForFile?.(file) || "";
@@ -100,6 +103,20 @@ export function useDemoAnalysisWorkflows({
           return "";
         }
       });
+      // WebView2 drops carry File objects, unlike the native file picker.
+      // Reuse the local import route only when every file resolved in order.
+      if (desktopBridge?.resolveDroppedFilePaths && list.every((file) => typeof file !== "string")
+          && !sourcePaths.every(Boolean)) {
+        try {
+          const paths = await desktopBridge.resolveDroppedFilePaths(list);
+          if (Array.isArray(paths) && paths.length === list.length && paths.every((path, i) =>
+            typeof path === "string" && path.split(/[\\/]/).pop() === list[i].name)) {
+            sourcePaths = paths;
+          }
+        } catch {
+          // Browsers and older WebViews can still upload the original files.
+        }
+      }
       let data;
       if (sourcePaths.every(Boolean)) {
         ({ data } = await API.post("/demo/open-local", { paths: sourcePaths }));
@@ -367,14 +384,26 @@ export function useDemoAnalysisWorkflows({
       t,
       "analysis",
     );
+    // Keep the original indices so retries and queued clips still refer to the
+    // same Demo. A cached match can be opened even if every new parse failed.
+    const ready = new Set();
+    demos.forEach((demo, index) => {
+      if (hasCompleteCachedDemoAnalysis(demo)) ready.add(index);
+    });
+    const reportFailures = () => {
+      if (!failures.length || !isCurrent()) return;
+      const firstReady = demos.findIndex((_, index) => ready.has(index));
+      if (firstReady >= 0 && !ready.has(currentMatchIndexRef.current)) {
+        setCurrentMatchIndex(firstReady);
+      }
+      setBatchLoadError({ open: true, failed: failures, mode: "analysis" });
+    };
     if (!specs.length) {
       setAnalysisInlineProgress({
         active: false,
-        text: failures.length ? t("app.autoParseNoUsable") : "",
+        text: failures.length && !ready.size ? t("app.autoParseNoUsable") : "",
       });
-      if (failures.length) {
-        setBatchLoadError({ open: true, failed: failures, mode: "analysis" });
-      }
+      reportFailures();
       return;
     }
 
@@ -416,6 +445,7 @@ export function useDemoAnalysisWorkflows({
       activeNames.delete(filename);
       done += 1;
       if (result?.ok) {
+        ready.add(spec.index);
         succeeded += 1;
       } else {
         failures.push({
@@ -438,10 +468,8 @@ export function useDemoAnalysisWorkflows({
             : t("app.autoParsePartial", { succeeded, failed: failures.length }),
       });
     });
-    if (isCurrent() && failures.length) {
-      setBatchLoadError({ open: true, failed: failures, mode: "analysis" });
-    }
-  }, [handleParseForIndex, setBatchLoadError, t]);
+    reportFailures();
+  }, [handleParseForIndex, setBatchLoadError, setCurrentMatchIndex, t]);
   autoParseLoadedDemosRef.current = autoParseLoadedDemos;
 
   const ensurePlayerAiReview = useCallback(async (playerName, matchIndex = currentMatchIndex) => {

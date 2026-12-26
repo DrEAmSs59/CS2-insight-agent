@@ -25,17 +25,15 @@ import PlayerLoadoutEditor, { isMusicSlot, loadoutCandidates, loadoutValue } fro
 import SkinReplacementPicker from "./SkinReplacementPicker.jsx";
 import { saveCustomSkinPlan, loadCustomSkinPlan } from "./saveCustomSkinPlan.js";
 import { readWorkshopSchemes, workshopSchemeSelectionCount, workshopSchemeSelectionForItem } from "../../cosmetics-workshop/workshopSchemeStorage.js";
-function sameCosmeticIdentity(item, replacement) {
-  if (!item || !replacement) return false;
-  const itemType = String(item?.type || "");
-  const replacementType = String(replacement?.type || "");
-  if (itemType && replacementType && itemType !== replacementType) return false;
-  const itemCatalog = Number(item?.catalog_id);
-  const replacementCatalog = Number(replacement?.catalog_id);
-  const catalogMatches = Number.isFinite(replacementCatalog) && replacementCatalog > 0 && Number.isFinite(itemCatalog) && itemCatalog > 0 && itemCatalog === replacementCatalog;
-  const definitionMatches = Number(item?.def_index) === Number(replacement?.def_index) && (Number(item?.paint_index) || 0) === (Number(replacement?.paint_index) || 0);
-  return catalogMatches || definitionMatches;
+function matchesAppliedItem(item, replacement) {
+  if (!slotKey(item).startsWith("id:") || item.type !== replacement.type) return false;
+  if (Number(item.def_index) !== Number(replacement.def_index)
+      || Number(item.paint_index || 0) !== Number(replacement.paint_index || 0)) return false;
+  // Match the server's float tolerance for cache materialization.
+  return Number(item.paint_seed || 0) === Number(replacement.paint_seed || 0)
+    && Math.abs(Number(item.paint_wear || 0) - Number(replacement.paint_wear || 0)) < 0.00001;
 }
+
 function planRowSlotKeys(row, inventory = []) {
   let key = String(row?.slot_key || "").trim();
   if (!key) return [];
@@ -49,33 +47,36 @@ function planRowSlotKeys(row, inventory = []) {
   const keys = [];
   if (scopedTeam) keys.push(key.toLowerCase());
   const originalTeams = Array.isArray(row?.original?.observed_teams) ? row.original.observed_teams : [];
-  const inventoryItem = inventory.find(item => slotKey(item) === baseKey);
-  const observed = originalTeams.length ? originalTeams : inventoryItem?.observed_teams || [];
+  const observed = (originalTeams.length || scopedTeam) ? originalTeams : inventory
+    .filter((item) => slotKey(item) === baseKey)
+    .flatMap((item) => item.observed_teams || []);
   const teams = [...new Set(observed.map(team => String(team || "").toLowerCase()))].filter(team => team === "t" || team === "ct");
   if (!scopedTeam) keys.push(...(teams.length ? teams.map(team => `${team}:${key}`) : [key]));
 
-  // Materialization may assign a synthetic item ID to a zero-ID weapon or to a
-  // side-scoped glove. After re-analysis that replacement has a different slot
-  // key from the persisted original. Alias the plan onto the uniquely observed
-  // replacement entity for the same side so cards keep rendering
-  // "demo original → replacement" instead of only the applied skin.
-  const replacement = row?.replacement;
-  if (replacement && typeof replacement === "object") {
-    const targetTeams = scopedTeam ? [scopedTeam] : teams;
-    for (const team of targetTeams) {
-      const candidates = inventory.filter(item => {
-        const observedTeams = (Array.isArray(item?.observed_teams) ? item.observed_teams : []).map(entry => String(entry || "").toLowerCase());
-        return observedTeams.includes(team) && sameCosmeticIdentity(item, replacement);
-      });
-      const exact = candidates.find(item => slotKey(item) === baseKey);
-      // Do not guess when two unrelated inventory entities have the same finish
-      // on one side. The persisted key remains available for an exact match.
-      const applied = exact || (candidates.length === 1 ? candidates[0] : null);
-      if (applied) keys.push(teamSlotKey(applied, team));
-    }
-  }
   return [...new Set(keys)];
 }
+
+// A re-analyzed cache may contain a synthetic item instead of the source.
+// Bind that card to the existing plan slot. Never create a second edit for it.
+function materializedSlotAliases(plan, inventory) {
+  const aliases = new Map();
+  for (const row of Array.isArray(plan?.items) ? plan.items : []) {
+    if (!row?.replacement) continue;
+    for (const key of planRowSlotKeys(row, inventory)) {
+      const team = key.match(/^(t|ct):/)?.[1];
+      if (!team || (key.startsWith(`${team}:id:`) && row.original?.type !== "glove")) continue;
+      const side = itemsForTeam(inventory, team);
+      if (side.some((item) => teamSlotKey(item, team) === key)) continue;
+      const candidates = side.filter((item) => matchesAppliedItem(item, row.replacement));
+      if (candidates.length !== 1) continue;
+      const visible = teamSlotKey(candidates[0], team);
+      // Two plans claiming one card are ambiguous. Keep both source slots.
+      aliases.set(visible, aliases.has(visible) ? null : key);
+    }
+  }
+  return aliases;
+}
+
 function replacementsFromPlan(plan, inventory = []) {
   const items = Array.isArray(plan?.items) ? plan.items : [];
   if (!items.length) return null;
@@ -119,6 +120,7 @@ function cosmeticPreview(item, replacement) {
     paint_index: Number.isFinite(Number(replacement.paint_index)) ? Number(replacement.paint_index) : item?.paint_index,
     is_placeholder: false,
     is_base: false,
+    catalog_exact: replacement.catalog_exact ?? (Number(replacement.catalog_id) > 0),
     finish_known: replacement.finish_known !== false
   };
 }
@@ -161,6 +163,7 @@ function snapshotOriginalItem(item, team = null) {
     // plans unable to distinguish "the original had no tag" from "unknown".
     custom_name: originalCosmeticName(item),
     finish_known: item?.finish_known,
+    catalog_exact: item?.catalog_exact,
     is_base: item?.is_base,
     is_placeholder: item?.is_placeholder,
     catalog_id: item?.catalog_id,
@@ -170,7 +173,7 @@ function snapshotOriginalItem(item, team = null) {
     observed_teams: scopedTeam === "t" || scopedTeam === "ct" ? [scopedTeam] : Array.isArray(item?.observed_teams) ? [...item.observed_teams] : item?.observed_teams
   };
 }
-function workshopSchemeDraft(plan, teamItems, originalBySlot) {
+function workshopSchemeDraft(plan, teamItems, originalBySlot, slotAliases) {
   const replacements = {};
   const originals = {
     ...(originalBySlot || {})
@@ -180,7 +183,7 @@ function workshopSchemeDraft(plan, teamItems, originalBySlot) {
       if (!isCustomizable(item)) continue;
       const replacement = workshopSchemeSelectionForItem(plan, team, item);
       if (!replacement) continue;
-      const key = teamSlotKey(item, team);
+      const key = teamSlotKey(item, team, slotAliases);
       replacements[key] = replacement;
       if (!originals[key]) originals[key] = snapshotOriginalItem(item, team);
     }
@@ -274,8 +277,10 @@ function displayName(item, locale) {
 function rewriteOperationRows(replacements, originals, inventory, locale) {
   return Object.entries(replacements || {}).flatMap(([key, replacement]) => {
     if (!replacement || typeof replacement !== "object") return [];
+    const team = key.match(/^(t|ct):/i)?.[1]?.toLowerCase();
     const baseKey = String(key).replace(/^(?:t|ct):/i, "");
-    const inventoryItem = (inventory || []).find(item => slotKey(item) === baseKey) || null;
+    const candidates = team ? itemsForTeam(inventory, team) : (inventory || []);
+    const inventoryItem = candidates.find((item) => slotKey(item) === baseKey);
     const original = originals?.[key] || originals?.[baseKey] || inventoryItem;
     const target = replacement.restore ? original : replacement;
     const from = formatCraftPipeName(original || inventoryItem, locale) || displayName(original || inventoryItem, locale);
@@ -409,14 +414,21 @@ function enrichSaveResultRows(rows, inventoryRows, replacements) {
   return (Array.isArray(rows) ? rows : []).map(row => {
     const slot = String(row?.slot_key || "").trim();
     const itemId = String(row?.item_id64 || "").trim();
-    let original = slot && bySlot.get(slot) || itemId && itemId !== "0" && byItemId.get(itemId) || null;
+    const team = slot.match(/^(t|ct):/i)?.[1]?.toLowerCase() || String(row?.team || "").toLowerCase();
+    const scopedSlot = (team === "ct" || team === "t") && itemId && itemId !== "0" ? `${team}:id:${itemId}` : "";
+    let original = bySlot.get(scopedSlot) || bySlot.get(slot) || byItemId.get(itemId) || null;
     if (!original && itemId === "0") {
       const def = Number(row?.definition_index);
       if (Number.isFinite(def) && def > 0) {
         original = (inventoryRows || []).find(item => Number(item?.def_index) === def) || null;
       }
     }
-    const replacement = slot && replacements?.[slot] || original && replacements?.[teamSlotKey(original, "ct")] || original && replacements?.[teamSlotKey(original, "t")] || original && replacements?.[slotKey(original)] || null;
+    const replacement = replacements?.[scopedSlot] || replacements?.[slot]
+      || (original && replacements?.[teamSlotKey(original, team)])
+      || (original && !team && replacements?.[teamSlotKey(original, "ct")])
+      || (original && !team && replacements?.[teamSlotKey(original, "t")])
+      || (original && replacements?.[slotKey(original)])
+      || null;
     return {
       ...row,
       original_name_zh: row?.original_name_zh || original?.name_zh || "",
@@ -627,6 +639,7 @@ function CosmeticsTeamRow({
   customMode,
   localReplacements,
   originalBySlot,
+  slotAliases,
   onOpen,
   onHoverStart,
   onHoverEnd,
@@ -645,13 +658,13 @@ function CosmeticsTeamRow({
         </div> : null}
       {items.length || loadoutEditor ? <div className="grid grid-cols-2 items-start gap-x-3 gap-y-5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
           {sortCosmeticsForRow(items, locale, item => {
-        const key = teamSlotKey(item, teamKey);
+        const key = teamSlotKey(item, teamKey, slotAliases);
         const replacement = localReplacements?.[key];
         const snapshot = originalBySlot?.[key];
         const originalItem = restoreOriginalVisual(item, snapshot);
         return replacement ? cosmeticPreview(originalItem, replacement) : originalItem;
       }).map((item, index) => {
-        const key = teamSlotKey(item, teamKey);
+        const key = teamSlotKey(item, teamKey, slotAliases);
         const replacement = localReplacements?.[key] || null;
         const snapshot = originalBySlot?.[key] || null;
         const originalItem = restoreOriginalVisual(item, snapshot);
@@ -724,11 +737,11 @@ function HoverDetails({
       <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11px]">
         <span className="text-cs2-text-muted">{t("analysis.cosmetics.type")}</span>
         <span className="text-right font-semibold text-cs2-text-secondary">{t(`analysis.cosmetics.type.${item?.type || "unknown"}`)}</span>
-        {finishKnown && Number(item?.paint_index) > 0 ? <><span className="text-cs2-text-muted">{t("analysis.cosmetics.paintIndex")}</span><span className="text-right font-mono font-semibold text-cs2-text-secondary">{Number(item.paint_index)}</span></> : null}
+        {Number(item?.paint_index) > 0 ? <><span className="text-cs2-text-muted">{t("analysis.cosmetics.paintIndex")}</span><span className="text-right font-mono font-semibold text-cs2-text-secondary">{Number(item.paint_index)}</span></> : null}
         {seed !== null ? <><span className="text-cs2-text-muted">{t("analysis.cosmetics.seed")}</span><span className="text-right font-mono font-semibold text-cs2-text-secondary">{Math.trunc(seed)}</span></> : null}
         {assetId ? <><span className="text-cs2-text-muted">{t("analysis.cosmetics.assetId")}</span><span className="truncate text-right font-mono font-semibold text-cs2-text-secondary">{assetId}</span></> : null}
       </div>
-      {!finishKnown ? <div className="mt-2 rounded-md bg-cs2-amber-surface px-2 py-1.5 text-[11px] leading-relaxed text-cs2-amber-on-surface">{t("analysis.cosmetics.finishUnavailable")}</div> : null}
+      {!finishKnown ? <div className="mt-2 rounded-md bg-cs2-amber-surface px-2 py-1.5 text-[11px] leading-relaxed text-cs2-amber-on-surface">{t(Number(item.paint_index) > 0 ? "analysis.cosmetics.finishUnlisted" : "analysis.cosmetics.finishUnavailable")}</div> : null}
       {wear !== null ? <div className="mt-2 border-t border-cs2-border pt-2">
           <div className="flex items-center justify-between text-[11px]"><span className="text-cs2-text-muted">{t("analysis.cosmetics.exterior")}</span><span className="font-semibold text-cs2-text-secondary">{t(`analysis.cosmetics.exterior.${exteriorKey(wear)}`)}</span></div>
           <WearBar wear={wear} wearMin={item?.wear_min} wearMax={item?.wear_max} compact />
@@ -812,11 +825,11 @@ function ItemDetail({
           <DetailRow label={t("analysis.cosmetics.observedTeams")}>{observed.length ? observed.map(team => team.toUpperCase()).join(" + ") : t("analysis.cosmetics.notObserved")}</DetailRow>
           <DetailRow label={t("analysis.cosmetics.compatibleTeams")}>{compatible.length ? compatible.map(team => team.toUpperCase()).join(" + ") : t("analysis.cosmetics.notApplicable")}</DetailRow>
           <DetailRow label={t("analysis.cosmetics.definitionIndex")}>{Number(item?.def_index)}</DetailRow>
-          {finishKnown && Number(item?.paint_index) > 0 ? <DetailRow label={t("analysis.cosmetics.paintIndex")}>{Number(item.paint_index)}</DetailRow> : null}
+          {Number(item?.paint_index) > 0 ? <DetailRow label={t("analysis.cosmetics.paintIndex")}>{Number(item.paint_index)}</DetailRow> : null}
           {seed !== null ? <DetailRow label={t("analysis.cosmetics.seed")}>{Math.trunc(seed)}</DetailRow> : null}
           <DetailRow label={t("analysis.cosmetics.assetId")}><span className="font-mono">{item?.item_id}</span></DetailRow>
         </dl>
-        {!finishKnown ? <div className="mt-3 rounded-lg bg-cs2-amber-surface px-3 py-2 text-xs leading-relaxed text-cs2-amber-on-surface">{t("analysis.cosmetics.finishUnavailable")}</div> : null}
+        {!finishKnown ? <div className="mt-3 rounded-lg bg-cs2-amber-surface px-3 py-2 text-xs leading-relaxed text-cs2-amber-on-surface">{t(Number(item.paint_index) > 0 ? "analysis.cosmetics.finishUnlisted" : "analysis.cosmetics.finishUnavailable")}</div> : null}
         <WearBar wear={wear} wearMin={item?.wear_min} wearMax={item?.wear_max} />
         {description ? <p className="mt-4 whitespace-pre-line border-t border-cs2-border pt-4 text-[11px] leading-relaxed text-cs2-text-secondary">{description}</p> : null}
         {inspectFeedback ? <div role={inspectFeedback.tone === "error" ? "alert" : "status"} className={`mt-4 flex items-center gap-2 rounded-lg px-3 py-2 text-xs ${inspectFeedback.tone === "error" ? "bg-cs2-rose-surface text-cs2-rose-on-surface" : "bg-cs2-emerald-surface text-cs2-emerald-on-surface"}`}>
@@ -867,6 +880,7 @@ export default function CosmeticsView({
   const [playerLoadout, setPlayerLoadout] = useState({});
   const [savedLoadout, setSavedLoadout] = useState({});
   const [loadoutOriginals, setLoadoutOriginals] = useState({});
+  const [slotAliases, setSlotAliases] = useState(null);
   const [originalBySlot, setOriginalBySlot] = useState({});
   const [savedOriginals, setSavedOriginals] = useState({});
   const [pickerItem, setPickerItem] = useState(null);
@@ -935,6 +949,7 @@ export default function CosmeticsView({
     setLoadoutOriginals({});
     setOriginalBySlot({});
     setSavedOriginals({});
+    setSlotAliases(null);
     setPickerItem(null);
     setPickerTeam(null);
     setSaving(false);
@@ -959,8 +974,16 @@ export default function CosmeticsView({
           steamid
         });
         if (cancelled) return;
+        const aliases = materializedSlotAliases(data?.plan, inventory);
+        setSlotAliases(aliases);
         const seeded = replacementsFromPlan(data?.plan, inventory);
         const originals = originalsFromPlan(data?.plan, inventory);
+        // Older plans could persist both the source and its cache-only alias.
+        for (const [visible, source] of aliases) {
+          if (!source || !seeded?.[source]) continue;
+          delete seeded[visible];
+          delete originals[visible];
+        }
         setSavedReplacements(seeded || {});
         setPlayerLoadout(data?.plan?.player_loadout || {});
         setSavedLoadout(data?.plan?.player_loadout || {});
@@ -1086,10 +1109,10 @@ export default function CosmeticsView({
   };
   const pickerPreview = useMemo(() => {
     if (!pickerItem) return null;
-    const key = teamSlotKey(pickerItem, pickerTeam);
+    const key = teamSlotKey(pickerItem, pickerTeam, slotAliases);
     const original = restoreOriginalVisual(pickerItem, originalBySlot[key]);
     return localReplacements[key] ? cosmeticPreview(original, localReplacements[key]) : original;
-  }, [pickerItem, pickerTeam, originalBySlot, localReplacements]);
+  }, [pickerItem, pickerTeam, slotAliases, originalBySlot, localReplacements]);
   const cancelCustomize = () => {
     setPlayerLoadout({
       ...savedLoadout
@@ -1105,12 +1128,12 @@ export default function CosmeticsView({
   };
   const confirmReplacement = replacement => {
     if (!pickerItem) return;
-    const key = teamSlotKey(pickerItem, pickerTeam);
+    const key = teamSlotKey(pickerItem, pickerTeam, slotAliases);
     setOriginalBySlot(prev => {
       if (prev[key]) return prev;
-      // Row map may already show the preview skin; prefer the live inventory row.
-      const baseKey = slotKey(pickerItem);
-      const evidence = inventory.find(row => slotKey(row) === baseKey) || pickerItem;
+      // openCard passes the selected side's inventory row separately from its
+      // preview. Looking it up by item ID alone can pick the other side's knife.
+      const evidence = pickerItem;
       const pending = localReplacements[key];
       if (pending && !pending.restore) {
         const paintMatches = Number(evidence?.paint_index) === Number(pending.paint_index) && Number(evidence?.def_index) === Number(pending.def_index);
@@ -1262,7 +1285,7 @@ export default function CosmeticsView({
     const draft = workshopSchemeDraft(plan, {
       ct: ctItems,
       t: tItems
-    }, originalBySlot);
+    }, originalBySlot, slotAliases);
     if (!Object.keys(draft.replacements).length) {
       setNotice({
         tone: "error",
@@ -1363,6 +1386,7 @@ export default function CosmeticsView({
             customMode={!browseMode}
             localReplacements={localReplacements}
             originalBySlot={originalBySlot}
+            slotAliases={slotAliases}
             onOpen={openCard}
             onHoverStart={openHover}
             onHoverEnd={() => setHoverCard(null)}
@@ -1400,7 +1424,7 @@ export default function CosmeticsView({
 
       {null}
 
-      <SkinReplacementPicker open={Boolean(pickerItem)} sourceItem={pickerPreview} originalItem={pickerItem ? restoreOriginalVisual(pickerItem, originalBySlot[teamSlotKey(pickerItem, pickerTeam)]) : null} initialReplacement={pickerItem ? localReplacements[teamSlotKey(pickerItem, pickerTeam)] : null} locale={locale} onlineAssetsEnabled={onlineAssetsEnabled} inspectBusy={inspectBusy} inspectFeedback={inspectFeedback} onClose={() => {
+      <SkinReplacementPicker open={Boolean(pickerItem)} sourceItem={pickerPreview} originalItem={pickerItem ? restoreOriginalVisual(pickerItem, originalBySlot[teamSlotKey(pickerItem, pickerTeam, slotAliases)]) : null} initialReplacement={pickerItem ? localReplacements[teamSlotKey(pickerItem, pickerTeam, slotAliases)] : null} locale={locale} onlineAssetsEnabled={onlineAssetsEnabled} inspectBusy={inspectBusy} inspectFeedback={inspectFeedback} onClose={() => {
         setPickerItem(null);
         setPickerTeam(null);
         setInspectFeedback(null);

@@ -42,6 +42,29 @@ describe("useDemoPlaybackDialog restoration monitor", () => {
     API.post.mockReset();
   });
 
+  it("hides the radar for one launch and resets the preview for the next demo", async () => {
+    getDemoPlaybackPreflight.mockResolvedValue({ cs2_path_configured: true });
+    playDemoInCs2.mockResolvedValue({ ok: true });
+    render(<Harness />);
+    const open = screen.getByRole("button", { name: "open" });
+    fireEvent.click(open);
+    const radar = await screen.findByRole("switch", { name: "显示雷达" });
+    expect(radar.checked).toBe(true);
+    expect(screen.getByTestId("advanced-preview-radar")).toBeTruthy();
+    fireEvent.click(radar);
+    expect(screen.queryByTestId("advanced-preview-radar")).toBeNull();
+    expect(screen.getByText("雷达关")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("demo-play-advanced-option"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(playDemoInCs2.mock.calls[0][0].advancedPlayback.radar_mode).toBe(-1);
+    fireEvent.click(open);
+    expect((await screen.findByRole("switch", { name: "显示雷达" })).checked).toBe(true);
+    fireEvent.click(screen.getByTestId("demo-play-advanced-option"));
+    await waitFor(() => expect(playDemoInCs2).toHaveBeenCalledTimes(2));
+    expect(playDemoInCs2.mock.calls[1][0].advancedPlayback.radar_mode).toBe(0);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
   it("shows the player-alias entry and launches without aliases unless enabled", async () => {
     getDemoPlaybackPreflight.mockResolvedValue({ cs2_path_configured: true });
     playDemoInCs2.mockResolvedValue({ ok: true });

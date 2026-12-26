@@ -1,3 +1,4 @@
+import { useMapFxSkybox } from "./MapFxStatus.jsx";
 import { useMemo } from "react";
 import { useT } from "../i18n/useT.js";
 import { SelectInput, SettingsRow } from "../pages/settings/SettingsControls.jsx";
@@ -23,6 +24,7 @@ export default function RecordingSkyboxControl({
   resourcesError = "",
 }) {
   const t = useT();
+  const mapFxSkybox = useMapFxSkybox(onRecordingSkyboxChange);
   const catalogBuiltinSkyboxOptions = useMemo(
     () => sortBuiltinRecordingSkyboxes(
       resources.filter((item) => item.source === "builtin" && item.available),
@@ -78,14 +80,14 @@ export default function RecordingSkyboxControl({
         ariaLabel={t("record.skyboxSelectLabel")}
         value={effectiveSkyboxId}
         disabled={checkboxDisabled}
-        onChange={onRecordingSkyboxChange}
+        onChange={mapFxSkybox.select}
       >
         <option value={DEFAULT_RECORDING_SKYBOX}>
           {t(nightStormSelected ? "record.skyboxNightStormDefault" : snowSelected ? "record.skyboxSnowDefault" : rainSelected ? "record.skyboxRainDefault" : "record.skyboxDefault")}
         </option>
         <optgroup label={t("record.skyboxSolidColorOptions")}>
           {solidColor.map((item) => (
-            <option key={item.id} value={item.id}>
+            <option key={item.id} value={item.id} disabled={mapFxSkybox.locked || item.available === false}>
               {recordingSkyboxDisplayName(item.id, item.display_name, t)}
             </option>
           ))}

@@ -4,7 +4,9 @@ import logging
 from pathlib import Path
 from types import SimpleNamespace
 
-from ..demo_player_entities import live_player_entities, network_entity_index
+from ..demo_player_entities import (
+    check_renamed_player, live_player_entities, network_entity_index, renamed_player_accounts,
+)
 from .models import RecordingPlan, RecordingSegment
 from .demo_body_timeline import read_takeover_entities, takeover_timeline
 
@@ -47,6 +49,17 @@ def resolve_obs_targets(demo_path: str, targets: list[dict], *, parser=None, tak
     by_tick = defaultdict(list)
     for i, tick in enumerate(columns.get("tick", [])):
         by_tick[int(tick)].append({key: values[i] for key, values in columns.items()})
+
+    # Old saved highlights may contain just the warmup nickname. Never
+    # replace a supplied account, even if somebody else now uses that name.
+    aliases = renamed_player_accounts(parser, (t["name"] for t in targets if not t["steamid64"]))
+    if aliases:
+        targets = [dict(t) for t in targets]
+        for target in targets:
+            steamid = aliases.get(str(target["name"] or "").strip().casefold())
+            if steamid and not target["steamid64"]:
+                check_renamed_player(by_tick[target["start_tick"]], target["name"], steamid)
+                target["steamid64"] = steamid
 
     # OBS retains its own death/observer behavior. A BOT takeover requires the
     # separate verified body timeline; do not silently treat it as a normal cut.
@@ -146,7 +159,8 @@ def resolve_obs_targets(demo_path: str, targets: list[dict], *, parser=None, tak
             raise ValueError(f"OBS 玩家 {label} 缺少可供 GSI 核验的 SteamID，无法确认录制视角。")
         # If the player is absent/dead in preroll, or reconnects into a different
         # controller, prepare at the verified start instead of selecting a neighbor.
-        actual_seek = seek_tick if start_tick == target["start_tick"] and seek and seek[0] == start[0] else start_tick
+        same_body = seek == start and str(seek_row.get("steamid") or "") == steamid
+        actual_seek = seek_tick if start_tick == target["start_tick"] and same_body else start_tick
         resolved.append({"slot": start[0], "pawn": start[1],
                          "steamid64": steamid, "start_tick": start_tick, "seek_tick": actual_seek})
     return resolved

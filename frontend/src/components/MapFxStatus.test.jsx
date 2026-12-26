@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import API from "../api/api.js";
 import { useLocaleStore } from "../i18n/localeStore.js";
+import RecordingSkyboxControl from "./RecordingSkyboxControl.jsx";
 import MapAppearanceControls from "./MapAppearanceControls.jsx";
 import MapFxStatus, { MapFxProvider } from "./MapFxStatus.jsx";
 
@@ -24,15 +25,71 @@ describe("Workshop pack detection", () => {
     useLocaleStore.getState().hydrate("zh");
   });
 
-  it.each([false, true])("edits an old recipe with the installed pack (layered=%s)", async layered => {
-    API.get.mockResolvedValue({ data: { status: "ready", scene_layers: layered } });
-    const onWeatherChange = vi.fn();
+  it.each([
+    { status: "missing" }, { status: "update", scene_layers: true },
+    { status: "ready", scene_layers: false }, { status: "unrecognized" },
+    { status: "incomplete" }, { status: "failed", previous_ready: true },
+    { status: "invalid_path" }, { status: "error" },
+  ])("locks both editors and only pack-dependent skyboxes for %j", async data => {
+    API.get.mockResolvedValue({ data });
+    const weather = vi.fn(), finish = vi.fn(), sky = vi.fn();
+    const props = { weather: "fx2.night_storm.dry.000", material: "waxed_reflection", skybox: "chroma_blue",
+      onMaterialChange: finish, onWeatherChange: weather, onSkyboxChange: sky };
+    const resources = ["chroma_blue", "chroma_green", "cartoon1"].map(id => ({ id, available: true, source: "builtin" }));
+    render(<><MapFxStatus /><MapAppearanceControls {...props} /><MapAppearanceControls {...props} visual />
+      <RecordingSkyboxControl resources={resources} onRecordingSkyboxChange={sky} /></>);
+    await screen.findByText("场景特效和蓝绿幕暂不可用");
+    if (data.scene_layers === false) expect(screen.getByRole("button", { name: "更新资源包" })).toBeTruthy();
+    const fields = document.querySelectorAll(".mapfx-fields select, .mapfx-strip button");
+    expect(fields.length).toBe(24);
+    expect([...fields].every(field => field.disabled)).toBe(true);
+    fireEvent.change(fields[0], { target: { value: "rain" } });
+    fireEvent.click(fields[6]);
+    const select = document.querySelector('option[value="chroma_blue"]').closest("select");
+    for (const opt of select.options) expect(opt.disabled).toBe(opt.value.startsWith("chroma_"));
+    fireEvent.change(select, { target: { value: "chroma_green" } });
+    expect(sky).not.toHaveBeenCalled();
+    fireEvent.change(select, { target: { value: "cartoon1" } });
+    expect(sky).toHaveBeenCalledWith("cartoon1");
+    expect(weather).not.toHaveBeenCalled();
+    expect(finish).not.toHaveBeenCalled();
+    fireEvent.click(screen.getAllByRole("button", { name: "恢复原版" })[0]);
+    for (const callback of [weather, finish, sky]) expect(callback).toHaveBeenLastCalledWith("default");
+  });
+
+  it("unlocks after installation and relocks on version change without overwriting settings", async () => {
+    API.get.mockResolvedValueOnce({ data: { status: "missing" } })
+      .mockResolvedValueOnce({ data: { status: "ready", scene_layers: true } })
+      .mockResolvedValueOnce({ data: { status: "update", scene_layers: true } });
+    const weather = vi.fn(), sky = vi.fn();
     render(<><MapFxStatus /><MapAppearanceControls weather="fx2.rain.wet.000" material="default"
-      onWeatherChange={onWeatherChange} /></>);
-    await screen.findByText("MapFX 工坊资源包已安装");
-    expect(!!screen.queryByText(/自由组合需更新工坊资源包/)).toBe(!layered);
-    fireEvent.change(screen.getByRole("combobox", { name: "降雨" }), { target: { value: "1" } });
-    expect(onWeatherChange).toHaveBeenCalledWith(layered ? "fx2.rain.wet.100" : "rain");
+      skybox="cartoon1" onSkyboxChange={sky} onWeatherChange={weather} /></>);
+    const rain = screen.getByRole("combobox", { name: "降雨" });
+    expect(rain.disabled).toBe(true);
+    await screen.findByText("未检测到本地 MapFX 工坊资源包");
+    fireEvent.click(screen.getByRole("button", { name: "恢复原版" }));
+    expect(sky).not.toHaveBeenCalled();
+    weather.mockClear();
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    expect(rain.disabled).toBe(false);
+    fireEvent.change(rain, { target: { value: "1" } });
+    expect(weather).toHaveBeenCalledWith("fx2.rain.wet.100");
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    expect(rain.disabled).toBe(true);
+    expect(weather).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a known outdated pack locked offline but permits a replacement with scene layers", async () => {
+    API.get.mockResolvedValueOnce({ data: { status: "update", manifest: "101", scene_layers: true } })
+      .mockResolvedValueOnce({ data: { status: "ready", offline: true, manifest: "101", scene_layers: true } })
+      .mockResolvedValueOnce({ data: { status: "ready", offline: true, manifest: "102", scene_layers: true } });
+    render(<><MapFxStatus /><MapAppearanceControls weather="default" material="default" onWeatherChange={vi.fn()} /></>);
+    const light = screen.getByRole("combobox", { name: "环境光照" });
+    await screen.findByText("工坊资源包有更新");
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    expect(light.disabled).toBe(true);
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    expect(light.disabled).toBe(false);
   });
 
   it("reports the local files without guessing subscription state, then rechecks on focus", async () => {

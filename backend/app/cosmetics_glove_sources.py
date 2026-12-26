@@ -6,7 +6,7 @@ from functools import lru_cache
 import logging
 from pathlib import Path
 
-from .cosmetics_skin_plan import CosmeticsSkinPlanError, build_batch_from_plan_json
+from .cosmetics_skin_plan import CosmeticsSkinPlanError, build_batch_from_plan_json, slot_key
 
 logger = logging.getLogger(__name__)
 
@@ -60,6 +60,7 @@ def canonical_glove_batch(batch, plan, sources):
     if sources is None or not has_glove_entries(plan):
         return batch, plan
     result, display = deepcopy(batch), deepcopy(plan)
+    seen = set()
     for entry in display["items"]:
         original = entry.get("original", {})
         if original.get("type") != "glove":
@@ -74,9 +75,20 @@ def canonical_glove_batch(batch, plan, sources):
         if not sources and str(original.get("item_id") or "0") == "0":
             continue  # Existing stock-glove materialization still requires native Pawn ownership.
         source = _source(original, side, sources)
-        for row in matching:
-            row["item_id64"] = str(source.get("item_id") or "0")
-            row["definition_index"] = int(source["def_index"])
+        # Multiple unmatched aliases must never issue competing rules for
+        # one Pawn. A proven alias was already folded into its saved slot.
+        identity = (side, slot_key(source))
+        if identity in seen or len(matching) != 1:
+            raise CosmeticsSkinPlanError("Ambiguous glove aliases for this player and side")
+        seen.add(identity)
+        row = matching[0]
+        target_def = row.get("replacement_definition_index", row["definition_index"])
+        row["item_id64"] = str(source.get("item_id") or "0")
+        row["definition_index"] = int(source["def_index"])
+        if target_def == row["definition_index"]:
+            row.pop("replacement_definition_index", None)
+        else:
+            row["replacement_definition_index"] = target_def
         entry["original"] = source
     return result, display
 
@@ -93,8 +105,7 @@ def replay_glove_plan(plan, inventory, sources):
         if not sources and str(original.get("item_id") or "0") == "0":
             continue
         source = _source(original, side, sources)
-        identity = source.get("item_id")
-        base = f"id:{identity}" if identity else f"def:{source['def_index']}"
+        base = slot_key(source)
         entry["slot_key"] = f"{side}:{base}" if side in {"ct", "t"} else base
         entry["original"] = source
     rows = [row for row in inventory if row.get("type") != "glove"] + list(sources)

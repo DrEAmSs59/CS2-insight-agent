@@ -39,7 +39,7 @@ def test_real_template_receives_obs_tracking_only_when_requested(template):
     assert b'":body:"' in script
     assert b'"tick":1100,"slot":11,"pawn":1625' in script
     assert b"nativeRecordingTargets" not in script
-    # Advanced playback/data-only injection and ordinary OBS remain unchanged.
+    # Advanced playback/data-only injection stays independent of OBS.
     plain = read_inline_vpk(inject_voice_payload(original, b"[]"))[VOICE_SCRIPT_PATH]
     assert b"obsObserverTargets" not in plain
 
@@ -60,10 +60,10 @@ def test_hlae_or_changed_templates_cannot_silently_accept_obs_adapter():
         compose_obs_observer(source.replace('if (recordingControlPhase === "seek")', 'if (false)'), control())
 
 
-def test_javascript_controller_seeks_verifies_body_follows_takeover_and_fails_closed(tmp_path):
+def _run_controller(tmp_path, payload, scenario):
     node = shutil.which("node")
     assert node, "Node is required to exercise the Panorama state machine"
-    source = compose_obs_observer(compose_recording_controller((ROOT / "pov/voice_hud_injection.js").read_text(encoding="utf-8")), control())
+    source = compose_obs_observer(compose_recording_controller((ROOT / "pov/voice_hud_injection.js").read_text(encoding="utf-8")), payload)
     source = source[source.index("    let recordingControlIndex = 0;"):source.index("    if (recordingControl) $.Schedule")]
     harness = r'''
 const assert = require("node:assert/strict");
@@ -84,10 +84,20 @@ const controller = {
 const GameInterfaceAPI = {ConsoleCommand: line => commands.push(line)};
 const $ = {Msg: line => { logs.push(line); if (line.includes("failure")) failures.push(line); }, Schedule: () => {}};
 const sameXuid = (a,b) => a === b;
-const currentPovXuid = () => "0"; // Real BOT view does not report the human's ID.
+let currentAccount = "0";
+const currentPovXuid = () => currentAccount;
 ''' + source + r'''
 recordingControlNowMs = () => now;
 const step = () => { now += 20; recordingControlTickInner(); };
+''' + scenario
+    path = tmp_path / "obs-controller.cjs"
+    path.write_text(harness, encoding="utf-8")
+    run = subprocess.run([node, str(path)], capture_output=True, text=True, timeout=30)
+    assert run.returncode == 0, run.stdout + run.stderr
+
+
+def test_javascript_controller_seeks_verifies_body_follows_takeover_and_fails_closed(tmp_path):
+    _run_controller(tmp_path, control(), r'''
 step(); // BOOT
 assert.equal(controller.style.opacity, "0");
 step(); // Seek to verified alive cut, not the prior dead scene.
@@ -137,8 +147,54 @@ assert(obsObserverReady(state, operation));
 assert(!obsObserverReady({...state, nObserverMode: 3}, operation));
 assert(!obsObserverReady({...state, nSpectatingPlayerId: 2819}, operation));
 console.log("OBS observer state machine passed");
-'''
-    path = tmp_path / "obs-controller.cjs"
-    path.write_text(harness, encoding="utf-8")
-    run = subprocess.run([node, str(path)], capture_output=True, text=True, timeout=30)
-    assert run.returncode == 0, run.stdout + run.stderr
+''')
+
+
+def test_ordinary_player_joins_late_and_renames_before_pistol_round(tmp_path):
+    payload = control()
+    segment = payload["segments"][0]
+    del segment["obs_body_timeline"]
+    segment["obs_start_pawn"] = 2819
+    _run_controller(tmp_path, payload, r"""
+step(); step();
+assert.deepEqual(seeks, [1000]);
+assert(!commands.some(c => c.startsWith("spec_player")));
+step();
+assert(commands.includes("spec_player 11"));
+currentAccount = operation.targetXuid;
+step(); // Correct account but stale body from warmup.
+assert.equal(recordingControlPhase, "target");
+currentAccount = "76561198370760327";
+state.nSpectatingPlayerId = 2819;
+step(); // Reused pawn, wrong account.
+assert.equal(recordingControlPhase, "target");
+now += 3100; step();
+assert.deepEqual(seeks, [1000, 1000]); // One bounded retry.
+step(); now += 3100; step();
+assert.equal(seeks.length, 2);
+currentAccount = operation.targetXuid;
+state.nSpectatingPlayerId = 2819;
+state.nObserverMode = 3; step();
+assert.equal(recordingControlPhase, "target");
+state.nObserverMode = 2; step(); step(); step();
+state.nSpectatingPlayerId = 2819;
+for (let i = 0; i < 7; i++) step();
+assert.equal(recordingControlPhase, "ready");
+assert(logs.includes("CS2I_RC:obs_test:READY:op0:1000:76561198370760326:body:2819:2"));
+state.nSpectatingPlayerId = 77; step();
+assert.equal(recordingControlPhase, "failed");
+assert(failures.some(line => line.includes("obs_ready_body_changed")));
+""")
+
+
+def test_ordinary_observer_never_starts_with_missing_target(tmp_path):
+    payload = control()
+    segment = payload["segments"][0]
+    del segment["obs_body_timeline"]
+    segment["obs_start_pawn"] = 2819
+    _run_controller(tmp_path, payload, r"""
+step(); step(); step();
+now += 12001; step();
+assert.equal(recordingControlPhase, "failed");
+assert(!logs.some(line => line.includes(":READY:")));
+""")

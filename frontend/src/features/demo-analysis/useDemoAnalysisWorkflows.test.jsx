@@ -3,6 +3,8 @@ import { useState } from "react";
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import API from "../../api/api";
+import { desktopBridge } from "../../desktop/desktopBridge";
+vi.mock("../../desktop/desktopBridge", () => ({ desktopBridge: { resolveDroppedFilePaths: vi.fn() } }));
 import { useDemoAnalysisWorkflows } from "./useDemoAnalysisWorkflows";
 import { DEMO_ANALYSIS_WORKSPACE_ALGORITHM_VERSION as version } from "./state/analysisCache";
 vi.mock("../../api/api", () => ({ default: { post: vi.fn(), get: vi.fn() } }));
@@ -115,3 +117,51 @@ it("ignores errors from requests invalidated by reset", async () => {
   expect(result.current.progress).toBe("");
   expect(result.current.parsingByIndex).toEqual({});
 });
+
+it.each(["local", "incomplete", "unavailable", "reordered"])(
+  "finishes fast dropped Demo batches and opens a usable match after a failure (%s)",
+  async (mode) => {
+    const uploads = [1, 2, 3].map(id => ({
+      id, filename: id + ".dem", path: id + ".dem", players: [{ name: "same" }],
+    }));
+    const files = uploads.map(d => new File(["demo"], d.filename));
+    const paths = uploads.map(d => "D:\\demos\\" + d.filename);
+    const resolve = desktopBridge.resolveDroppedFilePaths;
+    if (mode === "unavailable") resolve.mockRejectedValueOnce(new Error("unsupported"));
+    else resolve.mockResolvedValueOnce(mode === "local" ? paths
+      : mode === "incomplete" ? paths.slice(1) : [...paths].reverse());
+    API.post.mockImplementation(async (url) => {
+      if (url.endsWith("/1/analyze")) throw new Error("failed");
+      if (url.endsWith("/analyze")) return { data: { players: { same: player(url) } } };
+      return { data: { uploads } };
+    });
+    const warn = vi.fn();
+    const { result } = renderHook(() => {
+      const [demos, setUploadedDemos] = useState(null);
+      const [parsed, setParsedMatches] = useState(null);
+      const [currentMatchIndex, setCurrentMatchIndex] = useState(0);
+      const flow = useDemoAnalysisWorkflows({
+        t, uploadedDemos: demos, setUploadedDemos, parsedMatches: parsed, setParsedMatches,
+        currentMatchIndex, setCurrentMatchIndex, selectedPlayers: {}, setSelectedPlayers: vi.fn(),
+        setActivePlayerTabs: vi.fn(), navigate: vi.fn(), setLibraryDemoIdsByIndex: vi.fn(),
+        freezeToDeathRoundsByMatch: {}, setFreezeToDeathRoundsByMatch: vi.fn(),
+        libraryDemoIdsByIndex: {}, setProgressText: vi.fn(), setSelectedClientClipUids: vi.fn(),
+        autoParseLoadedDemosRef: { current: null }, setBatchLoadError: warn,
+      });
+      return { ...flow, currentMatchIndex, parsed };
+    });
+    await act(async () => { await result.current.handleUpload(files); });
+    expect(resolve).toHaveBeenCalledWith(files);
+    if (mode === "local") expect(API.post).toHaveBeenCalledWith("/demo/open-local", { paths });
+    else {
+      const [url, form] = API.post.mock.calls[0];
+      expect(url).toBe("/demo/upload-multiple");
+      expect(form.getAll("files")).toEqual(files);
+    }
+    expect(result.current.parsing).toBe(false);
+    expect(Object.values(result.current.parsingByIndex)).not.toContain(true);
+    expect(result.current.currentMatchIndex).toBe(1);
+    expect(result.current.parsed.map(Boolean)).toEqual([false, true, true]);
+    expect(warn.mock.calls[0][0].failed.map(d => d.filename)).toEqual(["1.dem"]);
+  },
+);

@@ -770,7 +770,10 @@ def test_bundled_rain_retains_old_map_fingerprints_and_all_variant_payloads():
     }
     for name, original_sha in original_sources.items():
         profiles = main_map._parse_source_profiles(manifest, name, require_in_game_confirmed=True)
-        assert profiles[0].source_sha256 == original_sha
+        # Workshop updates can move the original map into source_variants.
+        fingerprints = [profile.source_sha256 for profile in profiles]
+        assert len(set(fingerprints)) == len(fingerprints)
+        assert original_sha in fingerprints
         assert len(profiles) >= 2
         assert any("versions/25472966/" in r.payload_relative_path for p in profiles for r in p.replacements)
         for profile in profiles:

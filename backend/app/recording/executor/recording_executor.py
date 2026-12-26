@@ -2,7 +2,7 @@ import asyncio
 import logging
 import time
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from typing import Any, Awaitable, Callable, Optional
 
 from ..models import RecordingPlan, RecordingSegment, SourceType, Perspective
 from ..platform_utils import voice_listen_mask_console_commands
@@ -363,6 +363,8 @@ async def _spec_by_slot_with_retry(
     target_steamid64: str,
     result_warnings: list,
     segment_index: int,
+    *,
+    reprepare: Optional[Callable[[], Awaitable[None]]] = None,
 ) -> bool:
     """Select the verified controller; retry that same slot after delayed GSI.
 
@@ -393,6 +395,10 @@ async def _spec_by_slot_with_retry(
             logger.info("[RecordingV3] fresh player confirmed segment=%d slot=%d attempt=%d wait=%.2fs",
                         segment_index, base_slot, attempt + 1, time.monotonic() - sent_at)
             return True
+        if attempt == 0 and reprepare is not None:
+            # A missed selection may have played beyond the verified body.
+            # Return to the checked preroll before retrying the same controller.
+            await reprepare()
         reason = "no fresh player feedback" if verified is None else "different player observed"
         logger.warning("[RecordingV3] segment=%d slot=%d attempt=%d: %s",
                        segment_index, base_slot, attempt + 1, reason)
@@ -562,6 +568,11 @@ class RecordingExecutor:
                         f"Panorama READY XUID {ready.xuid!r} does not match target "
                         f"{segment.target_steamid64!r}"
                     )
+
+                elif segment.metadata.get("obs_controller_pawn") and (
+                    ready.observer_mode != 2 or ready.observer_pawn != segment.metadata["obs_controller_pawn"]
+                ):
+                    raise PanoramaControlError("OBS READY 观战身体与录制起点不符，已停止录制")
 
                 if not obs_recording_started:
                     result.recording_started_at = time.time()
@@ -832,6 +843,13 @@ class RecordingExecutor:
                 spec_elapsed = 0.0
                 spec_ok = None
                 if segment.target_steamid64 or segment.target_player_name:
+                    async def reprepare():
+                        nonlocal prepare_t0
+                        await gototick(seek_tick)
+                        if not await demo_resume():
+                            raise DemoSeekError("demo_resume command not delivered on selection retry")
+                        prepare_t0 = time.monotonic()
+
                     spec_t0 = time.monotonic()
                     spec_ok = await _spec_by_slot_with_retry(
                         base_slot=obs_spec_slot(segment, plan.demo_path),
@@ -839,8 +857,9 @@ class RecordingExecutor:
                         target_steamid64=segment.target_steamid64,
                         result_warnings=result.warnings,
                         segment_index=segment.segment_index,
+                        reprepare=reprepare if segment.metadata.get("obs_controller_pawn") else None,
                     )
-                    spec_elapsed = time.monotonic() - spec_t0
+                    spec_elapsed = time.monotonic() - max(spec_t0, prepare_t0)
 
                     if spec_ok is not False and self._post_spec_console_lines:
                         try:

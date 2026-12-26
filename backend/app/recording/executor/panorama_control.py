@@ -83,6 +83,11 @@ def build_recording_control_payload(
                     "spec_mode": 5,
                 }
             )
+            pawn = segment.metadata.get("obs_controller_pawn")
+            if pawn is not None:
+                if type(pawn) is not int or not 0 < pawn < 0x4000:
+                    raise PanoramaControlError("OBS 录制起点的目标身体无效")
+                segments[-1]["obs_start_pawn"] = pawn
             if segment.metadata.get("obs_body_timeline"):
                 from ..obs_observer import validate_timeline
                 segments[-1]["obs_body_timeline"] = validate_timeline(

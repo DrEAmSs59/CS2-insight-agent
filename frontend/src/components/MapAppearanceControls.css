@@ -16,6 +16,9 @@
 .mapfx-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px 24px; width: 100%; }
 .mapfx-field { display: grid; align-items: center; grid-template-columns: 86px minmax(0,1fr); gap: 8px; }
 .mapfx-label { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--cs2-text-secondary); }
+.mapfx-field[data-locked] .mapfx-label { color: var(--cs2-text-muted); }
+.mapfx-field[data-locked] .mapfx-strip button { filter: grayscale(1); opacity: .45; }
+.mapfx-field[data-locked] select { cursor: not-allowed; opacity: .5; }
 .mapfx-label svg { flex-shrink: 0; color: var(--cs2-text-muted); }
 .mapfx-visual .mapfx-light { grid-column: 1 / -1; }
 .mapfx-strip { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0,1fr); padding: 3px; gap: 3px; border-radius: 6px; border: 1px solid var(--cs2-border); background: var(--cs2-bg-input); }

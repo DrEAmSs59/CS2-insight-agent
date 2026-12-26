@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { AlertCircle, CheckCircle2, Download, Info, LoaderCircle, RefreshCw } from "lucide-react";
+import { SOLID_COLOR_RECORDING_SKYBOX_IDS } from "../utils/recordingSkybox.js";
 import API from "../api/api.js";
 import { desktopBridge } from "../desktop/desktopBridge.js";
 import { useT } from "../i18n/useT.js";
@@ -62,8 +63,25 @@ const problems = {
 
 const MapFxContext = createContext(null);
 
-export function useLegacyMapFxPack() {
-  return useContext(MapFxContext)?.state?.scene_layers === false;
+// App views share the provider. Standalone layout previews have no live pack state.
+export function useMapFxAccess() {
+  const status = useContext(MapFxContext)?.state.status;
+  const locked = status != null && status !== "ready";
+  return { locked, showNotice: locked && status !== "checking" && !busy.has(status) };
+}
+
+export function useRecordingPackCheck() {
+  return useContext(MapFxContext)?.checkRecording;
+}
+
+export function useMapFxSkybox(onChange) {
+  const { locked } = useMapFxAccess();
+  return {
+    locked,
+    select(value) {
+      if (!locked || !SOLID_COLOR_RECORDING_SKYBOX_IDS.includes(value)) onChange?.(value);
+    },
+  };
 }
 
 // The settings panel and playback dialog share a single job and a single polling timer.
@@ -74,6 +92,26 @@ export function MapFxProvider({ children }) {
   const [views, setViews] = useState(0);
   const [modal, setModal] = useState(false);
   const start = useRef(null);
+  const outdatedManifest = useRef(null);
+  const refresh = useRef(null);
+  const resolveStatus = useCallback(data => {
+    if (!Object.hasOwn(messages, data?.status)) throw new Error("Unknown MapFX status");
+    // A network outage cannot make a known outdated manifest usable.
+    if (data.status === "update") outdatedManifest.current = data.manifest;
+    if (data.status === "ready" && !data.offline) outdatedManifest.current = null;
+    const stale = data.scene_layers === false ||
+      (data.offline && data.manifest && data.manifest === outdatedManifest.current);
+    return data.status === "ready" && stale ? { ...data, status: "update" } : data;
+  }, []);
+  const checkRecording = useCallback(async signal => {
+    // Visual settings may not have mounted the scene panel yet.
+    const result = refresh.current
+      ? await refresh.current()
+      : resolveStatus((await API.get("config/mapfx", {
+        params: { check_updates: true }, signal, timeout: 15000,
+      })).data);
+    return result?.status === "ready" ? null : (messages[result?.status] || messages.error);
+  }, [resolveStatus]);
   const watch = useCallback(() => {
     setViews(n => n + 1);
     return () => setViews(n => n - 1);
@@ -94,8 +132,8 @@ export function MapFxProvider({ children }) {
     let revision = 0;
     let failures = 0;
 
-    async function request(download = false) {
-      if (signal.aborted || submitting || (download ? active : pending || document.hidden)) return;
+    async function request(download = false, recording = false) {
+      if (signal.aborted || submitting || (download ? active : !recording && (pending || document.hidden))) return;
       const current = ++revision;
       clearTimeout(timer);
       pending = true;
@@ -114,7 +152,7 @@ export function MapFxProvider({ children }) {
           })
           : await API.get("config/mapfx", { params: { check_updates: true }, signal, timeout: 15000 });
         if (signal.aborted || current !== revision) return;
-        if (!Object.hasOwn(messages, data?.status)) throw new Error("Unknown MapFX status");
+        const result = resolveStatus(data);
         failures = 0;
         if (busy.has(data.status)) {
           active = true;
@@ -130,7 +168,8 @@ export function MapFxProvider({ children }) {
         } else if (data.status !== "failed") {
           setModal(false);
         }
-        setState(data);
+        setState(result);
+        return result;
       } catch {
         if (signal.aborted || current !== revision) return;
         delay = 2500;
@@ -153,22 +192,24 @@ export function MapFxProvider({ children }) {
     }
 
     const check = () => void request();
+    refresh.current = () => request(false, true);
     start.current = () => void request(true);
     check();
     window.addEventListener("focus", check);
     document.addEventListener("visibilitychange", check);
     return () => {
       controller.abort();
+      refresh.current = null;
       start.current = null;
       clearTimeout(timer);
       window.removeEventListener("focus", check);
       document.removeEventListener("visibilitychange", check);
     };
-  }, [enabled]);
+  }, [enabled, resolveStatus]);
 
   const begin = () => start.current?.();
   return (
-    <MapFxContext.Provider value={{ watch, state, start: begin }}>
+    <MapFxContext.Provider value={{ watch, state, start: begin, checkRecording }}>
       {children}
       {modal && <MapFxDownloadOverlay state={state} text={t(problems[state.reason] || messages[state.status])}
         onRetry={begin} onReturn={() => setModal(false)} />}
@@ -188,6 +229,7 @@ function MapFxRow() {
   useEffect(watch, [watch]);
   const { status, percent } = state;
   const running = busy.has(status);
+  const { showNotice } = useMapFxAccess();
   const Icon = running || status === "checking" ? LoaderCircle
     : status === "ready" ? CheckCircle2 : actions[status] ? Download : AlertCircle;
   const text = t(problems[state.reason] || messages[status]);
@@ -212,7 +254,9 @@ function MapFxRow() {
           {t("record.mapFxOpenWorkshop")}
         </a>
       )}
-      {state.scene_layers === false && <span className="text-cs2-amber-on-surface">{t("record.scene.oldPack")}</span>}
+      {showNotice && (
+        <span className="text-cs2-amber-on-surface">{t("record.scene.packLocked")}</span>
+      )}
       {state.offline && <span>{t("record.mapFxOffline")}</span>}
       {state.previous_ready && <span>{t("record.mapFxRetained")}</span>}
       {actions[status] && (

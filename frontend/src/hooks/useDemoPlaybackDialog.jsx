@@ -52,6 +52,7 @@ export function useDemoPlaybackDialog() {
   const [recordingWeatherEffect, setRecordingWeatherEffect] = useState(
     DEFAULT_RECORDING_WEATHER_EFFECT,
   );
+  const [showRadar, setShowRadar] = useState(true);
   const [aliasEditor, setAliasEditor] = useState({ enabled: false, drafts: {} });
   const [aliasesReady, setAliasesReady] = useState(false);
   const [skyboxResources, setSkyboxResources] = useState([]);
@@ -113,6 +114,7 @@ export function useDemoPlaybackDialog() {
     setTarget({ id, path, label });
     setOpen(true);
     setLaunchingMode("");
+    setShowRadar(true);
     setRecordingSkybox(DEFAULT_RECORDING_SKYBOX);
     setRecordingMapMaterial(DEFAULT_RECORDING_MAP_MATERIAL);
     setRecordingWeatherEffect(DEFAULT_RECORDING_WEATHER_EFFECT);
@@ -156,7 +158,7 @@ export function useDemoPlaybackDialog() {
         path: target.path,
         advancedPlayback: {
           enabled: true,
-          radar_mode: 0,
+          radar_mode: showRadar ? 0 : -1,
           teamcounter_numeric: false,
           skybox_id: recordingSkybox,
           map_material_id: recordingMapMaterial,
@@ -193,7 +195,7 @@ export function useDemoPlaybackDialog() {
     } finally {
       setLaunchingMode("");
     }
-  }, [aliasEditor, aliasesReady, launchingMode, recordingMapMaterial, recordingSkybox, recordingWeatherEffect, showPlayToast, t, target]);
+  }, [aliasEditor, aliasesReady, launchingMode, recordingMapMaterial, recordingSkybox, recordingWeatherEffect, showPlayToast, showRadar, t, target]);
 
   const retryRestoreStatus = useCallback(async () => {
     const sessionId = restoreMonitor?.sessionId;
@@ -222,6 +224,8 @@ export function useDemoPlaybackDialog() {
         blockedReason={blockedReason}
         error={error}
         launchingMode={launchingMode}
+        showRadar={showRadar}
+        onShowRadarChange={setShowRadar}
         recordingSkybox={recordingSkybox}
         recordingMapMaterial={recordingMapMaterial}
         recordingWeatherEffect={recordingWeatherEffect}

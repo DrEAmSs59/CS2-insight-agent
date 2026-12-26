@@ -60,9 +60,6 @@ export default function DemoAnalysisPage() {
   const [replayRound, setReplayRound] = useSessionState(`${sessionPrefix}:replay-round`, null);
   const uploadedDemoCount = s.uploadedDemos?.length || 0;
   const parsedDemoCount = matches.filter((match) => match?.parsed).length;
-  const allDemosParsed = uploadedDemoCount > 0
-    && matches.length === uploadedDemoCount
-    && matches.every((match) => match?.parsed);
   const analysisGateActive = Boolean(
     s.parsing
     || s.anyDemoParsing
@@ -70,9 +67,7 @@ export default function DemoAnalysisPage() {
   );
   const analysisGateText = s.analysisInlineProgress?.text
     || s.progressText
-    || (analysisGateActive
-      ? t("analysis.workspace.batchParsing", { parsed: parsedDemoCount, total: uploadedDemoCount })
-      : t("analysis.workspace.batchPending", { n: Math.max(0, uploadedDemoCount - parsedDemoCount) }));
+    || t("analysis.workspace.batchParsing", { parsed: parsedDemoCount, total: uploadedDemoCount });
   const meta = s.matchMeta || currentUpload?.match_meta || matches[s.currentMatchIndex]?.match_meta || {};
   const teams = useMemo(() => splitTeams(s.players), [s.players]);
   const {
@@ -187,7 +182,9 @@ export default function DemoAnalysisPage() {
     );
   }
 
-  if (!allDemosParsed || analysisGateActive) {
+  // A failed request has no result. Once the batch settles, the selector
+  // and per-match retry must remain available even if every request failed.
+  if (analysisGateActive) {
     return (
       <div className="relative isolate flex h-full min-h-0 flex-col overflow-y-auto bg-cs2-bg-page p-5 sm:p-6">
         <LucasWorkshopBackground locale={locale} />

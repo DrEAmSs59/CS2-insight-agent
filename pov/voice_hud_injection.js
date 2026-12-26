@@ -732,6 +732,7 @@
             byXuid: byXuid,
             eventsByXuid: eventsByXuid,
             rounds: rounds,
+            radarHidden: raw[7] === 1,
         };
     }
 
@@ -879,9 +880,11 @@
     let advancedPovFactionLineOverlay = null;
     const advancedQuickOptions = {
         xray: false,
-        radar: true,
+        radar: !(advancedPlayback && advancedPlayback.radarHidden),
         overhead: true,
     };
+    let advancedLastRadarMode = null;
+    let advancedHiddenRadar = null;
     // Stock-ish radar intel timings (no public convar; matched to live feel).
     const RADAR_DEATH_ICON_SECONDS = 2.0;
     const RADAR_LAST_KNOWN_SECONDS = 1.5;
@@ -4318,31 +4321,13 @@
         if (!radarTrack || radarRetryPending) {
             return;
         }
-        if (advancedPlayback && advancedHudHidden) {
-            if (radarHud && radarHud.IsValid()) {
-                radarHud.visible = false;
-            }
-            if (radarUnclipHud && radarUnclipHud.IsValid()) {
-                radarUnclipHud.visible = false;
-            }
-            advancedSetPanelRuntimeVisible(findNativeRadar(), false);
-            deferRadarUpdate();
+        if (advancedPlayback && (advancedHudHidden || !advancedQuickOptions.radar)) {
+            // The menu tick guards the native panel, even without a radar track.
             return;
         }
         const spectatorAllPlayers = Boolean(
             advancedPlayback && !advancedPovVisualsEnabled,
         );
-        if (advancedPlayback && !advancedQuickOptions.radar) {
-            if (radarHud && radarHud.IsValid()) {
-                radarHud.visible = false;
-            }
-            if (radarUnclipHud && radarUnclipHud.IsValid()) {
-                radarUnclipHud.visible = false;
-            }
-            restoreNativeRadarForAdvancedSpectator();
-            deferRadarUpdate();
-            return;
-        }
         if (spectatorAllPlayers) {
             // DEMO HUD must use CS2's own spectator radar: it already supplies
             // CT/T colors and the native 1-5 numbers when the demo profile
@@ -6018,14 +6003,80 @@
 
     function advancedRefreshQuickOptionButtons() {
         Object.keys(advancedOptionButtons).forEach(function (key) {
-            const enabled = Boolean(advancedQuickOptions[key]);
+            const button = advancedOptionButtons[key];
+            if (!button || !button.IsValid()) return;
+            const enabled = !advancedHudHidden && Boolean(advancedQuickOptions[key]);
+            button.enabled = !advancedHudHidden;
+            button.style.opacity = advancedHudHidden ? "0.5" : "1";
             advancedSetButtonText(
-                advancedOptionButtons[key],
+                button,
                 advancedOptionLabels[key]
                     + advancedCopy(enabled ? "开" : "关", enabled ? " ON" : " OFF"),
             );
-            advancedStyleButton(advancedOptionButtons[key], enabled);
+            advancedStyleButton(button, enabled);
         });
+    }
+
+    function advancedApplyRadarVisibility() {
+        if (!advancedHudHidden && advancedQuickOptions.radar) {
+            // Release only our own override. A permanent inline "visible"
+            // would override the next console hide or a native HUD transition.
+            if (advancedHiddenRadar && advancedHiddenRadar.IsValid()) {
+                advancedHiddenRadar.visible = true;
+                try {
+                    advancedHiddenRadar.style.opacity = null;
+                    advancedHiddenRadar.style.visibility = null;
+                } catch (errStyle) {}
+            }
+            advancedHiddenRadar = null;
+            return;
+        }
+        if (radarHud && radarHud.IsValid()) radarHud.visible = false;
+        if (radarUnclipHud && radarUnclipHud.IsValid()) radarUnclipHud.visible = false;
+        const nativeRadar = findNativeRadar();
+        if (!nativeRadar) return;
+        advancedHiddenRadar = nativeRadar;
+        advancedSetPanelRuntimeVisible(advancedHiddenRadar, false);
+    }
+
+    function advancedReadRadarMode() {
+        for (const getter of ["GetSettingString", "GetSettingFloat"]) {
+            try {
+                if (!GameInterfaceAPI[getter]) continue;
+                const value = GameInterfaceAPI[getter]("cl_drawhud_force_radar");
+                if (value == null || String(value).trim() === "") continue;
+                const mode = Number(value);
+                if (mode === -1 || mode === 0 || mode === 1) return mode;
+            } catch (errSetting) {}
+        }
+        return null;
+    }
+
+    function advancedWriteRadarMode() {
+        const radarMode = advancedQuickOptions.radar ? 0 : -1;
+        try {
+            GameInterfaceAPI.ConsoleCommand("cl_drawhud_force_radar " + radarMode);
+            // A bind may reverse a synchronous change before the next menu tick.
+            if (advancedReadRadarMode() === radarMode) advancedLastRadarMode = radarMode;
+        } catch (errCommand) {}
+    }
+
+    function advancedSyncRadar() {
+        // Watch console/bind changes at menu cadence, including while collapsed.
+        const mode = advancedReadRadarMode();
+        if (mode !== null && mode !== advancedLastRadarMode) {
+            const firstReading = advancedLastRadarMode === null;
+            advancedLastRadarMode = mode;
+            if (firstReading && mode === 0 && !advancedQuickOptions.radar) {
+                // A map reset between the launch CFG and the HUD would make a
+                // later console "0" a no-op. Reapply a hidden launch only once.
+                advancedWriteRadarMode();
+            } else {
+                advancedQuickOptions.radar = mode !== -1;
+                advancedRefreshQuickOptionButtons();
+            }
+        }
+        advancedApplyRadarVisibility();
     }
 
     function advancedApplyQuickOptions() {
@@ -6038,11 +6089,7 @@
                 : demoXrayEnabled
         );
         const overheadMode = overheadEnabled ? 1 : -1;
-        const radarMode = !advancedHudHidden && advancedQuickOptions.radar
-            ? 0
-            : -1;
         const commands = [
-            "cl_drawhud_force_radar " + radarMode,
             "cl_drawhud_force_teamid_overhead " + overheadMode,
             // Messages are profile-owned: reconstructed in POV HUD, native in
             // DEMO HUD. Always leave CS2 chat enabled so the DEMO profile can
@@ -6085,6 +6132,15 @@
 
     function advancedToggleQuickOption(key) {
         if (!Object.prototype.hasOwnProperty.call(advancedQuickOptions, key)) {
+            return;
+        }
+        if (key === "radar") {
+            if (advancedHudHidden) return;
+            advancedSyncRadar();
+            advancedQuickOptions.radar = !advancedQuickOptions.radar;
+            advancedWriteRadarMode();
+            advancedApplyRadarVisibility();
+            advancedRefreshQuickOptionButtons();
             return;
         }
         advancedQuickOptions[key] = !advancedQuickOptions[key];
@@ -6845,7 +6901,6 @@
         advancedPovVisualsEnabled = profile === "pov";
         const commands = advancedHudHidden ? [
             "cl_draw_only_deathnotices true",
-            "cl_drawhud_force_radar -1",
             "cl_drawhud_force_teamid_overhead -1",
         ] : advancedPovVisualsEnabled ? [
             "cl_draw_only_deathnotices false",
@@ -6890,7 +6945,6 @@
             "cl_teamid_overhead_maxdist 9999",
             "cl_teamid_overhead_maxdist_spec 9999",
             "cl_teamcounter_playercount_instead_of_avatars false",
-            "cl_drawhud_force_radar 0",
         ];
         for (let index = 0; index < commands.length; index += 1) {
             try { GameInterfaceAPI.ConsoleCommand(commands[index]); } catch (errCommand) {}
@@ -6902,10 +6956,7 @@
         }
         advancedNativeOverheadRestored = false;
         advancedSetPanelRuntimeVisible(findTeamCounterRoot(), !advancedHudHidden);
-        advancedSetPanelRuntimeVisible(
-            findNativeRadar(),
-            !advancedHudHidden && advancedQuickOptions.radar,
-        );
+        advancedSyncRadar();
         if (advancedHudHidden) {
             const healthAmmo = findHudTraverse("HudHealthAmmoCenter")
                 || findHudTraverse("CSGOHudHealthAmmoCenter");
@@ -7868,11 +7919,16 @@
         advancedProfileButtons.hidden = hidden;
         pov.style.marginRight = "5px";
         demo.style.marginRight = "5px";
-        hidden.style.marginRight = "0px";
+        const radar = advancedCreateButton(viewRow, "", function () {
+            advancedToggleQuickOption("radar");
+        }, "92px");
+        radar.style.marginRight = "0px";
+        advancedOptionButtons.radar = radar;
+        advancedOptionLabels.radar = advancedCopy("雷达", "Radar");
         advancedStyleButton(pov, advancedPovVisualsEnabled && !advancedHudHidden);
         advancedStyleButton(demo, !advancedPovVisualsEnabled && !advancedHudHidden);
         advancedStyleButton(hidden, advancedHudHidden);
-        [pov, demo, hidden].forEach(function (button) { button.style.height = "25px"; });
+        [pov, demo, hidden, radar].forEach(function (button) { button.style.height = "25px"; });
 
         const inputHudRow = advancedCreatePanel("Panel", advancedMenuBody, "");
         inputHudRow.style.width = "100%";
@@ -8111,6 +8167,7 @@
                 && !advancedMenuOwnsRoot(root)) {
             return;
         }
+        advancedSyncRadar();
         if (!advancedEnsureMenu()) {
             $.Schedule(0.1, advancedMenuTick);
             return;

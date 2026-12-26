@@ -24,7 +24,7 @@ for (const template of ['pov_voice_template.vpk', 'pov_advanced_playback_templat
                 const [name, value] = command.split(' ');
                 settings[name] = value;
             }},
-            advancedRefreshQuickOptionButtons: noop, advancedApplyQuickOptions: noop,
+            advancedRefreshQuickOptionButtons: noop, advancedApplyQuickOptions: noop, advancedSyncRadar: noop,
             advancedSetPanelRuntimeVisible: noop, findTeamCounterRoot: () => null,
             findNativeRadar: () => null, findHudTraverse: () => null,
             advancedSpectatorInfoPanels: () => [], advancedApplyNativeSpectatorHud: noop,

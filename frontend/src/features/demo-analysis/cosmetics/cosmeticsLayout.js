@@ -22,10 +22,11 @@ export function slotKey(item) {
   return `def:${Number(item?.def_index) || 0}:${Number(item?.paint_index) || 0}:${Number(item?.paint_seed) || 0}:${Number(item?.paint_wear) || 0}`;
 }
 
-export function teamSlotKey(item, team) {
+export function teamSlotKey(item, team, slotAliases) {
   const side = String(team || "").trim().toLowerCase();
   if (side !== "t" && side !== "ct") return slotKey(item);
-  return `${side}:${slotKey(item)}`;
+  const key = `${side}:${slotKey(item)}`;
+  return slotAliases?.get(key) ?? key;
 }
 
 export function isCustomizable(item) {

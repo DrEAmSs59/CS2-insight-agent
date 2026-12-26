@@ -4135,15 +4135,18 @@ class OBSDirector:
                 try:
                     self._set_state(DirectorState.LOADING_DEMO, str(demo_abs))
                     await self._await_gsi_startup_gate()
+                    # Fullscreen CS2 may still be minimized when GSI reports
+                    # a world. Settle with the game focused before sending keys.
+                    if not await self._await_cs2_window(40.0):
+                        raise CS2NotReadyError("CS2 窗口未能就绪或切到前台，已停止录制")
                     await self._sleep_abortable(8.0)
-                    await self._await_cs2_window(40.0)
                     self._check_abort()
                     if job_idx > 0:
                         settle = self._env_float("CS2_INSIGHT_BATCH_NEW_DEMO_SETTLE_SEC", "9.0")
                         if settle > 0:
                             await self._sleep_abortable(settle)
                 except CS2NotReadyError:
-                    logger.error("[RecordingV3] GSI not ready for %s; aborting", demo_name)
+                    logger.error("[RecordingV3] CS2 startup not ready for %s; aborting", demo_name)
                     await self._run_cleanup_step("CS2 shutdown after GSI timeout", self._kill_cs2, timeout=30.0)
                     await self._run_cleanup_step("CS2 artifact cleanup after GSI timeout", self._cleanup_cs2_artifacts, timeout=8.0)
                     raise
