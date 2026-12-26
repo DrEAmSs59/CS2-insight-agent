@@ -4587,6 +4587,7 @@ def add_advanced_playback_track_to_payload(
     demo_path: str | Path,
     *,
     parser_factory: Callable[[str], Any] | None = None,
+    radar_hidden: bool = False,
 ) -> tuple[bytes, dict[str, Any]]:
     """Append the XUID-bound interactive player/event menu at payload index 12."""
     try:
@@ -4742,6 +4743,7 @@ def add_advanced_playback_track_to_payload(
         _encode_advanced_playback_events(events),
         total_tick,
         round_intervals,
+        int(radar_hidden),
     ]
     packed[ADVANCED_PLAYBACK_PAYLOAD_INDEX] = advanced
     payload = json.dumps(packed, ensure_ascii=True, separators=(",", ":")).encode("ascii")
@@ -4829,6 +4831,7 @@ def _collect_hud_tracks(
     input_track_report: Mapping[str, Any] | None,
     input_unavailable: bool,
     advanced_playback_enabled: bool,
+    advanced_radar_hidden: bool,
 ) -> tuple[list[Any], dict[str, Any]]:
     payload, stats = build_voice_payload(demo_path, parser_factory=parser_factory)
     input_stats = {
@@ -4985,6 +4988,7 @@ def _collect_hud_tracks(
                 payload,
                 demo_path,
                 parser_factory=parser_factory,
+                radar_hidden=advanced_radar_hidden,
             )
             stats["payload_bytes"] = int(
                 advanced_playback_stats.pop("payload_bytes", len(payload))
@@ -5032,6 +5036,7 @@ def build_demo_voice_hud_vpk(
     voice_enabled: bool = True,
     voice_mode: str = DEFAULT_POV_VOICE_MODE,
     advanced_playback_enabled: bool = False,
+    advanced_radar_hidden: bool = False,
     pov_visuals_enabled: bool = True,
     input_hud_enabled: bool = True,
     input_hud_display_mode: str = "hybrid",
@@ -5088,6 +5093,7 @@ def build_demo_voice_hud_vpk(
     else:
         packed, stats = _collect_hud_tracks(
             demo_path, parser_factory, input_track_report, input_unavailable, advanced_playback_enabled,
+            advanced_radar_hidden,
         )
         slots = [_encode_voice_payload(slot) for slot in packed]
         if (key is not None and sum(map(len, slots)) <= _MAX_RECORDING_TRACK_BYTES

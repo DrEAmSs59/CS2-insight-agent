@@ -249,6 +249,11 @@ def test_advanced_playback_payload_indexes_players_kills_deaths_and_utility():
     assert int(kill_fields[5], 36) == 63
     assert advanced[5] == 6400
     assert advanced[6] == [[1, 20, 199], [2, 200, 6400]]
+    assert advanced[7] == 0
+    hidden, _ = add_advanced_playback_track_to_payload(
+        voice_payload, "match.dem", parser_factory=_AdvancedParser, radar_hidden=True,
+    )
+    assert json.loads(hidden)[12] == [*advanced[:7], 1]
 
 
 def test_advanced_playback_round_starts_use_freeze_start_when_sources_are_complete():
@@ -1681,7 +1686,9 @@ def test_advanced_playback_template_uses_native_hot_switchable_hud_styles():
     assert b"panel.style.visibility = null" in script
     assert b"forcing 1/visible expands every" in script
     assert b'advancedSetPanelRuntimeVisible(findTeamCounterRoot(), false)' in script
-    assert b'advancedSetPanelRuntimeVisible(findNativeRadar(), false)' in script
+    assert b'advancedSetPanelRuntimeVisible(advancedHiddenRadar, false)' in script
+    assert b'advancedToggleQuickOption("radar")' in script
+    assert b'"cl_drawhud_force_radar 0"' not in script
     assert b'!advancedHudHidden && advancedQuickOptions.radar' in script
     assert b'advancedEdgeTrigger.style.backgroundColor = "#00000000"' in script
     assert b'advancedEdgeTrigger.style.border = "0px solid #00000000"' in script
@@ -2993,6 +3000,7 @@ def test_pov_manager_installs_generated_voice_package(monkeypatch, tmp_path: Pat
         voice_enabled=True,
         voice_mode="team",
         advanced_playback_enabled=False,
+        advanced_radar_hidden=False,
         pov_visuals_enabled=True,
         input_hud_enabled=True,
         input_hud_display_mode="hybrid",
@@ -3011,6 +3019,7 @@ def test_pov_manager_installs_generated_voice_package(monkeypatch, tmp_path: Pat
                 voice_enabled,
                 voice_mode,
                 advanced_playback_enabled,
+                advanced_radar_hidden,
                 pov_visuals_enabled,
                 input_hud_enabled,
                 input_hud_display_mode,
@@ -3035,7 +3044,7 @@ def test_pov_manager_installs_generated_voice_package(monkeypatch, tmp_path: Pat
 
     assert result is built
     assert calls == [
-        (demo, template, input_report, True, "team", False, True, True, "hybrid", 100, "bottom_center", False, 100, True, ())
+        (demo, template, input_report, True, "team", False, False, True, True, "hybrid", 100, "bottom_center", False, 100, True, ())
     ]
     assert (csgo / "pov.vpk").read_bytes() == b"generated"
     manifest = json.loads(manager.get_manifest_path().read_text(encoding="utf-8"))
@@ -3052,6 +3061,7 @@ def test_pov_manager_installs_generated_voice_package(monkeypatch, tmp_path: Pat
         input_report,
         True,
         "team",
+        False,
         False,
         False,
         True,
@@ -3079,6 +3089,7 @@ def test_pov_manager_installs_generated_voice_package(monkeypatch, tmp_path: Pat
     advanced_result = manager.install(
         demo_path=demo,
         advanced_playback_enabled=True,
+        advanced_radar_hidden=True,
         map_material_id="waxed_reflection",
     )
 
@@ -3092,14 +3103,15 @@ def test_pov_manager_installs_generated_voice_package(monkeypatch, tmp_path: Pat
         True,
         True,
         True,
+        True,
         "hybrid",
         100,
         "bottom_center",
-            False,
-            100,
-            True,
-            (
-                "sv_cheats 1",
+        False,
+        100,
+        True,
+        (
+            "sv_cheats 1",
             "mat_fullbright 0",
             "r_rendersun 0",
             "r_directlighting 0",

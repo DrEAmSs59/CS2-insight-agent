@@ -18,6 +18,7 @@ class _FakePovManager:
         self.installed = 0
         self.installed_demo_paths = []
         self.advanced_playback_flags = []
+        self.advanced_radar_flags = []
         self.skybox_ids = []
         self.map_material_ids = []
         self.input_options = []
@@ -41,6 +42,7 @@ class _FakePovManager:
         *,
         demo_path=None,
         advanced_playback_enabled=False,
+        advanced_radar_hidden=False,
         skybox_id="default",
         map_material_id="default",
         input_hud_enabled=True,
@@ -54,6 +56,7 @@ class _FakePovManager:
         self.installed += 1
         self.installed_demo_paths.append(demo_path)
         self.advanced_playback_flags.append(bool(advanced_playback_enabled))
+        self.advanced_radar_flags.append(advanced_radar_hidden)
         self.skybox_ids.append(skybox_id)
         self.map_material_ids.append(map_material_id)
         self.input_options.append(
@@ -371,6 +374,7 @@ def test_pov_playback_installs_cfg_and_restores_after_exit(monkeypatch, tmp_path
     assert manager.installed == 1
     assert manager.installed_demo_paths == [demo]
     assert manager.advanced_playback_flags == [True]
+    assert manager.advanced_radar_flags == [True]
     assert manager.skybox_ids == ["cartoon3"]
     assert manager.map_material_ids == ["waxed_reflection"]
     assert manager.input_options == [(True, "active", 115, "bottom_center", False, 50)]

@@ -23,7 +23,7 @@ import {
   normalizeRecordingWeatherEffectId,
 } from "../utils/recordingWeatherEffect.js";
 import Modal from "./ui/Modal.jsx";
-import { SelectInput, SettingsButton, SettingsGroup, SettingsNote, SettingsRow } from "../pages/settings/SettingsControls.jsx";
+import { SelectInput, SettingsButton, SettingsGroup, SettingsNote, SettingsRow, Switch } from "../pages/settings/SettingsControls.jsx";
 import PlayerAliasesSection from "./PlayerAliasesSection.jsx";
 import { hasInvalidPlayerAliases, PLAYER_ALIAS_ENTRY_VISIBLE } from "../utils/playerAliases.js";
 
@@ -34,6 +34,8 @@ export default function DemoPlayOptionsModal({
   blockedReason = "",
   error = "",
   launchingMode = "",
+  showRadar = true,
+  onShowRadarChange,
   recordingSkybox = DEFAULT_RECORDING_SKYBOX,
   recordingMapMaterial = DEFAULT_RECORDING_MAP_MATERIAL,
   recordingWeatherEffect = DEFAULT_RECORDING_WEATHER_EFFECT,
@@ -168,11 +170,13 @@ export default function DemoPlayOptionsModal({
                   <div className="absolute bottom-0 right-[3%] h-[56%] w-[35%] border border-white/10 bg-[#707975]" />
                   <div className="absolute bottom-[22%] left-0 h-[9%] w-full bg-[#9d9c8f]/65" />
                 </div>
-                <div className="pointer-events-none absolute left-4 top-4 h-[96px] w-[96px] rounded-full border border-sky-300/60 bg-[#7f8985]/75 shadow-[0_0_28px_rgba(0,0,0,.28)]">
-                  <div className="absolute left-[28%] top-[24%] h-[46%] w-[42%] rotate-[-18deg] border-[7px] border-[#d8d5c7]/65" />
-                  <span className="absolute bottom-4 left-4 text-[8px] font-black text-amber-300">B</span>
-                  <span className="absolute right-5 top-8 text-[8px] font-black text-sky-300">A</span>
-                </div>
+                {showRadar && (
+                  <div data-testid="advanced-preview-radar" className="pointer-events-none absolute left-4 top-4 h-[96px] w-[96px] rounded-full border border-sky-300/60 bg-[#7f8985]/75 shadow-[0_0_28px_rgba(0,0,0,.28)]">
+                    <div className="absolute left-[28%] top-[24%] h-[46%] w-[42%] rotate-[-18deg] border-[7px] border-[#d8d5c7]/65" />
+                    <span className="absolute bottom-4 left-4 text-[8px] font-black text-amber-300">B</span>
+                    <span className="absolute right-5 top-8 text-[8px] font-black text-sky-300">A</span>
+                  </div>
+                )}
                 <div className="pointer-events-none absolute left-1/2 top-3 flex -translate-x-1/2 items-center gap-1 rounded border border-white/10 bg-black/35 px-2 py-1 text-[8px] font-black text-white/65">
                   <span className="text-sky-300">5</span><span className="text-red-400">0:04</span><span className="text-amber-300">5</span>
                 </div>
@@ -195,6 +199,7 @@ export default function DemoPlayOptionsModal({
                       <PreviewControl active>POV HUD</PreviewControl>
                       <PreviewControl>DEMO HUD</PreviewControl>
                       <PreviewControl>{t("playDemo.previewHudHidden")}</PreviewControl>
+                      <PreviewControl active={showRadar}>{t(showRadar ? "playDemo.radarOn" : "playDemo.radarOff")}</PreviewControl>
                     </PreviewHudRow>
                     <PreviewHudRow label={t("playDemo.previewInputHud")}>
                       <PreviewControl>{t("playDemo.previewInputHudHide")}</PreviewControl>
@@ -279,6 +284,14 @@ export default function DemoPlayOptionsModal({
               title={t("playDemo.appearanceSection")}
               actions={<span className="text-xs text-cs2-text-muted">{t("playDemo.sessionOnly")}</span>}
             >
+              <SettingsRow label={t("playDemo.showRadar")} description={t("playDemo.radarHint")}>
+                <Switch
+                  ariaLabel={t("playDemo.showRadar")}
+                  checked={showRadar}
+                  onChange={onShowRadarChange}
+                  disabled={launching || !onShowRadarChange}
+                />
+              </SettingsRow>
               <SettingsRow
                 testId="demo-play-map-material-option" stacked
                 label={t("record.scene.title")}

@@ -426,6 +426,7 @@ class DemoPlaybackService:
                     pov_manager.install(
                         demo_path=copied_demo if options.player_aliases else dem_path,
                         advanced_playback_enabled=True,
+                        advanced_radar_hidden=options.radar_mode == -1,
                         skybox_id=options.skybox_id,
                         map_material_id=options.map_material_id,
                         input_hud_enabled=options.input_hud_enabled,
