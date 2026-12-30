@@ -182,7 +182,7 @@ async def fetch_youtube_transcript(
             raise StyleReferenceError("FETCH_FAILED", str(exc)[:200]) from exc
         text = clean_reference_text(json3_to_text(tt.text)) if tt.status_code == 200 else ""
         if not text:
-            raise StyleReferenceError("EMPTY_TRANSCRIPT", "YouTube 没有返回字幕内容（常见于风控/地区限制），请改为粘贴解说文本")
+            raise StyleReferenceError("EMPTY_TRANSCRIPT", "YouTube 没有返回字幕内容（它对非登录的请求经常返回空）。请在视频页点「…更多 → 显示文字稿」，全选复制后粘贴到下方文本框")
         return {"text": text, "lang": track["lang"], "auto": track["auto"], "video_id": vid}
     finally:
         if own:
