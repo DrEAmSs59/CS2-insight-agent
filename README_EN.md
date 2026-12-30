@@ -125,6 +125,13 @@ Built-in lightweight NLE for multi-track finishing on top of Insight recordings,
 - **Sarcastic Persona Prompt** — Hype for highlights, roast for fails, meme deaths as jokes; hard constraint under 100 characters, single-line JSON output, no off-topic chatter.
 - **Round Meme Compilation Review** — 211/o/i/z meme rounds trigger "Round Comprehensive Review", independent from clip-level scoring.
 
+### AI Voice Commentary (Optional)
+
+- **Caster lines from clip data** — On montage export each clip gets up to two spoken lines: an opener that finishes before the first kill and a reaction right after the last one. Line length is derived from the clip duration and kill axis so the voice never runs over the action. Lines come from the LLM when AI mode is on and a model is configured, otherwise from built-in templates.
+- **OpenAI-compatible TTS endpoint** — Point Settings at any `/v1/audio/speech` gateway: local [VoxCPM](https://github.com/OpenBMB/VoxCPM) served through vLLM-Omni, OpenAI `tts-1` / `gpt-4o-mini-tts`, or any compatible service; local addresses need no key.
+- **Chinese / English** — Commentary follows the UI language or is pinned to zh / en, with an optional separate English voice; "hype" and "analyst" styles, voice volume and game-audio ducking are adjustable.
+- **Existing export chain untouched** — The voice is mixed into a per-clip copy first (video stream copied, audio re-encoded), then the usual transitions / BGM / name-card pipeline runs. Synthesized audio is cached by text, so re-exports do not re-request speech.
+
 ---
 
 ## Installation

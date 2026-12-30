@@ -39,7 +39,7 @@ import {
   getMontageTimelineVariant,
   derivePlayerAssetsFromClips,
 } from "../utils/montageUtils";
-import { DEFAULT_REL_EXPORT_DIR, FFMPEG_GATE_IDLE, FILTER_TABS, GLOBAL_TRANSITION_PRESET_SEC, GLOBAL_TRANSITION_TEMPLATES, TRANSITION_TYPES, buildGlobalTransitionStyleMap, buildTimestampMontageFilename, buildTransitionsPayload, clipBasename, clipMatchesLibraryFilter, dirnamePath, formatTransitionNodeLine, getEffectiveTransition, hydrateTransitionsFromApi, joinPathSegments, librarySearchMatch, montageToastFromError, normalizeTransition, transitionTypeLabel } from "./montage/montageWorkbenchUtils.js";
+import { DEFAULT_COMMENTARY, DEFAULT_REL_EXPORT_DIR, FFMPEG_GATE_IDLE, FILTER_TABS, GLOBAL_TRANSITION_PRESET_SEC, GLOBAL_TRANSITION_TEMPLATES, TRANSITION_TYPES, buildGlobalTransitionStyleMap, buildTimestampMontageFilename, buildTransitionsPayload, clipBasename, clipMatchesLibraryFilter, dirnamePath, formatTransitionNodeLine, getEffectiveTransition, hydrateTransitionsFromApi, joinPathSegments, librarySearchMatch, montageToastFromError, normalizeCommentary, normalizeTransition, transitionTypeLabel, ttsLooksConfigured } from "./montage/montageWorkbenchUtils.js";
 
 export default function MontageWorkbenchDrawer({ open, onClose, layout = "drawer" }) {
   const t = useT();
@@ -92,6 +92,8 @@ export default function MontageWorkbenchDrawer({ open, onClose, layout = "drawer
   const draftDirtyBoot = useRef(true);
   const [playerAvatars, setPlayerAvatars] = useState({}); // { [player_key]: { avatar_path, avatar_url } }
   const [nameCardsEnabled, setNameCardsEnabled] = useState(false);
+  // AI 解说配音：{ enabled, language: auto|zh|en, volume: 0..2, style: hype|analyst, duck }
+  const [commentary, setCommentary] = useState(() => ({ ...DEFAULT_COMMENTARY }));
   const exportJob = useMontageStore((s) => s.exportJob);
   const setExportJob = useMontageStore((s) => s.setExportJob);
   const [exportDialog, setExportDialog] = useState({ phase: "idle", result: null, error: "" });
@@ -235,6 +237,37 @@ export default function MontageWorkbenchDrawer({ open, onClose, layout = "drawer
     }));
   }, []);
 
+  // ── AI 解说配音 ──
+  const [commentaryTtsConfigured, setCommentaryTtsConfigured] = useState(false);
+  useEffect(() => {
+    if (!open && !isPage) return undefined;
+    let cancelled = false;
+    (async () => {
+      try {
+        const { data } = await API.get("config");
+        if (!cancelled) setCommentaryTtsConfigured(ttsLooksConfigured(data?.tts));
+      } catch {
+        if (!cancelled) setCommentaryTtsConfigured(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [open, isPage]);
+  const handleCommentaryChange = useCallback((patch) => {
+    setCommentary((prev) => normalizeCommentary({ ...prev, ...(patch || {}) }));
+  }, []);
+  const commentaryPayload = useMemo(
+    () => ({
+      enabled: Boolean(commentary.enabled),
+      language: commentary.language,
+      volume: commentary.volume,
+      style: commentary.style,
+      duck: commentary.duck !== false,
+    }),
+    [commentary],
+  );
+
   const pickFile = useCallback(async (fileType, onResult) => {
     try {
       const { data } = await API.post("/file-picker", { file_type: fileType });
@@ -332,6 +365,7 @@ export default function MontageWorkbenchDrawer({ open, onClose, layout = "drawer
     bgmVolume,
     playerAvatars,
     nameCardsEnabled,
+    commentary,
     framemeldEnabled,
     sharpenEnabled,
     sharpenAmount,
@@ -904,6 +938,7 @@ export default function MontageWorkbenchDrawer({ open, onClose, layout = "drawer
         radar_enabled: radarEnabled,
         radar_items: radarItemsPayload,
         radar_candidate_state: radarCandidateState,
+        commentary: commentaryPayload,
       });
       setProjectId(data.id);
       if (data?.body?.transitions && typeof data.body.transitions === "object") {
@@ -936,6 +971,9 @@ export default function MontageWorkbenchDrawer({ open, onClose, layout = "drawer
       }
       if (typeof data?.body?.name_cards_enabled === "boolean") {
         setNameCardsEnabled(data.body.name_cards_enabled);
+      }
+      if (data?.body?.commentary && typeof data.body.commentary === "object") {
+        setCommentary(normalizeCommentary(data.body.commentary));
       }
       if (typeof data?.body?.framemeld_enabled === "boolean") {
         setFrameMeldEnabled(Boolean(data.body.framemeld_enabled) && framemeldCanEnable);
@@ -972,6 +1010,7 @@ export default function MontageWorkbenchDrawer({ open, onClose, layout = "drawer
     selectedThemeId,
     bgmVolume,
     playerAvatars,
+    commentaryPayload,
     nameCardsEnabled,
     effectiveFrameMeldEnabled,
     radarEnabled,
@@ -1056,6 +1095,7 @@ export default function MontageWorkbenchDrawer({ open, onClose, layout = "drawer
     setBgmVolume(Math.round(Math.max(0, Math.min(2, numberOr(body.bgm_volume, 0.7))) * 100));
     setPlayerAvatars(nextAvatars);
     setNameCardsEnabled(Boolean(body.name_cards_enabled));
+    setCommentary(normalizeCommentary(body.commentary));
     setFrameMeldEnabled(Boolean(body.framemeld_enabled));
     setSharpenEnabled(body.sharpen_enabled === true);
     setSharpenAmount(normalizeSharpenAmount(body.sharpen_amount));
@@ -1126,6 +1166,7 @@ export default function MontageWorkbenchDrawer({ open, onClose, layout = "drawer
         radar_enabled: radarEnabled,
         radar_items: radarItemsPayload,
         radar_candidate_state: radarCandidateState,
+        commentary: commentaryPayload,
       });
       const next = { ...data, output_path: data?.output_path || outPath };
       setExportJob(next);
@@ -1158,6 +1199,7 @@ export default function MontageWorkbenchDrawer({ open, onClose, layout = "drawer
     bgmVolume,
     playerAvatars,
     nameCardsEnabled,
+    commentaryPayload,
     effectiveFrameMeldEnabled,
     radarEnabled,
     radarItemsPayload,
@@ -1753,6 +1795,10 @@ export default function MontageWorkbenchDrawer({ open, onClose, layout = "drawer
                 nameCardsEnabled={nameCardsEnabled}
                 onPlayerAvatarChange={handlePlayerAvatarChange}
                 onNameCardsEnabledChange={setNameCardsEnabled}
+                commentary={commentary}
+                onCommentaryChange={handleCommentaryChange}
+                commentaryTtsConfigured={commentaryTtsConfigured}
+                onCommentaryOpenSettings={() => navigate("/settings?tab=parse")}
                 sharpenEnabled={effectiveSharpenEnabled}
                 sharpenAmount={sharpenAmount}
                 sharpenAvailable={sharpenCanEnable}

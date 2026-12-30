@@ -55,6 +55,16 @@ class RadarSegment(BaseModel):
     duration: float = 4.0
 
 
+class CommentaryBody(BaseModel):
+    """AI 解说配音选项（合辑导出 / 草稿均可保存）。"""
+    enabled: bool = False
+    language: str = Field(default="auto", pattern="^(auto|zh|en)$")
+    volume: float = Field(default=1.0, ge=0.0, le=2.0)
+    voice: str = Field(default="", max_length=120)
+    style: str = Field(default="hype", pattern="^(hype|analyst)$")
+    duck: bool = True
+
+
 class MontageProjectBody(BaseModel):
     project_id: Optional[int] = None
     name: str = ""
@@ -79,6 +89,7 @@ class MontageProjectBody(BaseModel):
     radar_enabled: bool = True
     radar_items: dict[str, Any] = Field(default_factory=dict)
     radar_candidate_state: dict[str, Any] = Field(default_factory=dict)
+    commentary: Optional[CommentaryBody] = None
 
 
 class MontageMediaFpsProbeBody(BaseModel):
@@ -149,6 +160,8 @@ async def save_montage_project(body: MontageProjectBody):
     proj_body["radar_enabled"] = bool(body.radar_enabled)
     proj_body["radar_items"] = dict(body.radar_items or {})
     proj_body["radar_candidate_state"] = dict(body.radar_candidate_state or {})
+    if body.commentary is not None:
+        proj_body["commentary"] = body.commentary.model_dump()
     if body.theme_id is not None:
         tid = str(body.theme_id).strip()
         if tid:
@@ -242,6 +255,7 @@ class MontageExportBody(BaseModel):
     radar_items: Optional[dict[str, Any]] = None
     radar_candidate_state: Optional[dict[str, Any]] = None
     timeline_ids: Optional[list[str]] = None
+    commentary: Optional[CommentaryBody] = None  # None = inherit from project extras
 
 
 async def _run_montage_export_job(job: MontageExportJob, prepared: dict[str, Any]) -> None:
@@ -300,10 +314,46 @@ async def _run_montage_export_job(job: MontageExportJob, prepared: dict[str, Any
                 job.stage_progress = max(0.0, min(1.0, float(detail["stage_progress"])))
 
     bake_dir: Optional[Path] = None
+    commentary_dir: Optional[Path] = None
     try:
         radar_spec = prepared.pop("radar_spec", None)
         clip_path_by_id = prepared.pop("clip_path_by_id", None) or {}
         name_cards_by_clip_id = prepared.pop("name_cards_by_clip_id", None)
+        commentary_spec = prepared.pop("commentary", None)
+        if commentary_spec and getattr(commentary_spec.get("options"), "enabled", False):
+            # AI 解说：先给每个片段生成带人声的副本，再交给原有拼接流程（转场 / BGM / 名牌不变）
+            from ..commentary.pipeline import prepare_commentary_clips
+
+            job.stage = "commentary"
+            job.progress = max(job.progress, 0.02)
+            commentary_dir = Path(job.output_path).parent / f".commentary_{job.export_id}"
+
+            def _commentary_progress(fraction: float, stage: str) -> None:
+                on_progress(0.02 + 0.08 * max(0.0, min(1.0, fraction)), stage, {"stage_progress": fraction})
+
+            commentary_result = await prepare_commentary_clips(
+                ffmpeg_bin=prepared["ffmpeg_bin"],
+                rows=commentary_spec["rows"],
+                clip_ids=list(commentary_spec["clip_ids"]),
+                options=commentary_spec["options"],
+                config=commentary_spec["config"],
+                work_dir=commentary_dir,
+                progress=_commentary_progress,
+                cancel_event=job.cancel_event,
+            )
+            for cid, voiced in commentary_result.clip_paths.items():
+                clip_path_by_id[int(cid)] = voiced
+            prepared["clip_paths"] = [
+                Path(clip_path_by_id.get(int(rid), p))
+                for rid, p in zip(prepared["clip_row_ids"], prepared["clip_paths"])
+            ]
+            export_event(
+                "commentary_prepared",
+                status="running",
+                language=commentary_result.language,
+                voiced_clips=len(commentary_result.clip_paths),
+                skipped_clips=len(commentary_result.skipped),
+            )
         if radar_spec and radar_spec.get("use_new"):
             from ..features.cs_data_radar.export_bake import (
                 bake_candidate_videos,
@@ -452,10 +502,12 @@ async def _run_montage_export_job(job: MontageExportJob, prepared: dict[str, Any
         )
         return
     finally:
-        if bake_dir is not None:
-            import shutil
+        import shutil
 
+        if bake_dir is not None:
             shutil.rmtree(bake_dir, ignore_errors=True)
+        if commentary_dir is not None:
+            shutil.rmtree(commentary_dir, ignore_errors=True)
 
     job.status = "done"
     job.stage = "done"
@@ -604,6 +656,21 @@ async def montage_export(body: MontageExportBody):
         if body.framemeld_enabled is not None
         else bool(extras.get("framemeld_enabled")) if isinstance(extras, dict) else False
     )
+
+    # AI 解说：请求优先，其次草稿；开启时要求 TTS 已配置，否则在排队前就报错
+    from ..commentary.pipeline import CommentaryOptions
+    from ..commentary.tts_client import tts_is_configured
+
+    if body.commentary is not None:
+        commentary_raw: Optional[dict[str, Any]] = body.commentary.model_dump()
+    else:
+        raw_c = extras.get("commentary") if isinstance(extras, dict) else None
+        commentary_raw = raw_c if isinstance(raw_c, dict) else None
+    commentary_opts = CommentaryOptions.from_mapping(commentary_raw)
+    if commentary_opts.enabled and not tts_is_configured(cfg.tts):
+        from ..api_errors import error_detail
+
+        raise HTTPException(400, error_detail("MONTAGE_COMMENTARY_TTS_NOT_CONFIGURED"))
 
     # cs数据图：统一时间线（新）或旧版 before_clip 段
     radar_segments_eff: list[RadarSegment]
@@ -776,6 +843,7 @@ async def montage_export(body: MontageExportBody):
     snap["radar_enabled"] = radar_enabled_eff
     snap["radar_items"] = radar_plan.get("radar_items") or {}
     snap["radar_candidate_state"] = radar_candidate_state_eff if isinstance(radar_candidate_state_eff, dict) else {}
+    snap["commentary"] = commentary_opts.to_mapping()
     export_id = await montage_db.create_export(
         project_id=int(body.project_id) if body.project_id is not None else None,
         body=snap,
@@ -792,6 +860,7 @@ async def montage_export(body: MontageExportBody):
         clip_count=len(clip_paths),
         requested_encoder=cfg.montage_encoder or "auto",
         framemeld_enabled=framemeld_enabled_eff,
+        commentary_enabled=commentary_opts.enabled,
     )
 
     job = MontageExportJob(
@@ -826,6 +895,12 @@ async def montage_export(body: MontageExportBody):
         },
         "clip_path_by_id": clip_path_by_id,
         "name_cards_by_clip_id": name_cards_by_clip_id if name_cards_enabled_eff else None,
+        "commentary": {
+            "options": commentary_opts,
+            "rows": rows,
+            "clip_ids": [int(x) for x in clip_ids],
+            "config": cfg,
+        },
     }
     job.task = asyncio.create_task(_run_montage_export_job(job, prepared))
     return montage_export_job_snapshot(job)

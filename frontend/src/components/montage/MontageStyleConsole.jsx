@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { CollapsibleSection } from "./MontageWorkbenchPanels";
 import { MontagePlayerAssetsPanel } from "./MontagePlayerAssetsPanel";
+import { MontageCommentaryPanel } from "./MontageCommentaryPanel";
 import CsDataRadarPanel from "../../features/cs-data-radar/CsDataRadarPanel";
 import { useT } from "../../i18n/useT.js";
 import { humanizeMontageError } from "../../utils/formatMontageApiError.js";
@@ -202,6 +203,11 @@ export function MontageStyleConsole({
   nameCardsEnabled,
   onPlayerAvatarChange,
   onNameCardsEnabledChange,
+  // AI 解说配音
+  commentary = null,
+  onCommentaryChange,
+  commentaryTtsConfigured = false,
+  onCommentaryOpenSettings,
   sharpenEnabled = false,
   sharpenAmount = 0.15,
   sharpenAvailable = false,
@@ -260,6 +266,7 @@ export function MontageStyleConsole({
     { id: "intro", active: introFilled, label: t("montage.exportChecklistIntro") },
     { id: "outro", active: outroFilled, label: t("montage.exportChecklistOutro") },
     { id: "cards", active: nameCardsFilled, label: t("montage.consoleExportOptionalNameCards") },
+    { id: "commentary", active: Boolean(commentary?.enabled), label: t("montage.commentaryTitle") },
     { id: "radar", active: radarItems.length > 0, label: t("radar.consoleTabTitle") },
   ];
   const optionalActiveCount = optionalItems.filter((item) => item.active).length;
@@ -482,6 +489,19 @@ export function MontageStyleConsole({
               onBrowse={onFilePick ? () => onFilePick("video_or_image", onOutroPathChange) : undefined}
               imageDuration={outroDuration}
               onImageDurationChange={onOutroDurationChange}
+            />
+          </CollapsibleSection>)}
+
+          {activeTab === "media" && (<CollapsibleSection
+            title={t("montage.commentarySectionTitle")}
+            hint={t("montage.commentarySectionHint")}
+            defaultOpen={Boolean(commentary?.enabled)}
+          >
+            <MontageCommentaryPanel
+              commentary={commentary}
+              onChange={onCommentaryChange}
+              ttsConfigured={commentaryTtsConfigured}
+              onOpenSettings={onCommentaryOpenSettings}
             />
           </CollapsibleSection>)}
 

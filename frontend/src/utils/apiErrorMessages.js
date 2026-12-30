@@ -85,6 +85,9 @@ export const API_ERROR_I18N_KEYS = {
   MONTAGE_RADAR_BAKE_FAILED: "montage.err.radarBakeFailed",
   MONTAGE_RADAR_IMAGE_MISSING: "montage.err.radarImageMissing",
   RADAR_IMAGE_MISSING: "montage.err.radarImageMissing",
+  MONTAGE_COMMENTARY_TTS_NOT_CONFIGURED: "montage.err.commentaryTtsNotConfigured",
+  MONTAGE_COMMENTARY_TTS_FAILED: "montage.err.commentaryTtsFailed",
+  MONTAGE_COMMENTARY_MIX_FAILED: "montage.err.commentaryMixFailed",
 };
 
 export const API_ERROR_SUBTITLE_KEYS = {
