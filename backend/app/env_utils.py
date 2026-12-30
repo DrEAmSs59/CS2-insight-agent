@@ -351,6 +351,8 @@ class TTSConfig(BaseModel):
     # 解说风格参考：大模型写词时模仿它的节奏用词。url 仅作记录，text 才是真正喂给模型的内容
     style_reference_url: str = ""
     style_reference_text: str = Field(default="", max_length=12000)
+    # 风格包目录：用户自己的解说资产仓库本地克隆（lessons/ prompts/ references/ samples/），留空不用
+    style_pack_dir: str = ""
 
     @field_validator("base_url")
     @classmethod

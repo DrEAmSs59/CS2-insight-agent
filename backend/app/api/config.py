@@ -365,6 +365,18 @@ async def fetch_commentary_reference(body: CommentaryReferenceFetchBody):
     }
 
 
+class StylePackStatusBody(BaseModel):
+    dir: str = Field(default="", max_length=1000)
+
+
+@router.post("/api/config/style-pack/status")
+def style_pack_status(body: StylePackStatusBody):
+    """设置页：检查风格包目录（不保存），返回各类资产数量。"""
+    from ..commentary.style_pack import pack_status
+
+    return pack_status(body.dir)
+
+
 @router.post("/api/config/test-tts")
 async def test_tts_connection():
     """用当前保存的 TTS 配置合成一句短语，确认接口可用。"""

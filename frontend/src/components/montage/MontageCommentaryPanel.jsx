@@ -288,6 +288,11 @@ export function MontageCommentaryPanel({
         {script && !script.llm_active ? (
           <p className="mt-1.5 text-[11px] leading-relaxed text-cs2-text-muted">{t("montage.commentaryScriptLlmTip")}</p>
         ) : null}
+        {script?.style_pack?.active ? (
+          <p className="mt-1.5 text-[11px] text-cs2-text-muted" data-testid="montage-commentary-pack">
+            {t("montage.commentaryStylePackActive", { refs: script.style_pack.reference_files ?? 0 })}
+          </p>
+        ) : null}
         {scriptClips.length > 0 ? (
           <div className="mt-2 space-y-2">
             {scriptClips.map((clip, index) => (

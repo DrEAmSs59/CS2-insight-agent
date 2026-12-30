@@ -531,6 +531,7 @@ export default {
   "montage.commentarySource_template": "template",
   "montage.commentarySource_llm": "LLM",
   "montage.commentarySource_manual": "edited",
+  "montage.commentaryStylePackActive": "Style pack active: {refs} reference file(s) feed the writer; exported lines are archived to the repo samples.",
   "montage.err.commentaryTtsNotConfigured": "AI commentary is enabled but no text-to-speech endpoint is configured. Add a TTS endpoint under Settings → Parse & AI, or disable commentary before exporting.",
   "montage.err.commentaryTtsFailed": "Commentary speech synthesis failed ({reason}). Check the TTS endpoint, API key and model name, or run “Test TTS” in Settings first.",
   "montage.err.commentaryMixFailed": "Failed to mix the commentary track into clip {name}. Make sure FFmpeg is a full build, or disable commentary for now.",

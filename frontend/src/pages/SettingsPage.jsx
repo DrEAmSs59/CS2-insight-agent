@@ -197,7 +197,8 @@ function buildConfigPayload(config) {
       response_format: tts.response_format ?? "wav",
       instructions: tts.instructions ?? "",
       style_reference_url: tts.style_reference_url ?? "",
-      style_reference_text: tts.style_reference_text ?? ""
+      style_reference_text: tts.style_reference_text ?? "",
+      style_pack_dir: tts.style_pack_dir ?? ""
     }
   };
 }
@@ -776,6 +777,37 @@ export default function SettingsPage() {
   // ─── TTS（AI 解说配音）连接测试：先保存当前配置，再让后端合成一句试听 ───
   const [ttsTest, setTtsTest] = useState({ busy: false, message: null });
   const [refFetch, setRefFetch] = useState({ busy: false, message: null });
+  const [packStatus, setPackStatus] = useState({ busy: false, message: null });
+  const handleCheckStylePack = useCallback(async () => {
+    if (!config || packStatus.busy) return;
+    const dir = String(config.tts?.style_pack_dir || "").trim();
+    if (!dir) return;
+    setPackStatus({ busy: true, message: null });
+    try {
+      const { data } = await API.post("config/style-pack/status", { dir });
+      if (!data?.exists) {
+        setPackStatus({ busy: false, message: { text: t("settings.stylePackMissing"), tone: "error" } });
+        return;
+      }
+      setPackStatus({ busy: false, message: { text: t("settings.stylePackStatus", {
+        refs: data.reference_files ?? 0,
+        lessons: (data.lessons || []).join("/") || "-",
+        prompts: (data.system_prompts || []).join("/") || "-",
+        samples: data.samples ?? 0,
+      }), tone: "ok" } });
+    } catch (e) {
+      const msg = e?.response?.data?.detail ?? e?.message ?? String(e);
+      setPackStatus({ busy: false, message: { text: typeof msg === "string" ? msg : JSON.stringify(msg), tone: "error" } });
+    }
+  }, [config, packStatus.busy, t]);
+  const browseStylePack = useCallback(async () => {
+    try {
+      const selected = await browseDirectory(String(config?.tts?.style_pack_dir || ""));
+      if (selected) set("tts.style_pack_dir", selected);
+    } catch {
+      /* 用户取消 */
+    }
+  }, [browseDirectory, config, set]);
   const handleFetchCommentaryReference = useCallback(async () => {
     if (!config || refFetch.busy) return;
     const url = String(config.tts?.style_reference_url || "").trim();
@@ -1324,6 +1356,16 @@ export default function SettingsPage() {
                   </SettingsRow>
                   <SettingsRow label={t("settings.labelTtsRefText")} description={tts.style_reference_text ? t("settings.ttsRefChars", { chars: String(tts.style_reference_text).length }) : null} stacked>
                     <TextArea value={tts.style_reference_text ?? ""} onChange={v => set("tts.style_reference_text", String(v).slice(0, 12000))} rows={6} placeholder={t("settings.ttsRefTextPlaceholder")} className="w-full" />
+                  </SettingsRow>
+                  <SettingsSubhead>{t("settings.stylePackTitle")}</SettingsSubhead>
+                  <SettingsNote tone="neutral" icon={Info}>{t("settings.stylePackHint")}</SettingsNote>
+                  <SettingsRow label={t("settings.labelStylePackDir")} stacked>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <TextInput value={tts.style_pack_dir ?? ""} onChange={v => { set("tts.style_pack_dir", v); setPackStatus({ busy: false, message: null }); }} placeholder="D:\\repos\\cs-caster-model" ariaLabel={t("settings.labelStylePackDir")} mono className="flex-1 basis-60" />
+                      <SettingsButton onClick={() => void browseStylePack()}>{t("settings.browseBtn")}</SettingsButton>
+                      <SettingsButton onClick={() => void handleCheckStylePack()} busy={packStatus.busy} disabled={packStatus.busy || !String(tts.style_pack_dir || "").trim()}>{t("settings.btnStylePackCheck")}</SettingsButton>
+                    </div>
+                    <MessageText message={packStatus.message} />
                   </SettingsRow>
                 </SettingsGroup>
 

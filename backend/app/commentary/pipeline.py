@@ -10,6 +10,7 @@ from typing import Any, Callable, Optional
 
 from ..env_utils import AppConfig, get_data_dir, llm_api_key_configured
 from ..montage_exceptions import MontageComposerError
+from .style_pack import load_style_pack
 from .mixer import VoiceCue, mix_voice_into_clip, probe_media_duration
 from .script import (
     ClipFacts,
@@ -19,6 +20,7 @@ from .script import (
     facts_from_row,
     resolve_commentary_language,
 )
+from .style_pack import append_approved_sample, build_sample
 from .tts_client import TTSClient, TTSError, tts_cache_key, tts_is_configured
 
 logger = logging.getLogger(__name__)
@@ -85,6 +87,7 @@ class CommentaryResult:
     clip_paths: dict[int, Path] = field(default_factory=dict)
     scripts: dict[int, CommentaryScript] = field(default_factory=dict)
     skipped: list[int] = field(default_factory=list)
+    archived: list[int] = field(default_factory=list)  # 已追加到风格包 samples 的片段
 
 
 def commentary_cache_dir() -> Path:
@@ -112,9 +115,15 @@ def build_script_writer(cfg: AppConfig, options: CommentaryOptions) -> Optional[
         return None
     if key.startswith("****"):
         return None
+    pack = load_style_pack(getattr(cfg.tts, "style_pack_dir", ""))
+    reference_parts = [p for p in ((pack.reference_text if pack else ""), (cfg.tts.style_reference_text or "")) if p.strip()]
     try:
         return CommentaryScriptWriter.from_llm_config(
-            llm, style=options.style, reference_text=(cfg.tts.style_reference_text or ""),
+            llm,
+            style=options.style,
+            reference_text="\n\n".join(reference_parts),
+            lessons=(pack.lessons if pack else None),
+            system_prompts=(pack.system_prompts if pack else None),
         )
     except ValueError as exc:
         logger.warning("commentary: LLM writer unavailable, falling back to templates: %s", exc)
@@ -207,6 +216,11 @@ async def prepare_commentary_clips(
         facts: ClipFacts = facts_from_row(row, duration_sec=duration)
         script = await build_script(facts, language, script_writer, override_texts=options.lines.get(clip_id))
         result.scripts[clip_id] = script
+        if script.lines and clip_id in options.lines and getattr(config.tts, "style_pack_dir", ""):
+            # 用户在预览面板里看过/改过这段的词并导出了：归档为一条审过的样本
+            sample = build_sample(facts=facts, lines=script.lines, language=language, style=options.style, source="approved")
+            if append_approved_sample(config.tts.style_pack_dir, sample):
+                result.archived.append(clip_id)
         if not script.lines:
             result.skipped.append(clip_id)
             if progress:

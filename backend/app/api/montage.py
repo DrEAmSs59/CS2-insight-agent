@@ -132,10 +132,18 @@ async def montage_commentary_preview(body: CommentaryPreviewBody):
                 for line in script.lines
             ],
         })
+    from ..commentary.style_pack import load_style_pack
+
+    pack = load_style_pack(getattr(cfg.tts, "style_pack_dir", ""))
     return {
         "language": language,
         "llm_active": writer is not None,
         "tts_configured": tts_is_configured(cfg.tts),
+        "style_pack": {
+            "active": bool(pack and pack.active),
+            "reference_files": len(pack.reference_files) if pack else 0,
+            "lessons": sorted(pack.lessons) if pack else [],
+        },
         "clips": clips,
     }
 
@@ -459,6 +467,7 @@ async def _run_montage_export_job(job: MontageExportJob, prepared: dict[str, Any
                 language=commentary_result.language,
                 voiced_clips=len(commentary_result.clip_paths),
                 skipped_clips=len(commentary_result.skipped),
+                archived_clips=len(commentary_result.archived),
             )
         if radar_spec and radar_spec.get("use_new"):
             from ..features.cs_data_radar.export_bake import (

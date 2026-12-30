@@ -637,5 +637,11 @@ export default {
   "settings.ttsRefFetchOk": "Fetched {chars} characters of captions ({lang}{auto}) and saved them as the reference.",
   "settings.ttsRefAuto": ", auto-generated",
   "settings.ttsRefFetchFail": "Fetch failed: {msg}",
+  "settings.stylePackTitle": "Style pack folder (commentary asset repo)",
+  "settings.stylePackHint": "Point at the local clone of your own commentary asset repo (e.g. cs-caster-model): lessons/ caster lessons, prompts/ system prompts and every .txt under references/ are read when writing lines; on export, lines you reviewed in the preview panel are appended with clip data to samples/approved_lines.jsonl. Leave empty to use built-ins only.",
+  "settings.labelStylePackDir": "Repo folder",
+  "settings.btnStylePackCheck": "Check",
+  "settings.stylePackMissing": "Folder does not exist or cannot be read.",
+  "settings.stylePackStatus": "Found: {refs} reference file(s) · lessons {lessons} · system prompts {prompts} · {samples} approved sample(s)",
   "settings.ttsLocalHint": "Local address detected: the key can stay empty. Make sure VoxCPM / vLLM-Omni is running and exposes /v1/audio/speech.",
 };

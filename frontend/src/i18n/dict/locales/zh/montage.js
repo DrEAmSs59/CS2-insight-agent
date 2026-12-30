@@ -531,6 +531,7 @@ export default {
   "montage.commentarySource_template": "模板",
   "montage.commentarySource_llm": "大模型",
   "montage.commentarySource_manual": "已手改",
+  "montage.commentaryStylePackActive": "已启用风格包：{refs} 个语料文件参与写词；导出后这些词会归档到仓库 samples。",
   "montage.err.commentaryTtsNotConfigured": "已开启 AI 解说，但还没有配置语音合成接口。请到设置 → 解析与 AI 填写 TTS 地址，或关闭解说后再导出。",
   "montage.err.commentaryTtsFailed": "解说语音合成失败（{reason}）。请检查 TTS 接口地址、密钥与模型名，或先在设置页点击「测试 TTS」。",
   "montage.err.commentaryMixFailed": "解说音轨混入片段失败：{name}。请确认 FFmpeg 为完整版，或暂时关闭解说。",

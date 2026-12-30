@@ -101,3 +101,15 @@ describe("MontageCommentaryPanel script preview", () => {
     // onPlayLine 未传入 → 不抛错、不调用
   });
 });
+
+describe("MontageCommentaryPanel style pack badge", () => {
+  it("shows the style pack line when the preview reports it active", () => {
+    renderPanel({ script: { ...SCRIPT, style_pack: { active: true, reference_files: 3, lessons: ["en"] } } });
+    expect(screen.getByTestId("montage-commentary-pack")).toBeTruthy();
+  });
+
+  it("hides it otherwise", () => {
+    renderPanel({ script: { ...SCRIPT, style_pack: { active: false, reference_files: 0, lessons: [] } } });
+    expect(screen.queryByTestId("montage-commentary-pack")).toBeNull();
+  });
+});

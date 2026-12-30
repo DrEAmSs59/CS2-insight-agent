@@ -416,13 +416,26 @@ _CATEGORY_LABEL = {
 }
 
 
-def select_system_prompt(language: str, style: str, reference_text: str = "") -> str:
+def select_system_prompt(
+    language: str,
+    style: str,
+    reference_text: str = "",
+    *,
+    lesson_override: Optional[str] = None,
+    system_override: Optional[str] = None,
+) -> str:
+    """``lesson_override`` / ``system_override`` 来自风格包目录，替换内置的解说课 / 系统提示。"""
     lang = "en" if language == "en" else "zh"
     st = style if style in ("hype", "analyst") else "hype"
     base = _SYSTEM_EN if lang == "en" else _SYSTEM_ZH
-    prompt = base.format(style=_STYLE[(lang, st)])
+    if system_override and "{style}" in system_override:
+        base = system_override
+    try:
+        prompt = base.format(style=_STYLE[(lang, st)])
+    except (KeyError, IndexError, ValueError):
+        prompt = (_SYSTEM_EN if lang == "en" else _SYSTEM_ZH).format(style=_STYLE[(lang, st)])
     if st == "hype":
-        prompt += "\n\n" + _CASTER_LESSON[lang]
+        prompt += "\n\n" + (lesson_override or _CASTER_LESSON[lang])
     ref = (reference_text or "").strip()
     if ref:
         from .style_reference import reference_excerpt
@@ -525,6 +538,8 @@ class CommentaryScriptWriter:
         timeout_seconds: float = 40.0,
         style: str = "hype",
         reference_text: str = "",
+        lessons: Optional[dict[str, str]] = None,
+        system_prompts: Optional[dict[str, str]] = None,
     ):
         from openai import AsyncOpenAI, DefaultAsyncHttpxClient
 
@@ -545,6 +560,8 @@ class CommentaryScriptWriter:
         self._timeout = timeout_seconds
         self._style = style
         self._reference_text = (reference_text or "").strip()
+        self._lessons = dict(lessons or {})
+        self._system_prompts = dict(system_prompts or {})
 
     @classmethod
     def from_llm_config(cls, llm: Any, **kwargs: Any) -> "CommentaryScriptWriter":
@@ -563,7 +580,11 @@ class CommentaryScriptWriter:
         create_kwargs: dict[str, Any] = {
             "model": self._model,
             "messages": [
-                {"role": "system", "content": select_system_prompt(language, self._style, self._reference_text)},
+                {"role": "system", "content": select_system_prompt(
+                    language, self._style, self._reference_text,
+                    lesson_override=self._lessons.get("en" if language == "en" else "zh"),
+                    system_override=self._system_prompts.get("en" if language == "en" else "zh"),
+                )},
                 {"role": "user", "content": build_user_message(facts, slots, language)},
             ],
             "temperature": completion_temperature(self._model, self._base_url, 0.8),

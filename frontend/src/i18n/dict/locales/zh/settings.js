@@ -637,5 +637,11 @@ export default {
   "settings.ttsRefFetchOk": "已抓到 {chars} 字字幕（{lang}{auto}），已保存为参考。",
   "settings.ttsRefAuto": "，自动字幕",
   "settings.ttsRefFetchFail": "抓取失败：{msg}",
+  "settings.stylePackTitle": "风格包目录（解说资产仓库）",
+  "settings.stylePackHint": "指向你自己维护的解说资产仓库本地克隆（如 cs-caster-model）：写词时读取 lessons/ 的解说课、prompts/ 的系统提示和 references/ 下所有 .txt 语料；导出时把预览面板里审过的词连同片段数据追加到 samples/approved_lines.jsonl。留空则只用内置内容。",
+  "settings.labelStylePackDir": "仓库目录",
+  "settings.btnStylePackCheck": "检查",
+  "settings.stylePackMissing": "目录不存在或无法访问。",
+  "settings.stylePackStatus": "已识别：语料 {refs} 个文件 · 解说课 {lessons} · 系统提示 {prompts} · 审过样本 {samples} 条",
   "settings.ttsLocalHint": "检测到本机地址：密钥可留空。请确认 VoxCPM / vLLM-Omni 等服务已启动并暴露 /v1/audio/speech。",
 };
