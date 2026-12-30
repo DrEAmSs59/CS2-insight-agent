@@ -208,6 +208,13 @@ export function MontageStyleConsole({
   onCommentaryChange,
   commentaryTtsConfigured = false,
   onCommentaryOpenSettings,
+  commentaryScript = null,
+  commentaryScriptStale = false,
+  commentaryGenerating = false,
+  onCommentaryGenerate,
+  onCommentaryLineChange,
+  onCommentaryPlayLine,
+  commentaryPlayingText = "",
   sharpenEnabled = false,
   sharpenAmount = 0.15,
   sharpenAvailable = false,
@@ -502,6 +509,14 @@ export function MontageStyleConsole({
               onChange={onCommentaryChange}
               ttsConfigured={commentaryTtsConfigured}
               onOpenSettings={onCommentaryOpenSettings}
+              clipCount={Array.isArray(clips) ? clips.length : clipCount}
+              script={commentaryScript}
+              scriptStale={commentaryScriptStale}
+              generating={commentaryGenerating}
+              onGenerate={onCommentaryGenerate}
+              onLineChange={onCommentaryLineChange}
+              onPlayLine={onCommentaryPlayLine}
+              playingText={commentaryPlayingText}
             />
           </CollapsibleSection>)}
 

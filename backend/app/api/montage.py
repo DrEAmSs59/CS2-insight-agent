@@ -11,7 +11,7 @@ from typing import Annotated, Any, Optional
 
 from fastapi import APIRouter, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field, TypeAdapter, ValidationError
+from pydantic import BaseModel, Field, TypeAdapter, ValidationError, field_validator
 
 from ..databases import montage_db
 from ..env_utils import get_data_dir, load_config
@@ -63,6 +63,112 @@ class CommentaryBody(BaseModel):
     voice: str = Field(default="", max_length=120)
     style: str = Field(default="hype", pattern="^(hype|analyst)$")
     duck: bool = True
+    # 预览面板确认过的解说词：clip_id(str) -> 按槽位顺序的文本；缺省 = 导出时自动生成
+    lines: Optional[dict[str, list[str]]] = None
+
+    @field_validator("lines")
+    @classmethod
+    def _clamp_lines(cls, v: Optional[dict[str, list[str]]]) -> Optional[dict[str, list[str]]]:
+        if not v:
+            return None
+        out: dict[str, list[str]] = {}
+        for k, texts in list(v.items())[:200]:
+            out[str(k)] = [str(t or "").strip()[:300] for t in (texts or [])][:4]
+        return out
+
+
+class CommentaryPreviewBody(BaseModel):
+    """「先生成解说」：为时间线上的片段产出解说词，供用户审改后再导出。"""
+    recorded_clip_ids: list[int] = Field(default_factory=list, max_length=200)
+    commentary: Optional[CommentaryBody] = None
+    regenerate: bool = False  # True = 忽略 commentary.lines 里已有的词，重新生成
+
+
+class CommentaryPreviewAudioBody(BaseModel):
+    text: str = Field(min_length=1, max_length=300)
+    language: str = Field(default="auto", pattern="^(auto|zh|en)$")
+    voice: str = Field(default="", max_length=120)
+
+
+@router.post("/api/montage/commentary/preview")
+async def montage_commentary_preview(body: CommentaryPreviewBody):
+    from ..commentary.pipeline import CommentaryOptions, build_script_writer
+    from ..commentary.script import build_script, chars_budget, facts_from_row, resolve_commentary_language
+    from ..commentary.tts_client import tts_is_configured
+
+    cfg = load_config()
+    raw = body.commentary.model_dump() if body.commentary is not None else {}
+    if body.regenerate:
+        raw.pop("lines", None)
+    opts = CommentaryOptions.from_mapping(raw)
+    language = resolve_commentary_language(opts.language, cfg.locale)
+    writer = build_script_writer(cfg, opts)
+    ids = [int(x) for x in body.recorded_clip_ids]
+    rows = await montage_db.get_recorded_clips_by_ids(ids) if ids else {}
+    clips: list[dict[str, Any]] = []
+    for cid in ids:
+        row = rows.get(cid)
+        if not row:
+            clips.append({"clip_id": cid, "missing": True, "lines": []})
+            continue
+        facts = facts_from_row(row)
+        script = await build_script(facts, language, writer, override_texts=opts.lines.get(cid))
+        clips.append({
+            "clip_id": cid,
+            "round": facts.round,
+            "player": facts.player,
+            "kill_count": facts.kill_count,
+            "category": facts.category,
+            "duration_sec": facts.duration_sec,
+            "source": script.source,
+            "lines": [
+                {
+                    "kind": line.kind,
+                    "at_sec": line.at_sec,
+                    "window_sec": line.window_sec,
+                    "max_chars": chars_budget(line.window_sec, script.language),
+                    "text": line.text,
+                }
+                for line in script.lines
+            ],
+        })
+    return {
+        "language": language,
+        "llm_active": writer is not None,
+        "tts_configured": tts_is_configured(cfg.tts),
+        "clips": clips,
+    }
+
+
+@router.post("/api/montage/commentary/preview-audio")
+async def montage_commentary_preview_audio(body: CommentaryPreviewAudioBody):
+    """把一句解说词合成成音频返回，供预览面板试听；走与导出相同的缓存。"""
+    from ..api_errors import error_detail
+    from ..commentary.pipeline import CommentaryOptions, commentary_cache_dir, pick_voice, synthesize_cached
+    from ..commentary.script import resolve_commentary_language
+    from ..commentary.tts_client import TTSClient, TTSError, tts_is_configured
+
+    cfg = load_config()
+    if not tts_is_configured(cfg.tts):
+        raise HTTPException(400, error_detail("MONTAGE_COMMENTARY_TTS_NOT_CONFIGURED"))
+    language = resolve_commentary_language(body.language, cfg.locale)
+    opts = CommentaryOptions.from_mapping({"enabled": True, "language": language, "voice": body.voice})
+    client = TTSClient.from_config(cfg.tts)
+    fmt = cfg.tts.response_format or "wav"
+    try:
+        path = await synthesize_cached(
+            client,
+            text=body.text.strip(),
+            voice=pick_voice(cfg, opts, language),
+            speed=float(cfg.tts.speed or 1.0),
+            response_format=fmt,
+            instructions=cfg.tts.instructions or "",
+            cache_dir=commentary_cache_dir(),
+        )
+    except TTSError as e:
+        raise HTTPException(502, error_detail("MONTAGE_COMMENTARY_TTS_FAILED", reason=f"{e.code}: {e.detail}")) from e
+    media = {"mp3": "audio/mpeg", "wav": "audio/wav", "flac": "audio/flac", "aac": "audio/aac", "opus": "audio/ogg", "pcm": "application/octet-stream"}.get(fmt, "application/octet-stream")
+    return FileResponse(path, media_type=media, headers={"Cache-Control": "no-store"})
 
 
 class MontageProjectBody(BaseModel):

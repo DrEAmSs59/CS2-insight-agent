@@ -348,6 +348,9 @@ class TTSConfig(BaseModel):
     response_format: str = "wav"
     # 可选的风格指令（OpenAI gpt-4o-mini-tts 的 instructions；不支持的服务会忽略）
     instructions: str = ""
+    # 解说风格参考：大模型写词时模仿它的节奏用词。url 仅作记录，text 才是真正喂给模型的内容
+    style_reference_url: str = ""
+    style_reference_text: str = Field(default="", max_length=12000)
 
     @field_validator("base_url")
     @classmethod

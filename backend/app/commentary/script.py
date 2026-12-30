@@ -35,8 +35,14 @@ EN_CHARS_PER_WORD = 5.6  # 含空格
 
 INTRO_START_SEC = 0.6
 PAYOFF_GAP_SEC = 0.5
+# 反应句最晚从「最后一杀落地前 PAYOFF_LEAD_SEC」开始喊：录制器固定在最后一杀后约 1 秒收尾，
+# 真正的赛事解说也是在枪响那一刻就喊出来，而不是等画面安静。
+PAYOFF_LEAD_SEC = 0.4
 TAIL_MARGIN_SEC = 0.3
+PAYOFF_TAIL_MARGIN_SEC = 0.1
 MIN_SLOT_SEC = 1.5
+MIN_PAYOFF_SEC = 1.0
+MIN_INTRO_SEC = 1.2
 MAX_INTRO_SEC = 10.0
 MAX_PAYOFF_SEC = 8.0
 
@@ -138,18 +144,31 @@ def plan_slots(facts: ClipFacts) -> list[CommentarySlot]:
         return slots
 
     first, last = marks[0], marks[-1]
-    # 开场：尽量在第一杀之前说完；没空间就压到片段前 45%
-    intro_window = first - INTRO_START_SEC - 0.2
-    if intro_window < MIN_SLOT_SEC:
-        intro_window = dur * 0.45 - INTRO_START_SEC
-    intro_window = min(MAX_INTRO_SEC, intro_window)
-    if intro_window >= MIN_SLOT_SEC:
-        slots.append(CommentarySlot("intro", INTRO_START_SEC, round(intro_window, 3)))
 
+    # 反应句：优先放在最后一杀之后；尾巴不够就提前到最后一杀落地前 PAYOFF_LEAD_SEC 开始，
+    # 用短句（"Double kill!"）压着枪声喊出来。
+    payoff: Optional[CommentarySlot] = None
     payoff_at = last + PAYOFF_GAP_SEC
     payoff_window = min(MAX_PAYOFF_SEC, dur - payoff_at - TAIL_MARGIN_SEC)
     if payoff_window >= MIN_SLOT_SEC:
-        slots.append(CommentarySlot("payoff", round(payoff_at, 3), round(payoff_window, 3)))
+        payoff = CommentarySlot("payoff", round(payoff_at, 3), round(payoff_window, 3))
+    else:
+        payoff_at = max(INTRO_START_SEC + MIN_INTRO_SEC + 0.2, last - PAYOFF_LEAD_SEC)
+        payoff_window = min(MAX_PAYOFF_SEC, dur - payoff_at - PAYOFF_TAIL_MARGIN_SEC)
+        if payoff_window >= MIN_PAYOFF_SEC:
+            payoff = CommentarySlot("payoff", round(payoff_at, 3), round(payoff_window, 3))
+
+    # 开场：尽量在第一杀之前说完；没空间就允许压到第一杀上，但必须在反应句开始前 0.2s 收口
+    intro_limit = (payoff.at_sec if payoff else dur - TAIL_MARGIN_SEC) - INTRO_START_SEC - 0.2
+    intro_window = first - INTRO_START_SEC - 0.2
+    if intro_window < MIN_SLOT_SEC:
+        intro_window = max(intro_window, min(dur * 0.45, 2.6) - INTRO_START_SEC)
+    intro_window = min(MAX_INTRO_SEC, intro_window, intro_limit)
+    if intro_window >= MIN_INTRO_SEC:
+        slots.append(CommentarySlot("intro", INTRO_START_SEC, round(intro_window, 3)))
+
+    if payoff is not None:
+        slots.append(payoff)
     return slots
 
 
@@ -164,10 +183,21 @@ def fit_text(text: str, budget: int, language: str) -> str:
     if len(t) <= budget:
         return t
     cut = t[:budget]
+    # 先找完整句子的结尾（感叹/问/句号）：哪怕只保留前三分之一，也比半句话强
+    enders = "!?." if language == "en" else "！？。"
+    end_at = max(cut.rfind(ch) for ch in enders)
+    if end_at >= max(3, budget // 3):
+        return cut[: end_at + 1].strip()
     breaks = _EN_BREAKS if language == "en" else _ZH_BREAKS
     best = max(cut.rfind(ch) for ch in breaks)
     if best >= budget // 2:
-        return cut[: best + 1].strip()
+        kept = cut[: best + 1].strip()
+        # 截在逗号上会让 TTS 读出悬空的半句，换成感叹号收口
+        if kept.endswith((",", ";")):
+            kept = kept[:-1].rstrip() + "!"
+        elif kept.endswith(("，", "、", "；")):
+            kept = kept[:-1].rstrip() + "！"
+        return kept
     if language == "en":
         sp = cut.rfind(" ")
         if sp >= budget // 2:
@@ -210,20 +240,56 @@ def weapon_display_name(weapon: str, language: str) -> str:
 
 # ─── 模板兜底 ────────────────────────────────────────────────────────────────
 
-_ZH_PAYOFF_BY_KILLS = {
-    1: "一枪解决，干净利落！",
-    2: "双杀到手，节奏起来了！",
-    3: "三杀！这波太稳了！",
-    4: "四杀！根本拦不住！",
-    5: "五杀！ACE！全场起立！",
+# 每档给多条备选，按 clip_id 轮换，避免一条合辑里五段听起来一模一样；
+# 语气按大型赛事决赛解说来写：短句、感叹、直接喊名字。
+_ZH_PAYOFF_BY_KILLS: dict[int, list[str]] = {
+    1: ["一枪带走！干净利落！", "点名了！这一枪太准了！", "一发入魂！{player}说不行！"],
+    2: ["双杀！{player}开始热身了！", "两个！又是两个！拦不住！", "双杀到手，节奏完全起来了！"],
+    3: ["三杀！{player}彻底燃起来了！", "三杀！全场起立！", "三杀！这是决赛级别的发挥！"],
+    4: ["四杀！不可思议的{player}！", "四个全带走！这还怎么打！"],
+    5: ["五杀！ACE！{player}一个人赢下这回合！", "ACE！全场沸腾！"],
 }
-_EN_PAYOFF_BY_KILLS = {
-    1: "One shot, clean and done!",
-    2: "Double kill, the tempo is rolling!",
-    3: "Triple kill! Ice cold!",
-    4: "Quad kill! Nobody can stop this!",
-    5: "ACE! Five for five, unbelievable!",
+_EN_PAYOFF_BY_KILLS: dict[int, list[str]] = {
+    1: ["One tap! {player} says no!", "Picked off! What a shot!", "Headshot! Lights out!"],
+    2: ["Double kill! {player} is heating up!", "Two down! Are you kidding me?!", "Double! The crowd can feel it!"],
+    3: ["Triple kill! {player} is on fire!", "Triple! The crowd is on its feet!", "Triple! That is a final-level play!"],
+    4: ["QUAD KILL! Unbelievable from {player}!", "Four of them! Nobody can stop this!"],
+    5: ["ACE! ACE! {player} does it all alone!", "ACE! The whole arena is up!"],
 }
+_ZH_INTRO_HIGHLIGHT = [
+    "第{rnd}回合，{player}{weapon_zh}，来了！",
+    "注意看{player}这一波，第{rnd}回合！",
+    "第{rnd}回合，全场目光锁定{player}！",
+    "{player}{weapon_zh}，这波要出大事！",
+]
+_EN_INTRO_HIGHLIGHT = [
+    "Round {rnd}, {player}{weapon_en}, here we go!",
+    "Watch {player} right here, round {rnd}!",
+    "Round {rnd}, all eyes on {player}!",
+    "{player}{weapon_en}, this could be huge!",
+]
+
+
+def _pick(options: list[str], seed: int) -> str:
+    return options[abs(int(seed)) % len(options)] if options else ""
+
+
+def _pick_fit(options: list[str], seed: int, budget: int, fallbacks: tuple[str, ...] = ()) -> str:
+    """从 seed 指定的位置开始轮询主备选，取第一条装得下预算的；主备选都装不下再按顺序试兜底短句；
+    连兜底都装不下就返回最短的那条（调用方允许小幅超出，由 TTS 加速消化）。"""
+    pool = [o for o in options if o]
+    if not pool and not fallbacks:
+        return ""
+    if pool:
+        start = abs(int(seed)) % len(pool)
+        for i in range(len(pool)):
+            cand = pool[(start + i) % len(pool)]
+            if len(cand) <= budget:
+                return cand
+    for cand in fallbacks:
+        if cand and len(cand) <= budget:
+            return cand
+    return min([*pool, *[f for f in fallbacks if f]], key=len)
 
 
 def template_lines(facts: ClipFacts, slots: list[CommentarySlot], language: str) -> list[str]:
@@ -234,11 +300,14 @@ def template_lines(facts: ClipFacts, slots: list[CommentarySlot], language: str)
     cat = (facts.category or "highlight").lower()
     out: list[str] = []
     for slot in slots:
+        budget = chars_budget(slot.window_sec, language)
         if language == "en":
             if slot.kind == "intro":
                 lead = f"Round {rnd}, " if rnd else ""
                 if cat == "highlight":
-                    text = f"{lead}eyes on {player}" + (f" with the {weapon}." if weapon else ".")
+                    fmt = dict(rnd=rnd, player=player, weapon_en=(f" with the {weapon}" if weapon else ""))
+                    pool = [t.format(**fmt) for t in _EN_INTRO_HIGHLIGHT] if rnd else ["{player}{weapon_en}, here we go!".format(**fmt)]
+                    text = _pick_fit(pool, facts.clip_id, budget, (f"{player}, watch this!", f"{player}!"))
                 elif cat == "fail":
                     text = f"{lead}watch {player} here, this is about to go wrong."
                 elif cat == "meme_death":
@@ -247,7 +316,9 @@ def template_lines(facts: ClipFacts, slots: list[CommentarySlot], language: str)
                     text = f"Here comes {player}'s highlight reel."
             else:
                 if cat == "highlight":
-                    text = _EN_PAYOFF_BY_KILLS.get(min(kills, 5), "What a play!")
+                    pool = [t.format(player=player) for t in _EN_PAYOFF_BY_KILLS.get(max(1, min(kills, 5)), ["What a play!"])]
+                    short = {1: ("One tap!",), 2: ("Double kill!", "Double!"), 3: ("Triple kill!", "Triple!"), 4: ("Quad kill!",), 5: ("ACE!",)}.get(max(1, min(kills, 5)), ("Wow!",))
+                    text = _pick_fit(pool, facts.clip_id, budget, short)
                 elif cat == "fail":
                     text = f"And {facts.killer_name} sends them packing." if facts.killer_name else "And that is a classic throw."
                 elif cat == "meme_death":
@@ -258,7 +329,9 @@ def template_lines(facts: ClipFacts, slots: list[CommentarySlot], language: str)
             if slot.kind == "intro":
                 lead = f"第{rnd}回合，" if rnd else ""
                 if cat == "highlight":
-                    text = f"{lead}看{player}" + (f"的{weapon}。" if weapon else "这一波。")
+                    fmt = dict(rnd=rnd, player=player, weapon_zh=(f"的{weapon}" if weapon else ""))
+                    pool = [t.format(**fmt) for t in _ZH_INTRO_HIGHLIGHT] if rnd else ["{player}{weapon_zh}，来了！".format(**fmt)]
+                    text = _pick_fit(pool, facts.clip_id, budget, (f"看{player}这波！", f"{player}来了！", f"{player}！"))
                 elif cat == "fail":
                     text = f"{lead}注意看{player}，这波要出事了。"
                 elif cat == "meme_death":
@@ -267,14 +340,17 @@ def template_lines(facts: ClipFacts, slots: list[CommentarySlot], language: str)
                     text = f"{player}的集锦来了。"
             else:
                 if cat == "highlight":
-                    text = _ZH_PAYOFF_BY_KILLS.get(min(kills, 5), "漂亮！")
+                    pool = [t.format(player=player) for t in _ZH_PAYOFF_BY_KILLS.get(max(1, min(kills, 5)), ["漂亮！"])]
+                    short = {1: ("一枪带走！",), 2: ("双杀！",), 3: ("三杀！",), 4: ("四杀！",), 5: ("ACE！",)}.get(max(1, min(kills, 5)), ("漂亮！",))
+                    text = _pick_fit(pool, facts.clip_id, budget, short)
                 elif cat == "fail":
                     text = f"被{facts.killer_name}送走了，经典下饭。" if facts.killer_name else "就这么送了，经典下饭。"
                 elif cat == "meme_death":
                     text = "又一次光荣牺牲，研发继续。"
                 else:
                     text = "这回合打得太漂亮了。"
-        out.append(fit_text(text, chars_budget(slot.window_sec, language), language))
+        # 模板句本来就短：小幅超出预算（≤3 字符）直接保留，交给 TTS 加速；别把 "DJHB！" 裁成 "DJH。"
+        out.append(text if len(text) <= budget + 3 else fit_text(text, budget, language))
     return out
 
 
@@ -301,17 +377,69 @@ _STYLE = {
     ("en", "analyst"): "Style: calm and professional, point out the key decision like an analyst, measured tone.",
 }
 
+# 「学习材料」：大型赛事决赛解说的说话方式。不是任何真实解说的原话，是按其节奏规律写的范例，
+# 让模型学的是「怎么喊」而不是抄句子。只在 hype 风格下附上。
+_CASTER_LESSON = {
+    "zh": """【学习材料：大型赛事决赛解说是怎么说话的】
+节奏规律：
+1. 开场只做一件事——把观众的眼睛引到选手身上：喊名字 + 位置/武器 + 一个悬念词（"注意看""来了""这波要出事"）。
+2. 击杀发生的瞬间就喊，不等画面安静；反应句是爆发式的短句，一到两个感叹，先喊结果再喊人名。
+3. 多杀要递进：第一个"一个！"，第二个"两个！"，第三个才上大词（"三杀！""燃起来了！"）。
+4. 用现场感的词："全场起立""根本拦不住""这是决赛级别的发挥""他知道对面在哪"。
+5. 结合事实加料：残血（"就剩一滴血！"）、经济局（"手枪打步枪！"）、穿墙/盲狙（"隔着烟就开！"）、补枪（"补上了！"）。
+6. 不要解释战术，不要完整句式，不要书面语；像在喊，不像在读。
+范例（仅学语气，不要照抄）：
+- 开场："第19回合，DJHB拿着AWP守B，注意看这一枪！"
+- 反应（双杀）："一个！又一个！DJHB直接双杀！"
+- 反应（三杀残血）："三杀！就剩一滴血啊，这怎么打出来的！"
+- 反应（经济局）："手枪打步枪！DJHB说这局我来！"
+- 反应（ACE）："五个全带走！ACE！全场起立！""",
+    "en": """LESSON: how a Major grand-final caster actually talks
+Rhythm:
+1. The intro does one job: pull every eye onto the player. Name + position/weapon + one tension word ("watch this", "here we go", "this could be huge").
+2. Call the kill the moment it lands, never after the dust settles. The reaction is a burst: one or two short exclamations, result first, name second.
+3. Multi-kills escalate: "One!" then "Two!" and only then the big words ("TRIPLE!", "he is on fire!").
+4. Arena language: "the crowd is on its feet", "nobody can stop this", "that is a grand-final play", "he knew exactly where they were".
+5. Spice it with the facts: low HP ("on one HP!"), eco round ("pistol versus rifles!"), wallbang/through smoke ("through the smoke!"), trade ("gets the trade!").
+6. No tactics explanations, no full written sentences, no analyst tone. Shout it, don't read it.
+Examples (learn the energy, do not copy):
+- Intro: "Round 19, DJHB holding B with the AWP, watch this!"
+- Reaction (double): "One! Two! DJHB with the double kill!"
+- Reaction (triple, low HP): "TRIPLE KILL! On one HP, how does he do it?!"
+- Reaction (eco): "Pistol versus rifles and DJHB says not today!"
+- Reaction (ace): "Five of them! ACE! The whole arena is on its feet!""",
+}
+
 _CATEGORY_LABEL = {
     "zh": {"highlight": "高光", "fail": "下饭（被击杀）", "meme_death": "梗死亡（反复送）", "compilation": "回合合集"},
     "en": {"highlight": "highlight", "fail": "fail (gets killed)", "meme_death": "meme death (repeat feeder)", "compilation": "round compilation"},
 }
 
 
-def select_system_prompt(language: str, style: str) -> str:
+def select_system_prompt(language: str, style: str, reference_text: str = "") -> str:
     lang = "en" if language == "en" else "zh"
     st = style if style in ("hype", "analyst") else "hype"
     base = _SYSTEM_EN if lang == "en" else _SYSTEM_ZH
-    return base.format(style=_STYLE[(lang, st)])
+    prompt = base.format(style=_STYLE[(lang, st)])
+    if st == "hype":
+        prompt += "\n\n" + _CASTER_LESSON[lang]
+    ref = (reference_text or "").strip()
+    if ref:
+        from .style_reference import reference_excerpt
+
+        excerpt = reference_excerpt(ref)
+        if lang == "en":
+            prompt += (
+                "\n\nREFERENCE CAST (user-supplied transcript of real commentary; it may be in another language or lack punctuation). "
+                "Study its rhythm, energy, catchphrases and how it calls kills, then write in that voice. Never copy sentences verbatim; "
+                "it contains no facts about the clip you are given.\n<<<\n" + excerpt + "\n>>>"
+            )
+        else:
+            prompt += (
+                "\n\n【参考解说（用户提供的真实解说字幕，可能是别的语言、可能没有标点）】"
+                "学它的节奏、情绪、口头禅和喊击杀的方式，用这种嗓音来写；不要照抄原句，它不包含你要解说的片段的任何事实。\n<<<\n" + excerpt + "\n>>>"
+            )
+    return prompt
 
 
 def build_user_message(facts: ClipFacts, slots: list[CommentarySlot], language: str) -> str:
@@ -396,6 +524,7 @@ class CommentaryScriptWriter:
         *,
         timeout_seconds: float = 40.0,
         style: str = "hype",
+        reference_text: str = "",
     ):
         from openai import AsyncOpenAI, DefaultAsyncHttpxClient
 
@@ -415,6 +544,7 @@ class CommentaryScriptWriter:
         self._base_url = bu
         self._timeout = timeout_seconds
         self._style = style
+        self._reference_text = (reference_text or "").strip()
 
     @classmethod
     def from_llm_config(cls, llm: Any, **kwargs: Any) -> "CommentaryScriptWriter":
@@ -433,11 +563,11 @@ class CommentaryScriptWriter:
         create_kwargs: dict[str, Any] = {
             "model": self._model,
             "messages": [
-                {"role": "system", "content": select_system_prompt(language, self._style)},
+                {"role": "system", "content": select_system_prompt(language, self._style, self._reference_text)},
                 {"role": "user", "content": build_user_message(facts, slots, language)},
             ],
             "temperature": completion_temperature(self._model, self._base_url, 0.8),
-            "max_tokens": 300,
+            "max_tokens": 400,
         }
         extra_body = completion_extra_body(self._model, self._base_url)
         if extra_body:
@@ -498,14 +628,21 @@ async def build_script(
     facts: ClipFacts,
     language: str,
     writer: Optional[CommentaryScriptWriter] = None,
+    override_texts: Optional[list[str]] = None,
 ) -> CommentaryScript:
+    """规划口播位并产出文本。``override_texts`` 是用户在预览面板里改过的词：
+    按槽位顺序一一对应，空字符串表示这一句不说；给了覆盖就不再调 LLM。"""
     lang = "en" if language == "en" else "zh"
     slots = plan_slots(facts)
     if not slots:
         return CommentaryScript(language=lang, lines=[], source="template")
     texts: Optional[list[str]] = None
     source = "template"
-    if writer is not None:
+    if override_texts is not None and any(str(t or "").strip() for t in override_texts):
+        texts = [str(t or "") for t in override_texts][: len(slots)]
+        texts += [""] * (len(slots) - len(texts))
+        source = "manual"
+    elif writer is not None:
         texts = await writer.write(facts, slots, lang)
         if texts:
             source = "llm"
@@ -513,7 +650,11 @@ async def build_script(
         texts = template_lines(facts, slots, lang)
     lines: list[CommentaryLine] = []
     for slot, text in zip(slots, texts):
-        fitted = fit_text(text, chars_budget(slot.window_sec, lang), lang)
+        if source == "manual":
+            # 用户亲手改过的词不再按预算裁剪：预览面板已把字数上限摆在旁边，超长由 TTS 加速兜底
+            fitted = re.sub(r"\s+", " ", str(text or "").strip())[:300]
+        else:
+            fitted = fit_text(text, chars_budget(slot.window_sec, lang), lang)
         if fitted:
             lines.append(CommentaryLine(kind=slot.kind, text=fitted, at_sec=slot.at_sec, window_sec=slot.window_sec))
     return CommentaryScript(language=lang, lines=lines, source=source)

@@ -62,8 +62,20 @@ def test_plan_slots_without_markers_gives_single_intro():
     assert slots[0].at_sec + slots[0].window_sec <= 8.0
 
 
-def test_plan_slots_drops_payoff_when_no_tail_room():
-    slots = plan_slots(_facts(duration_sec=10.0))  # last kill 9.1s → no room
+def test_plan_slots_moves_payoff_onto_last_kill_when_tail_is_short():
+    # 录制器在最后一杀后只留 ~1s：反应句提前到最后一杀落地前开始，短窗口压着枪声喊
+    slots = plan_slots(_facts(duration_sec=10.0))  # last kill 9.1s
+    assert [s.kind for s in slots] == ["intro", "payoff"]
+    intro, payoff = slots
+    assert payoff.at_sec < 9.1
+    assert payoff.at_sec >= 9.1 - 0.4 - 1e-6
+    assert payoff.window_sec >= 1.0
+    assert payoff.at_sec + payoff.window_sec <= 10.0
+    assert intro.at_sec + intro.window_sec <= payoff.at_sec
+
+
+def test_plan_slots_drops_payoff_when_clip_ends_on_the_kill():
+    slots = plan_slots(_facts(kill_markers=[{"video_sec": 2.0}, {"video_sec": 9.9}], duration_sec=10.0))
     assert [s.kind for s in slots] == ["intro"]
 
 
@@ -162,6 +174,9 @@ def test_user_message_contains_limits_and_timeline():
     assert "Kill timeline" in en and "headshot" in en
     assert "第1句" in zh and "line 1" in en
     assert "激情" in select_system_prompt("zh", "hype")
+    assert "学习材料" in select_system_prompt("zh", "hype")
+    assert "LESSON" in select_system_prompt("en", "hype")
+    assert "LESSON" not in select_system_prompt("en", "analyst")
     assert "analyst" in select_system_prompt("en", "analyst")
     assert "JSON" in select_system_prompt("en", "unknown-style")
 

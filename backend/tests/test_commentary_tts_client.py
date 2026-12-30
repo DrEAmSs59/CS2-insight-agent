@@ -77,7 +77,7 @@ def test_synthesize_posts_openai_shape_and_returns_audio():
     }
 
 
-def test_synthesize_defaults_voice_when_empty():
+def test_synthesize_omits_voice_and_default_speed_when_empty():
     seen = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -85,7 +85,8 @@ def test_synthesize_defaults_voice_when_empty():
         return httpx.Response(200, content=b"x" * 128, headers={"content-type": "audio/mpeg"})
 
     asyncio.run(_client_with(handler).synthesize("hi", response_format="mp3"))
-    assert seen["body"]["voice"] == "alloy"
+    assert "voice" not in seen["body"]
+    assert "speed" not in seen["body"]
     assert "instructions" not in seen["body"]
 
 

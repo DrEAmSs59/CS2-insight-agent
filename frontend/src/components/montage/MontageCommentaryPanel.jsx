@@ -1,4 +1,4 @@
-import { Mic, Settings as SettingsIcon } from "lucide-react";
+import { Loader2, Mic, Play, RefreshCw, Settings as SettingsIcon, Sparkles } from "lucide-react";
 import { useT } from "../../i18n/useT.js";
 import { COMMENTARY_LANGUAGES, COMMENTARY_STYLES } from "./montageWorkbenchUtils.js";
 
@@ -61,11 +61,94 @@ function ChipGroup({ label, value, options, onChange, disabled = false }) {
   );
 }
 
+function lineKindLabel(t, kind) {
+  return kind === "payoff" ? t("montage.commentaryLineKind_payoff") : t("montage.commentaryLineKind_intro");
+}
+
+function ScriptClipCard({ clip, index, t, disabled, onLineChange, onPlayLine, playingText }) {
+  const title = clip.round ? t("montage.commentaryClipTitle", { index: index + 1, round: clip.round }) : t("montage.commentaryClipTitleNoRound", { index: index + 1 });
+  const meta = [clip.player, clip.kill_count ? t("montage.commentaryClipKills", { count: clip.kill_count }) : ""].filter(Boolean).join(" · ");
+  return (
+    <div className="rounded-lg border border-cs2-border-subtle bg-cs2-surface-1/60 p-2.5" data-testid={`montage-commentary-clip-${clip.clip_id}`}>
+      <div className="flex items-center justify-between gap-2">
+        <p className="truncate text-[11px] font-bold text-cs2-text-secondary">
+          {title}
+          {meta ? <span className="ml-1.5 font-normal text-cs2-text-muted">{meta}</span> : null}
+        </p>
+        <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold text-cs2-text-muted ring-1 ring-cs2-border-subtle">
+          {t(`montage.commentarySource_${clip.source || "template"}`)}
+        </span>
+      </div>
+      {clip.missing ? (
+        <p className="mt-1.5 text-[11px] text-cs2-amber-on-surface">{t("montage.commentaryClipMissing")}</p>
+      ) : clip.lines.length === 0 ? (
+        <p className="mt-1.5 text-[11px] text-cs2-text-muted">{t("montage.commentaryClipTooShort")}</p>
+      ) : (
+        <div className="mt-2 space-y-2">
+          {clip.lines.map((line, idx) => {
+            const over = line.max_chars > 0 && line.text.length > line.max_chars;
+            const playing = Boolean(playingText) && playingText === line.text;
+            return (
+              <div key={`${clip.clip_id}-${line.kind}-${idx}`}>
+                <div className="mb-1 flex items-center justify-between gap-2 text-[10px] text-cs2-text-muted">
+                  <span>
+                    <span className="font-semibold text-cs2-text-secondary">{lineKindLabel(t, line.kind)}</span>
+                    <span className="ml-1.5 tabular-nums">{t("montage.commentaryLineTiming", { at: Number(line.at_sec).toFixed(1), window: Number(line.window_sec).toFixed(1) })}</span>
+                  </span>
+                  <span className={`tabular-nums ${over ? "font-bold text-cs2-amber-on-surface" : ""}`}>
+                    {line.text.length}/{line.max_chars}
+                  </span>
+                </div>
+                <div className="flex items-start gap-1.5">
+                  <textarea
+                    rows={2}
+                    value={line.text}
+                    disabled={disabled}
+                    aria-label={`${title} ${lineKindLabel(t, line.kind)}`}
+                    placeholder={t("montage.commentaryLinePlaceholder")}
+                    onChange={(e) => onLineChange?.(clip.clip_id, idx, e.target.value)}
+                    className="min-h-[40px] w-full resize-y rounded-md border border-cs2-border-subtle bg-cs2-bg-input px-2 py-1.5 text-xs leading-snug text-cs2-text-primary placeholder:text-cs2-text-muted focus:border-cs2-accent focus:outline-none disabled:opacity-50"
+                  />
+                  <button
+                    type="button"
+                    disabled={disabled || !line.text.trim()}
+                    aria-label={t("montage.commentaryPlayLine")}
+                    title={t("montage.commentaryPlayLine")}
+                    onClick={() => onPlayLine?.(line.text)}
+                    className={`mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border text-cs2-text-secondary transition-colors hover:border-cs2-accent hover:text-cs2-accent disabled:cursor-not-allowed disabled:opacity-40 ${playing ? "border-cs2-accent text-cs2-accent" : "border-cs2-border-subtle"}`}
+                  >
+                    {playing ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <Play className="h-3.5 w-3.5" aria-hidden />}
+                  </button>
+                </div>
+                {over ? <p className="mt-1 text-[10px] text-cs2-amber-on-surface">{t("montage.commentaryLineOverBudget")}</p> : null}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /**
- * 合辑导出：AI 解说配音选项。
+ * 合辑导出：AI 解说配音选项 + 「先生成解说词」审改面板。
  * `commentary` 形如 { enabled, language, volume, style, duck }，`onChange(patch)` 合并更新。
+ * `script` 是 POST /api/montage/commentary/preview 的返回（可带用户改动），为空表示尚未生成。
  */
-export function MontageCommentaryPanel({ commentary, onChange, ttsConfigured = false, onOpenSettings }) {
+export function MontageCommentaryPanel({
+  commentary,
+  onChange,
+  ttsConfigured = false,
+  onOpenSettings,
+  clipCount = 0,
+  script = null,
+  scriptStale = false,
+  generating = false,
+  onGenerate,
+  onLineChange,
+  onPlayLine,
+  playingText = "",
+}) {
   const t = useT();
   const value = commentary || {};
   const enabled = Boolean(value.enabled);
@@ -79,6 +162,8 @@ export function MontageCommentaryPanel({ commentary, onChange, ttsConfigured = f
     value: style,
     label: t(`montage.commentaryStyle_${style}`),
   }));
+  const scriptClips = Array.isArray(script?.clips) ? script.clips : [];
+  const canGenerate = enabled && clipCount > 0 && !generating;
 
   return (
     <div
@@ -155,6 +240,70 @@ export function MontageCommentaryPanel({ commentary, onChange, ttsConfigured = f
           onChange={(v) => onChange?.({ duck: v })}
           disabled={!enabled}
         />
+      </div>
+
+      {/* 先生成解说词：审改、试听，满意再导出 */}
+      <div className="mt-3 border-t border-cs2-border-subtle pt-3" data-testid="montage-commentary-script">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <p className="text-xs font-semibold text-cs2-text-secondary">{t("montage.commentaryScriptTitle")}</p>
+            <p className="mt-0.5 text-[11px] leading-relaxed text-cs2-text-muted">
+              {script
+                ? t(script.llm_active ? "montage.commentaryScriptReadyLlm" : "montage.commentaryScriptReadyTemplate")
+                : t("montage.commentaryScriptHint")}
+            </p>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {script ? (
+              <button
+                type="button"
+                disabled={!canGenerate}
+                onClick={() => onGenerate?.(true)}
+                className="inline-flex items-center gap-1 rounded-md border border-cs2-border-subtle px-2 py-1 text-[11px] font-bold text-cs2-text-secondary hover:border-cs2-accent hover:text-cs2-accent disabled:cursor-not-allowed disabled:opacity-40"
+                data-testid="montage-commentary-regenerate"
+              >
+                <RefreshCw className={`h-3 w-3 ${generating ? "animate-spin" : ""}`} aria-hidden />
+                {t("montage.commentaryRegenerate")}
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={!canGenerate}
+                onClick={() => onGenerate?.(false)}
+                className="inline-flex items-center gap-1 rounded-md bg-cs2-accent px-2.5 py-1 text-[11px] font-bold text-cs2-text-on-accent shadow-sm hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40"
+                data-testid="montage-commentary-generate"
+              >
+                {generating ? <Loader2 className="h-3 w-3 animate-spin" aria-hidden /> : <Sparkles className="h-3 w-3" aria-hidden />}
+                {generating ? t("montage.commentaryGenerating") : t("montage.commentaryGenerate")}
+              </button>
+            )}
+          </div>
+        </div>
+        {enabled && clipCount === 0 ? (
+          <p className="mt-1.5 text-[11px] text-cs2-text-muted">{t("montage.commentaryScriptNeedClips")}</p>
+        ) : null}
+        {script && scriptStale ? (
+          <p className="mt-1.5 rounded-md border border-cs2-amber-border bg-cs2-amber-surface px-2 py-1 text-[11px] text-cs2-amber-on-surface">{t("montage.commentaryScriptStale")}</p>
+        ) : null}
+        {script && !script.llm_active ? (
+          <p className="mt-1.5 text-[11px] leading-relaxed text-cs2-text-muted">{t("montage.commentaryScriptLlmTip")}</p>
+        ) : null}
+        {scriptClips.length > 0 ? (
+          <div className="mt-2 space-y-2">
+            {scriptClips.map((clip, index) => (
+              <ScriptClipCard
+                key={clip.clip_id}
+                clip={clip}
+                index={index}
+                t={t}
+                disabled={!enabled || generating}
+                onLineChange={onLineChange}
+                onPlayLine={ttsConfigured ? onPlayLine : undefined}
+                playingText={playingText}
+              />
+            ))}
+          </div>
+        ) : null}
       </div>
     </div>
   );

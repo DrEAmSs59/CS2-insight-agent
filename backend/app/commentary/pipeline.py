@@ -35,6 +35,8 @@ class CommentaryOptions:
     voice: str = ""          # 覆盖设置中的音色；留空按语言取设置
     style: str = "hype"      # hype | analyst
     duck: bool = True
+    # 预览面板里用户确认/改过的解说词：clip_id -> 按槽位顺序的文本（空串 = 这句不说）
+    lines: dict[int, list[str]] = field(default_factory=dict)
 
     @classmethod
     def from_mapping(cls, raw: Optional[dict[str, Any]]) -> "CommentaryOptions":
@@ -45,6 +47,16 @@ class CommentaryOptions:
             vol = max(0.0, min(2.0, float(raw.get("volume", 1.0))))
         except (TypeError, ValueError):
             vol = 1.0
+        lines: dict[int, list[str]] = {}
+        raw_lines = raw.get("lines")
+        if isinstance(raw_lines, dict):
+            for k, v in raw_lines.items():
+                try:
+                    cid = int(k)
+                except (TypeError, ValueError):
+                    continue
+                if isinstance(v, list):
+                    lines[cid] = [str(x or "").strip()[:300] for x in v][:4]
         return cls(
             enabled=bool(raw.get("enabled")),
             language=lang if lang in COMMENTARY_LANGUAGES else "auto",
@@ -52,6 +64,7 @@ class CommentaryOptions:
             voice=str(raw.get("voice") or "").strip(),
             style=style if style in COMMENTARY_STYLES else "hype",
             duck=bool(raw.get("duck", True)),
+            lines=lines,
         )
 
     def to_mapping(self) -> dict[str, Any]:
@@ -62,6 +75,7 @@ class CommentaryOptions:
             "voice": self.voice,
             "style": self.style,
             "duck": self.duck,
+            "lines": {str(k): list(v) for k, v in self.lines.items()},
         }
 
 
@@ -99,7 +113,9 @@ def build_script_writer(cfg: AppConfig, options: CommentaryOptions) -> Optional[
     if key.startswith("****"):
         return None
     try:
-        return CommentaryScriptWriter.from_llm_config(llm, style=options.style)
+        return CommentaryScriptWriter.from_llm_config(
+            llm, style=options.style, reference_text=(cfg.tts.style_reference_text or ""),
+        )
     except ValueError as exc:
         logger.warning("commentary: LLM writer unavailable, falling back to templates: %s", exc)
         return None
@@ -189,7 +205,7 @@ async def prepare_commentary_clips(
             except (TypeError, ValueError):
                 duration = 0.0
         facts: ClipFacts = facts_from_row(row, duration_sec=duration)
-        script = await build_script(facts, language, script_writer)
+        script = await build_script(facts, language, script_writer, override_texts=options.lines.get(clip_id))
         result.scripts[clip_id] = script
         if not script.lines:
             result.skipped.append(clip_id)

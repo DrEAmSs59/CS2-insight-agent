@@ -257,6 +257,22 @@ export default function MontageWorkbenchDrawer({ open, onClose, layout = "drawer
   const handleCommentaryChange = useCallback((patch) => {
     setCommentary((prev) => normalizeCommentary({ ...prev, ...(patch || {}) }));
   }, []);
+  // 「先生成解说词」：POST /api/montage/commentary/preview 的返回，可被用户逐句改动；
+  // commentaryScriptKey 记录生成时的片段顺序 + 语言 + 风格，变了就提示重新生成。
+  const [commentaryScript, setCommentaryScript] = useState(null);
+  const [commentaryScriptKey, setCommentaryScriptKey] = useState("");
+  const [commentaryGenerating, setCommentaryGenerating] = useState(false);
+  const [commentaryPlayingText, setCommentaryPlayingText] = useState("");
+  const commentaryAudioRef = useRef(null);
+  const commentaryLines = useMemo(() => {
+    if (!commentaryScript?.clips?.length) return null;
+    const out = {};
+    for (const clip of commentaryScript.clips) {
+      if (clip?.missing || !Array.isArray(clip?.lines)) continue;
+      out[String(clip.clip_id)] = clip.lines.map((line) => String(line?.text ?? ""));
+    }
+    return Object.keys(out).length ? out : null;
+  }, [commentaryScript]);
   const commentaryPayload = useMemo(
     () => ({
       enabled: Boolean(commentary.enabled),
@@ -264,8 +280,9 @@ export default function MontageWorkbenchDrawer({ open, onClose, layout = "drawer
       volume: commentary.volume,
       style: commentary.style,
       duck: commentary.duck !== false,
+      ...(commentaryLines ? { lines: commentaryLines } : {}),
     }),
-    [commentary],
+    [commentary, commentaryLines],
   );
 
   const pickFile = useCallback(async (fileType, onResult) => {
@@ -391,6 +408,91 @@ export default function MontageWorkbenchDrawer({ open, onClose, layout = "drawer
     () => clipIdsFromTimeline(orderedIds).join(","),
     [orderedIds],
   );
+  const commentaryCurrentKey = `${timelineClipIdKey}|${commentary.language}|${commentary.style}`;
+  const commentaryScriptStale = Boolean(commentaryScript) && commentaryScriptKey !== commentaryCurrentKey;
+
+  const stopCommentaryPreview = useCallback(() => {
+    const audio = commentaryAudioRef.current;
+    if (audio) {
+      try { audio.pause(); } catch { /* noop */ }
+      if (audio.src && audio.src.startsWith("blob:")) URL.revokeObjectURL(audio.src);
+      commentaryAudioRef.current = null;
+    }
+    setCommentaryPlayingText("");
+  }, []);
+  useEffect(() => () => stopCommentaryPreview(), [stopCommentaryPreview]);
+
+  const handleGenerateCommentary = useCallback(async (regenerate = false) => {
+    const ids = clipIdsFromTimeline(orderedIds);
+    if (!ids.length || commentaryGenerating) return;
+    setCommentaryGenerating(true);
+    try {
+      const { data } = await API.post("/montage/commentary/preview", {
+        recorded_clip_ids: ids,
+        commentary: regenerate ? { ...commentaryPayload, lines: undefined } : commentaryPayload,
+        regenerate: Boolean(regenerate),
+      });
+      setCommentaryScript(data && Array.isArray(data.clips) ? data : null);
+      setCommentaryScriptKey(commentaryCurrentKey);
+    } catch (e) {
+      showToast(t("montage.commentaryToastGenerateFailed", { reason: formatMontageApiError(e, t, humanizeMontageError(e)) }));
+    } finally {
+      setCommentaryGenerating(false);
+    }
+  }, [orderedIds, commentaryGenerating, commentaryPayload, commentaryCurrentKey, showToast, t]);
+
+  const handleCommentaryLineChange = useCallback((clipId, index, text) => {
+    setCommentaryScript((prev) => {
+      if (!prev?.clips) return prev;
+      return {
+        ...prev,
+        clips: prev.clips.map((clip) => {
+          if (String(clip.clip_id) !== String(clipId) || !Array.isArray(clip.lines)) return clip;
+          const lines = clip.lines.map((line, i) => (i === index ? { ...line, text: String(text ?? "") } : line));
+          return { ...clip, lines, source: "manual" };
+        }),
+      };
+    });
+  }, []);
+
+  const handleCommentaryPlayLine = useCallback(async (text) => {
+    const clean = String(text || "").trim();
+    if (!clean) return;
+    stopCommentaryPreview();
+    setCommentaryPlayingText(clean);
+    try {
+      const { data } = await API.post(
+        "/montage/commentary/preview-audio",
+        { text: clean, language: commentary.language || "auto", voice: commentary.voice || "" },
+        { responseType: "blob" },
+      );
+      const url = URL.createObjectURL(data);
+      const audio = new Audio(url);
+      commentaryAudioRef.current = audio;
+      const done = () => {
+        if (commentaryAudioRef.current === audio) {
+          URL.revokeObjectURL(url);
+          commentaryAudioRef.current = null;
+          setCommentaryPlayingText("");
+        }
+      };
+      audio.addEventListener("ended", done);
+      audio.addEventListener("error", done);
+      await audio.play();
+    } catch (e) {
+      stopCommentaryPreview();
+      let reason = humanizeMontageError(e);
+      try {
+        if (e?.response?.data instanceof Blob) {
+          const parsed = JSON.parse(await e.response.data.text());
+          reason = formatMontageApiError({ ...e, response: { ...e.response, data: parsed } }, t, reason);
+        } else {
+          reason = formatMontageApiError(e, t, reason);
+        }
+      } catch { /* keep humanized reason */ }
+      showToast(t("montage.commentaryToastPlayFailed", { reason }));
+    }
+  }, [commentary.language, commentary.voice, stopCommentaryPreview, showToast, t]);
 
   useEffect(() => {
     if (!open && !isPage) return;
@@ -1799,6 +1901,13 @@ export default function MontageWorkbenchDrawer({ open, onClose, layout = "drawer
                 onCommentaryChange={handleCommentaryChange}
                 commentaryTtsConfigured={commentaryTtsConfigured}
                 onCommentaryOpenSettings={() => navigate("/settings?tab=parse")}
+                commentaryScript={commentaryScript}
+                commentaryScriptStale={commentaryScriptStale}
+                commentaryGenerating={commentaryGenerating}
+                onCommentaryGenerate={handleGenerateCommentary}
+                onCommentaryLineChange={handleCommentaryLineChange}
+                onCommentaryPlayLine={handleCommentaryPlayLine}
+                commentaryPlayingText={commentaryPlayingText}
                 sharpenEnabled={effectiveSharpenEnabled}
                 sharpenAmount={sharpenAmount}
                 sharpenAvailable={sharpenCanEnable}

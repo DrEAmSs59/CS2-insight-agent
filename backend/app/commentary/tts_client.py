@@ -18,7 +18,6 @@ import httpx
 logger = logging.getLogger(__name__)
 
 DEFAULT_MODEL = "tts-1"
-DEFAULT_VOICE = "alloy"
 
 
 class TTSError(Exception):
@@ -145,10 +144,16 @@ class TTSClient:
         body: dict[str, Any] = {
             "model": self._model,
             "input": text,
-            "voice": (voice or "").strip() or DEFAULT_VOICE,
             "response_format": (response_format or "wav").strip().lower() or "wav",
-            "speed": max(0.25, min(4.0, float(speed or 1.0))),
         }
+        # voice / speed 只在非默认时发送：OpenRouter 上的 Fish / Qwen / Seed 等接受无 voice 请求，
+        # 部分网关对非默认 speed 直接 400；OpenAI 等要求 voice 的服务由用户在设置里填写。
+        voice_clean = (voice or "").strip()
+        if voice_clean:
+            body["voice"] = voice_clean
+        speed_clamped = max(0.25, min(4.0, float(speed or 1.0)))
+        if abs(speed_clamped - 1.0) > 1e-6:
+            body["speed"] = speed_clamped
         if (instructions or "").strip():
             body["instructions"] = instructions.strip()
         headers = {"Accept": "*/*"}

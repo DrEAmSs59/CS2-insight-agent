@@ -334,6 +334,37 @@ async def test_llm_connection():
         return {"ok": False, "detail": str(exc)[:300]}
 
 
+class CommentaryReferenceFetchBody(BaseModel):
+    url: str = Field(min_length=1, max_length=500)
+    language: str = Field(default="", max_length=8)
+
+
+@router.post("/api/config/commentary-reference/fetch")
+async def fetch_commentary_reference(body: CommentaryReferenceFetchBody):
+    """从 YouTube 链接抓字幕作为解说风格参考，成功即写入 tts.style_reference_text。"""
+    from ..commentary.style_reference import StyleReferenceError, fetch_youtube_transcript
+
+    try:
+        got = await fetch_youtube_transcript(body.url, body.language)
+    except StyleReferenceError as exc:
+        return {"ok": False, "code": exc.code, "detail": exc.detail[:300]}
+    except Exception as exc:  # noqa: BLE001
+        logging.warning("fetch_commentary_reference: %s", exc)
+        return {"ok": False, "code": "FETCH_FAILED", "detail": str(exc)[:300]}
+    cfg = load_config()
+    cfg.tts.style_reference_url = body.url.strip()
+    cfg.tts.style_reference_text = got["text"]
+    save_config(cfg)
+    return {
+        "ok": True,
+        "chars": len(got["text"]),
+        "lang": got["lang"],
+        "auto": got["auto"],
+        "preview": got["text"][:240],
+        "text": got["text"],
+    }
+
+
 @router.post("/api/config/test-tts")
 async def test_tts_connection():
     """用当前保存的 TTS 配置合成一句短语，确认接口可用。"""
