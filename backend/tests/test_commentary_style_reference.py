@@ -60,6 +60,7 @@ def test_fetch_transcript_with_mocked_http():
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/watch":
+            assert request.url.params.get("v") == "abcdefghijk"  # params= 曾把 v 覆盖掉
             return httpx.Response(200, text=_html(tracks))
         if request.url.path == "/api/timedtext":
             assert request.url.params.get("fmt") == "json3"

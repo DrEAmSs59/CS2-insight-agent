@@ -19,6 +19,8 @@ PROMPT_EXCERPT_CHARS = 2600   # 塞进提示词的摘录长度
 _BROWSER_HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
     "Accept-Language": "en-US,en;q=0.9,zh-CN;q=0.8",
+    # 没有这个 Accept，YouTube 会把观看页 301 到首页
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
 }
 
 
@@ -166,7 +168,8 @@ async def fetch_youtube_transcript(
     assert client is not None
     try:
         try:
-            page = await client.get(f"https://www.youtube.com/watch?v={vid}", params={"hl": "en"})
+            # 不要用 params=：httpx 会用它替换掉整个查询串，v= 就丢了
+            page = await client.get(f"https://www.youtube.com/watch?v={vid}&hl=en")
         except httpx.HTTPError as exc:
             raise StyleReferenceError("FETCH_FAILED", str(exc)[:200]) from exc
         if page.status_code != 200:
