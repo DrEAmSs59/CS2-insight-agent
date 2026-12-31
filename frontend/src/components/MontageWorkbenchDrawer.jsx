@@ -39,7 +39,7 @@ import {
   getMontageTimelineVariant,
   derivePlayerAssetsFromClips,
 } from "../utils/montageUtils";
-import { DEFAULT_REL_EXPORT_DIR, FFMPEG_GATE_IDLE, FILTER_TABS, GLOBAL_TRANSITION_PRESET_SEC, GLOBAL_TRANSITION_TEMPLATES, TRANSITION_TYPES, buildGlobalTransitionStyleMap, buildTimestampMontageFilename, buildTransitionsPayload, clipBasename, clipMatchesLibraryFilter, dirnamePath, formatTransitionNodeLine, getEffectiveTransition, hydrateTransitionsFromApi, joinPathSegments, librarySearchMatch, montageToastFromError, normalizeTransition, transitionTypeLabel } from "./montage/montageWorkbenchUtils.js";
+import { COMMENTARY_FREEZE_TAIL_SEC, DEFAULT_COMMENTARY, DEFAULT_REL_EXPORT_DIR, FFMPEG_GATE_IDLE, FILTER_TABS, GLOBAL_TRANSITION_PRESET_SEC, GLOBAL_TRANSITION_TEMPLATES, TRANSITION_TYPES, buildGlobalTransitionStyleMap, buildTimestampMontageFilename, buildTransitionsPayload, clipBasename, clipMatchesLibraryFilter, dirnamePath, formatTransitionNodeLine, getEffectiveTransition, hydrateTransitionsFromApi, joinPathSegments, librarySearchMatch, montageToastFromError, normalizeCommentary, normalizeTransition, transitionTypeLabel, ttsLooksConfigured } from "./montage/montageWorkbenchUtils.js";
 
 export default function MontageWorkbenchDrawer({ open, onClose, layout = "drawer" }) {
   const t = useT();
@@ -92,6 +92,8 @@ export default function MontageWorkbenchDrawer({ open, onClose, layout = "drawer
   const draftDirtyBoot = useRef(true);
   const [playerAvatars, setPlayerAvatars] = useState({}); // { [player_key]: { avatar_path, avatar_url } }
   const [nameCardsEnabled, setNameCardsEnabled] = useState(false);
+  // AI 解说配音：{ enabled, language: auto|zh|en, volume: 0..2, style: hype|analyst, duck }
+  const [commentary, setCommentary] = useState(() => ({ ...DEFAULT_COMMENTARY }));
   const exportJob = useMontageStore((s) => s.exportJob);
   const setExportJob = useMontageStore((s) => s.setExportJob);
   const [exportDialog, setExportDialog] = useState({ phase: "idle", result: null, error: "" });
@@ -235,6 +237,55 @@ export default function MontageWorkbenchDrawer({ open, onClose, layout = "drawer
     }));
   }, []);
 
+  // ── AI 解说配音 ──
+  const [commentaryTtsConfigured, setCommentaryTtsConfigured] = useState(false);
+  useEffect(() => {
+    if (!open && !isPage) return undefined;
+    let cancelled = false;
+    (async () => {
+      try {
+        const { data } = await API.get("config");
+        if (!cancelled) setCommentaryTtsConfigured(ttsLooksConfigured(data?.tts));
+      } catch {
+        if (!cancelled) setCommentaryTtsConfigured(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [open, isPage]);
+  const handleCommentaryChange = useCallback((patch) => {
+    setCommentary((prev) => normalizeCommentary({ ...prev, ...(patch || {}) }));
+  }, []);
+  // 「先生成解说词」：POST /api/montage/commentary/preview 的返回，可被用户逐句改动；
+  // commentaryScriptKey 记录生成时的片段顺序 + 语言 + 风格，变了就提示重新生成。
+  const [commentaryScript, setCommentaryScript] = useState(null);
+  const [commentaryScriptKey, setCommentaryScriptKey] = useState("");
+  const [commentaryGenerating, setCommentaryGenerating] = useState(false);
+  const [commentaryPlayingText, setCommentaryPlayingText] = useState("");
+  const commentaryAudioRef = useRef(null);
+  const commentaryLines = useMemo(() => {
+    if (!commentaryScript?.clips?.length) return null;
+    const out = {};
+    for (const clip of commentaryScript.clips) {
+      if (clip?.missing || !Array.isArray(clip?.lines)) continue;
+      out[String(clip.clip_id)] = clip.lines.map((line) => String(line?.text ?? ""));
+    }
+    return Object.keys(out).length ? out : null;
+  }, [commentaryScript]);
+  const commentaryPayload = useMemo(
+    () => ({
+      enabled: Boolean(commentary.enabled),
+      language: commentary.language,
+      volume: commentary.volume,
+      style: commentary.style,
+      duck: commentary.duck !== false,
+      freeze_tail_sec: commentary.freezeTail === false ? 0 : COMMENTARY_FREEZE_TAIL_SEC,
+      ...(commentaryLines ? { lines: commentaryLines } : {}),
+    }),
+    [commentary, commentaryLines],
+  );
+
   const pickFile = useCallback(async (fileType, onResult) => {
     try {
       const { data } = await API.post("/file-picker", { file_type: fileType });
@@ -332,6 +383,7 @@ export default function MontageWorkbenchDrawer({ open, onClose, layout = "drawer
     bgmVolume,
     playerAvatars,
     nameCardsEnabled,
+    commentary,
     framemeldEnabled,
     sharpenEnabled,
     sharpenAmount,
@@ -357,6 +409,91 @@ export default function MontageWorkbenchDrawer({ open, onClose, layout = "drawer
     () => clipIdsFromTimeline(orderedIds).join(","),
     [orderedIds],
   );
+  const commentaryCurrentKey = `${timelineClipIdKey}|${commentary.language}|${commentary.style}`;
+  const commentaryScriptStale = Boolean(commentaryScript) && commentaryScriptKey !== commentaryCurrentKey;
+
+  const stopCommentaryPreview = useCallback(() => {
+    const audio = commentaryAudioRef.current;
+    if (audio) {
+      try { audio.pause(); } catch { /* noop */ }
+      if (audio.src && audio.src.startsWith("blob:")) URL.revokeObjectURL(audio.src);
+      commentaryAudioRef.current = null;
+    }
+    setCommentaryPlayingText("");
+  }, []);
+  useEffect(() => () => stopCommentaryPreview(), [stopCommentaryPreview]);
+
+  const handleGenerateCommentary = useCallback(async (regenerate = false) => {
+    const ids = clipIdsFromTimeline(orderedIds);
+    if (!ids.length || commentaryGenerating) return;
+    setCommentaryGenerating(true);
+    try {
+      const { data } = await API.post("/montage/commentary/preview", {
+        recorded_clip_ids: ids,
+        commentary: regenerate ? { ...commentaryPayload, lines: undefined } : commentaryPayload,
+        regenerate: Boolean(regenerate),
+      });
+      setCommentaryScript(data && Array.isArray(data.clips) ? data : null);
+      setCommentaryScriptKey(commentaryCurrentKey);
+    } catch (e) {
+      showToast(t("montage.commentaryToastGenerateFailed", { reason: formatMontageApiError(e, t, humanizeMontageError(e)) }));
+    } finally {
+      setCommentaryGenerating(false);
+    }
+  }, [orderedIds, commentaryGenerating, commentaryPayload, commentaryCurrentKey, showToast, t]);
+
+  const handleCommentaryLineChange = useCallback((clipId, index, text) => {
+    setCommentaryScript((prev) => {
+      if (!prev?.clips) return prev;
+      return {
+        ...prev,
+        clips: prev.clips.map((clip) => {
+          if (String(clip.clip_id) !== String(clipId) || !Array.isArray(clip.lines)) return clip;
+          const lines = clip.lines.map((line, i) => (i === index ? { ...line, text: String(text ?? "") } : line));
+          return { ...clip, lines, source: "manual" };
+        }),
+      };
+    });
+  }, []);
+
+  const handleCommentaryPlayLine = useCallback(async (text) => {
+    const clean = String(text || "").trim();
+    if (!clean) return;
+    stopCommentaryPreview();
+    setCommentaryPlayingText(clean);
+    try {
+      const { data } = await API.post(
+        "/montage/commentary/preview-audio",
+        { text: clean, language: commentary.language || "auto", voice: commentary.voice || "" },
+        { responseType: "blob" },
+      );
+      const url = URL.createObjectURL(data);
+      const audio = new Audio(url);
+      commentaryAudioRef.current = audio;
+      const done = () => {
+        if (commentaryAudioRef.current === audio) {
+          URL.revokeObjectURL(url);
+          commentaryAudioRef.current = null;
+          setCommentaryPlayingText("");
+        }
+      };
+      audio.addEventListener("ended", done);
+      audio.addEventListener("error", done);
+      await audio.play();
+    } catch (e) {
+      stopCommentaryPreview();
+      let reason = humanizeMontageError(e);
+      try {
+        if (e?.response?.data instanceof Blob) {
+          const parsed = JSON.parse(await e.response.data.text());
+          reason = formatMontageApiError({ ...e, response: { ...e.response, data: parsed } }, t, reason);
+        } else {
+          reason = formatMontageApiError(e, t, reason);
+        }
+      } catch { /* keep humanized reason */ }
+      showToast(t("montage.commentaryToastPlayFailed", { reason }));
+    }
+  }, [commentary.language, commentary.voice, stopCommentaryPreview, showToast, t]);
 
   useEffect(() => {
     if (!open && !isPage) return;
@@ -904,6 +1041,7 @@ export default function MontageWorkbenchDrawer({ open, onClose, layout = "drawer
         radar_enabled: radarEnabled,
         radar_items: radarItemsPayload,
         radar_candidate_state: radarCandidateState,
+        commentary: commentaryPayload,
       });
       setProjectId(data.id);
       if (data?.body?.transitions && typeof data.body.transitions === "object") {
@@ -936,6 +1074,9 @@ export default function MontageWorkbenchDrawer({ open, onClose, layout = "drawer
       }
       if (typeof data?.body?.name_cards_enabled === "boolean") {
         setNameCardsEnabled(data.body.name_cards_enabled);
+      }
+      if (data?.body?.commentary && typeof data.body.commentary === "object") {
+        setCommentary(normalizeCommentary(data.body.commentary));
       }
       if (typeof data?.body?.framemeld_enabled === "boolean") {
         setFrameMeldEnabled(Boolean(data.body.framemeld_enabled) && framemeldCanEnable);
@@ -972,6 +1113,7 @@ export default function MontageWorkbenchDrawer({ open, onClose, layout = "drawer
     selectedThemeId,
     bgmVolume,
     playerAvatars,
+    commentaryPayload,
     nameCardsEnabled,
     effectiveFrameMeldEnabled,
     radarEnabled,
@@ -1056,6 +1198,7 @@ export default function MontageWorkbenchDrawer({ open, onClose, layout = "drawer
     setBgmVolume(Math.round(Math.max(0, Math.min(2, numberOr(body.bgm_volume, 0.7))) * 100));
     setPlayerAvatars(nextAvatars);
     setNameCardsEnabled(Boolean(body.name_cards_enabled));
+    setCommentary(normalizeCommentary(body.commentary));
     setFrameMeldEnabled(Boolean(body.framemeld_enabled));
     setSharpenEnabled(body.sharpen_enabled === true);
     setSharpenAmount(normalizeSharpenAmount(body.sharpen_amount));
@@ -1126,6 +1269,7 @@ export default function MontageWorkbenchDrawer({ open, onClose, layout = "drawer
         radar_enabled: radarEnabled,
         radar_items: radarItemsPayload,
         radar_candidate_state: radarCandidateState,
+        commentary: commentaryPayload,
       });
       const next = { ...data, output_path: data?.output_path || outPath };
       setExportJob(next);
@@ -1158,6 +1302,7 @@ export default function MontageWorkbenchDrawer({ open, onClose, layout = "drawer
     bgmVolume,
     playerAvatars,
     nameCardsEnabled,
+    commentaryPayload,
     effectiveFrameMeldEnabled,
     radarEnabled,
     radarItemsPayload,
@@ -1753,6 +1898,17 @@ export default function MontageWorkbenchDrawer({ open, onClose, layout = "drawer
                 nameCardsEnabled={nameCardsEnabled}
                 onPlayerAvatarChange={handlePlayerAvatarChange}
                 onNameCardsEnabledChange={setNameCardsEnabled}
+                commentary={commentary}
+                onCommentaryChange={handleCommentaryChange}
+                commentaryTtsConfigured={commentaryTtsConfigured}
+                onCommentaryOpenSettings={() => navigate("/settings?tab=parse")}
+                commentaryScript={commentaryScript}
+                commentaryScriptStale={commentaryScriptStale}
+                commentaryGenerating={commentaryGenerating}
+                onCommentaryGenerate={handleGenerateCommentary}
+                onCommentaryLineChange={handleCommentaryLineChange}
+                onCommentaryPlayLine={handleCommentaryPlayLine}
+                commentaryPlayingText={commentaryPlayingText}
                 sharpenEnabled={effectiveSharpenEnabled}
                 sharpenAmount={sharpenAmount}
                 sharpenAvailable={sharpenCanEnable}

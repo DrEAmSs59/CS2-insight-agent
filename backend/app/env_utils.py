@@ -332,6 +332,42 @@ class LLMConfig(BaseModel):
         return normalize_llm_base_url(v)
 
 
+class TTSConfig(BaseModel):
+    """OpenAI 兼容语音合成网关（POST {base_url}/audio/speech）。
+
+    留空 base_url 即视为未配置。VoxCPM（vLLM-Omni）、OpenAI、以及任何实现了
+    ``/v1/audio/speech`` 的服务都可以直接填入；本机地址可不填密钥。
+    """
+    base_url: Optional[str] = None
+    api_key: str = ""
+    model: str = ""
+    # 默认音色；英文解说可单独指定音色（留空则沿用 voice）
+    voice: str = ""
+    voice_en: str = ""
+    speed: float = Field(default=1.0, ge=0.5, le=2.0)
+    response_format: str = "wav"
+    # 可选的风格指令（OpenAI gpt-4o-mini-tts 的 instructions；不支持的服务会忽略）
+    instructions: str = ""
+    # 解说风格参考：大模型写词时模仿它的节奏用词。url 仅作记录，text 才是真正喂给模型的内容
+    style_reference_url: str = ""
+    style_reference_text: str = Field(default="", max_length=12000)
+    # 风格包目录：用户自己的解说资产仓库本地克隆（lessons/ prompts/ references/ samples/），留空不用
+    style_pack_dir: str = ""
+
+    @field_validator("base_url")
+    @classmethod
+    def _normalize_base_url(cls, v: Optional[str]) -> Optional[str]:
+        from .commentary.tts_client import normalize_tts_base_url
+
+        return normalize_tts_base_url(v)
+
+    @field_validator("response_format")
+    @classmethod
+    def _normalize_format(cls, v: str) -> str:
+        fmt = (v or "").strip().lower().lstrip(".")
+        return fmt if fmt in ("wav", "mp3", "flac", "aac", "opus", "pcm") else "wav"
+
+
 def llm_base_url_is_local_host(base_url: Optional[str]) -> bool:
     """本机 OpenAI 兼容服务（Ollama / LM Studio 等）：可不填 API 密钥。"""
     raw = (base_url or "").strip()
@@ -389,6 +425,8 @@ class AppConfig(BaseModel):
     # 用户首次明确授权后，进入 AI OBS 调优时可自动准备 OBS 与 WebSocket。
     obs_agent_auto_prepare: bool = False
     llm: LLMConfig = Field(default_factory=LLMConfig)
+    # AI 解说配音（合辑导出可选）：OpenAI 兼容 TTS 网关
+    tts: TTSConfig = Field(default_factory=TTSConfig)
     experimental: ExperimentalConfig = Field(default_factory=ExperimentalConfig)
     spec_player_verify: SpecPlayerVerifyConfig = Field(default_factory=SpecPlayerVerifyConfig)
     # 合辑导出：留空则从 PATH 探测 ffmpeg.exe

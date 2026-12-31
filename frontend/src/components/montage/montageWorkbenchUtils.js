@@ -222,6 +222,44 @@ function montageToastFromError(e, t) {
   return formatMontageApiError(e, t, t("montage.exportErrorGeneric"));
 }
 
+// ─── AI 解说配音（与后端 CommentaryOptions 一致）────────────────────────────────
+const COMMENTARY_LANGUAGES = ["auto", "zh", "en"];
+const COMMENTARY_STYLES = ["hype", "analyst"];
+const DEFAULT_COMMENTARY = Object.freeze({ enabled: false, language: "auto", volume: 1, style: "hype", duck: true, freezeTail: true });
+/** 「定格延长尾巴」开启时允许把片尾最后一帧定格的秒数（与后端默认一致）。 */
+const COMMENTARY_FREEZE_TAIL_SEC = 3;
+
+/** 把草稿 / 接口里的 commentary 字段清洗成前端状态；非法值回落默认。 */
+function normalizeCommentary(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const language = COMMENTARY_LANGUAGES.includes(src.language) ? src.language : DEFAULT_COMMENTARY.language;
+  const style = COMMENTARY_STYLES.includes(src.style) ? src.style : DEFAULT_COMMENTARY.style;
+  const vol = Number(src.volume);
+  const volume = Number.isFinite(vol) ? Math.max(0, Math.min(2, vol)) : DEFAULT_COMMENTARY.volume;
+  return {
+    enabled: Boolean(src.enabled),
+    language,
+    volume,
+    style,
+    duck: src.duck === undefined ? DEFAULT_COMMENTARY.duck : Boolean(src.duck),
+    // 草稿 / 接口里存的是秒数 freeze_tail_sec；前端只保留开关
+    freezeTail: src.freezeTail !== undefined
+      ? Boolean(src.freezeTail)
+      : src.freeze_tail_sec !== undefined
+        ? Number(src.freeze_tail_sec) > 0
+        : DEFAULT_COMMENTARY.freezeTail,
+  };
+}
+
+/** 后端 GET /api/config 里的 tts 段是否足以合成：有地址，且（非本机时）已保存密钥。 */
+function ttsLooksConfigured(tts) {
+  const baseUrl = String(tts?.base_url || "").trim();
+  if (!baseUrl) return false;
+  const key = String(tts?.api_key || "").trim();
+  if (key) return true;
+  return /\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(baseUrl) || /^(localhost|127\.0\.0\.1)(:|\/|$)/i.test(baseUrl);
+}
+
 const FFMPEG_GATE_IDLE = {
   loading: true,
   blocked: false,
@@ -230,4 +268,4 @@ const FFMPEG_GATE_IDLE = {
   framemeldAvailable: false,
 };
 
-export { DEFAULT_REL_EXPORT_DIR, DEFAULT_TRANSITION, FFMPEG_GATE_IDLE, FILTER_TABS, GLOBAL_TRANSITION_PRESET_SEC, GLOBAL_TRANSITION_TEMPLATES, TRANSITION_TYPES, buildGlobalTransitionStyleMap, buildTimestampMontageFilename, buildTransitionsPayload, clipBasename, clipMatchesLibraryFilter, clipWeakBlob, dirnamePath, formatTransitionNodeLine, getEffectiveTransition, hydrateTransitionsFromApi, joinPathSegments, librarySearchMatch, montageToastFromError, normalizeTransition, pruneTransitionsToOrderedIds, transitionTypeLabel };
+export { COMMENTARY_FREEZE_TAIL_SEC, COMMENTARY_LANGUAGES, COMMENTARY_STYLES, DEFAULT_COMMENTARY, DEFAULT_REL_EXPORT_DIR, DEFAULT_TRANSITION, FFMPEG_GATE_IDLE, FILTER_TABS, GLOBAL_TRANSITION_PRESET_SEC, GLOBAL_TRANSITION_TEMPLATES, TRANSITION_TYPES, buildGlobalTransitionStyleMap, buildTimestampMontageFilename, buildTransitionsPayload, clipBasename, clipMatchesLibraryFilter, clipWeakBlob, dirnamePath, formatTransitionNodeLine, getEffectiveTransition, hydrateTransitionsFromApi, joinPathSegments, librarySearchMatch, montageToastFromError, normalizeCommentary, normalizeTransition, pruneTransitionsToOrderedIds, transitionTypeLabel, ttsLooksConfigured };

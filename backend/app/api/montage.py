@@ -11,7 +11,7 @@ from typing import Annotated, Any, Optional
 
 from fastapi import APIRouter, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field, TypeAdapter, ValidationError
+from pydantic import BaseModel, Field, TypeAdapter, ValidationError, field_validator
 
 from ..databases import montage_db
 from ..env_utils import get_data_dir, load_config
@@ -55,6 +55,139 @@ class RadarSegment(BaseModel):
     duration: float = 4.0
 
 
+class CommentaryBody(BaseModel):
+    """AI 解说配音选项（合辑导出 / 草稿均可保存）。"""
+    enabled: bool = False
+    language: str = Field(default="auto", pattern="^(auto|zh|en)$")
+    volume: float = Field(default=1.0, ge=0.0, le=2.0)
+    voice: str = Field(default="", max_length=120)
+    style: str = Field(default="hype", pattern="^(hype|analyst)$")
+    duck: bool = True
+    # 收口句说不完时允许把片尾定格延长的秒数（0 = 关）
+    freeze_tail_sec: float = Field(default=3.0, ge=0.0, le=4.0)
+    # 预览面板确认过的解说词：clip_id(str) -> 按槽位顺序的文本；缺省 = 导出时自动生成
+    lines: Optional[dict[str, list[str]]] = None
+
+    @field_validator("lines")
+    @classmethod
+    def _clamp_lines(cls, v: Optional[dict[str, list[str]]]) -> Optional[dict[str, list[str]]]:
+        if not v:
+            return None
+        out: dict[str, list[str]] = {}
+        for k, texts in list(v.items())[:200]:
+            out[str(k)] = [str(t or "").strip()[:300] for t in (texts or [])][:4]
+        return out
+
+
+class CommentaryPreviewBody(BaseModel):
+    """「先生成解说」：为时间线上的片段产出解说词，供用户审改后再导出。"""
+    recorded_clip_ids: list[int] = Field(default_factory=list, max_length=200)
+    commentary: Optional[CommentaryBody] = None
+    regenerate: bool = False  # True = 忽略 commentary.lines 里已有的词，重新生成
+
+
+class CommentaryPreviewAudioBody(BaseModel):
+    text: str = Field(min_length=1, max_length=300)
+    language: str = Field(default="auto", pattern="^(auto|zh|en)$")
+    voice: str = Field(default="", max_length=120)
+
+
+@router.post("/api/montage/commentary/preview")
+async def montage_commentary_preview(body: CommentaryPreviewBody):
+    from ..commentary.pipeline import CommentaryOptions, build_script_writer
+    from ..commentary.script import build_script, chars_budget, fit_limit, facts_from_row, resolve_commentary_language
+    from ..commentary.tts_client import tts_is_configured
+
+    cfg = load_config()
+    raw = body.commentary.model_dump() if body.commentary is not None else {}
+    if body.regenerate:
+        raw.pop("lines", None)
+    opts = CommentaryOptions.from_mapping(raw)
+    language = resolve_commentary_language(opts.language, cfg.locale)
+    writer = build_script_writer(cfg, opts)
+    ids = [int(x) for x in body.recorded_clip_ids]
+    rows = await montage_db.get_recorded_clips_by_ids(ids) if ids else {}
+    from ..commentary.situation import load_match_results
+
+    match_results = await load_match_results(list(rows.values()))
+    clips: list[dict[str, Any]] = []
+    for cid in ids:
+        row = rows.get(cid)
+        if not row:
+            clips.append({"clip_id": cid, "missing": True, "lines": []})
+            continue
+        facts = facts_from_row(row, match_result=match_results.get(str(row.get("demo_path") or "").strip()))
+        script = await build_script(
+            facts, language, writer, override_texts=opts.lines.get(cid), tail_max_sec=opts.freeze_tail_sec,
+        )
+        clips.append({
+            "clip_id": cid,
+            "round": facts.round,
+            "player": facts.player,
+            "kill_count": facts.kill_count,
+            "category": facts.category,
+            "duration_sec": facts.duration_sec,
+            "source": script.source,
+            "tail_sec": script.tail_sec,
+            "situation": facts.situation is not None,
+            "lines": [
+                {
+                    "kind": line.kind,
+                    "at_sec": line.at_sec,
+                    "window_sec": line.window_sec,
+                    "max_chars": fit_limit(chars_budget(line.window_sec, script.language)),
+                    "text": line.text,
+                }
+                for line in script.lines
+            ],
+        })
+    from ..commentary.style_pack import load_style_pack
+
+    pack = load_style_pack(getattr(cfg.tts, "style_pack_dir", ""))
+    return {
+        "language": language,
+        "llm_active": writer is not None,
+        "tts_configured": tts_is_configured(cfg.tts),
+        "style_pack": {
+            "active": bool(pack and pack.active),
+            "reference_files": len(pack.reference_files) if pack else 0,
+            "lessons": sorted(pack.lessons) if pack else [],
+        },
+        "clips": clips,
+    }
+
+
+@router.post("/api/montage/commentary/preview-audio")
+async def montage_commentary_preview_audio(body: CommentaryPreviewAudioBody):
+    """把一句解说词合成成音频返回，供预览面板试听；走与导出相同的缓存。"""
+    from ..api_errors import error_detail
+    from ..commentary.pipeline import CommentaryOptions, commentary_cache_dir, pick_voice, synthesize_cached
+    from ..commentary.script import resolve_commentary_language
+    from ..commentary.tts_client import TTSClient, TTSError, tts_is_configured
+
+    cfg = load_config()
+    if not tts_is_configured(cfg.tts):
+        raise HTTPException(400, error_detail("MONTAGE_COMMENTARY_TTS_NOT_CONFIGURED"))
+    language = resolve_commentary_language(body.language, cfg.locale)
+    opts = CommentaryOptions.from_mapping({"enabled": True, "language": language, "voice": body.voice})
+    client = TTSClient.from_config(cfg.tts)
+    fmt = cfg.tts.response_format or "wav"
+    try:
+        path = await synthesize_cached(
+            client,
+            text=body.text.strip(),
+            voice=pick_voice(cfg, opts, language),
+            speed=float(cfg.tts.speed or 1.0),
+            response_format=fmt,
+            instructions=cfg.tts.instructions or "",
+            cache_dir=commentary_cache_dir(),
+        )
+    except TTSError as e:
+        raise HTTPException(502, error_detail("MONTAGE_COMMENTARY_TTS_FAILED", reason=f"{e.code}: {e.detail}")) from e
+    media = {"mp3": "audio/mpeg", "wav": "audio/wav", "flac": "audio/flac", "aac": "audio/aac", "opus": "audio/ogg", "pcm": "application/octet-stream"}.get(fmt, "application/octet-stream")
+    return FileResponse(path, media_type=media, headers={"Cache-Control": "no-store"})
+
+
 class MontageProjectBody(BaseModel):
     project_id: Optional[int] = None
     name: str = ""
@@ -79,6 +212,7 @@ class MontageProjectBody(BaseModel):
     radar_enabled: bool = True
     radar_items: dict[str, Any] = Field(default_factory=dict)
     radar_candidate_state: dict[str, Any] = Field(default_factory=dict)
+    commentary: Optional[CommentaryBody] = None
 
 
 class MontageMediaFpsProbeBody(BaseModel):
@@ -149,6 +283,8 @@ async def save_montage_project(body: MontageProjectBody):
     proj_body["radar_enabled"] = bool(body.radar_enabled)
     proj_body["radar_items"] = dict(body.radar_items or {})
     proj_body["radar_candidate_state"] = dict(body.radar_candidate_state or {})
+    if body.commentary is not None:
+        proj_body["commentary"] = body.commentary.model_dump()
     if body.theme_id is not None:
         tid = str(body.theme_id).strip()
         if tid:
@@ -242,6 +378,7 @@ class MontageExportBody(BaseModel):
     radar_items: Optional[dict[str, Any]] = None
     radar_candidate_state: Optional[dict[str, Any]] = None
     timeline_ids: Optional[list[str]] = None
+    commentary: Optional[CommentaryBody] = None  # None = inherit from project extras
 
 
 async def _run_montage_export_job(job: MontageExportJob, prepared: dict[str, Any]) -> None:
@@ -300,10 +437,47 @@ async def _run_montage_export_job(job: MontageExportJob, prepared: dict[str, Any
                 job.stage_progress = max(0.0, min(1.0, float(detail["stage_progress"])))
 
     bake_dir: Optional[Path] = None
+    commentary_dir: Optional[Path] = None
     try:
         radar_spec = prepared.pop("radar_spec", None)
         clip_path_by_id = prepared.pop("clip_path_by_id", None) or {}
         name_cards_by_clip_id = prepared.pop("name_cards_by_clip_id", None)
+        commentary_spec = prepared.pop("commentary", None)
+        if commentary_spec and getattr(commentary_spec.get("options"), "enabled", False):
+            # AI 解说：先给每个片段生成带人声的副本，再交给原有拼接流程（转场 / BGM / 名牌不变）
+            from ..commentary.pipeline import prepare_commentary_clips
+
+            job.stage = "commentary"
+            job.progress = max(job.progress, 0.02)
+            commentary_dir = Path(job.output_path).parent / f".commentary_{job.export_id}"
+
+            def _commentary_progress(fraction: float, stage: str) -> None:
+                on_progress(0.02 + 0.08 * max(0.0, min(1.0, fraction)), stage, {"stage_progress": fraction})
+
+            commentary_result = await prepare_commentary_clips(
+                ffmpeg_bin=prepared["ffmpeg_bin"],
+                rows=commentary_spec["rows"],
+                clip_ids=list(commentary_spec["clip_ids"]),
+                options=commentary_spec["options"],
+                config=commentary_spec["config"],
+                work_dir=commentary_dir,
+                progress=_commentary_progress,
+                cancel_event=job.cancel_event,
+            )
+            for cid, voiced in commentary_result.clip_paths.items():
+                clip_path_by_id[int(cid)] = voiced
+            prepared["clip_paths"] = [
+                Path(clip_path_by_id.get(int(rid), p))
+                for rid, p in zip(prepared["clip_row_ids"], prepared["clip_paths"])
+            ]
+            export_event(
+                "commentary_prepared",
+                status="running",
+                language=commentary_result.language,
+                voiced_clips=len(commentary_result.clip_paths),
+                skipped_clips=len(commentary_result.skipped),
+                archived_clips=len(commentary_result.archived),
+            )
         if radar_spec and radar_spec.get("use_new"):
             from ..features.cs_data_radar.export_bake import (
                 bake_candidate_videos,
@@ -452,10 +626,12 @@ async def _run_montage_export_job(job: MontageExportJob, prepared: dict[str, Any
         )
         return
     finally:
-        if bake_dir is not None:
-            import shutil
+        import shutil
 
+        if bake_dir is not None:
             shutil.rmtree(bake_dir, ignore_errors=True)
+        if commentary_dir is not None:
+            shutil.rmtree(commentary_dir, ignore_errors=True)
 
     job.status = "done"
     job.stage = "done"
@@ -604,6 +780,21 @@ async def montage_export(body: MontageExportBody):
         if body.framemeld_enabled is not None
         else bool(extras.get("framemeld_enabled")) if isinstance(extras, dict) else False
     )
+
+    # AI 解说：请求优先，其次草稿；开启时要求 TTS 已配置，否则在排队前就报错
+    from ..commentary.pipeline import CommentaryOptions
+    from ..commentary.tts_client import tts_is_configured
+
+    if body.commentary is not None:
+        commentary_raw: Optional[dict[str, Any]] = body.commentary.model_dump()
+    else:
+        raw_c = extras.get("commentary") if isinstance(extras, dict) else None
+        commentary_raw = raw_c if isinstance(raw_c, dict) else None
+    commentary_opts = CommentaryOptions.from_mapping(commentary_raw)
+    if commentary_opts.enabled and not tts_is_configured(cfg.tts):
+        from ..api_errors import error_detail
+
+        raise HTTPException(400, error_detail("MONTAGE_COMMENTARY_TTS_NOT_CONFIGURED"))
 
     # cs数据图：统一时间线（新）或旧版 before_clip 段
     radar_segments_eff: list[RadarSegment]
@@ -776,6 +967,7 @@ async def montage_export(body: MontageExportBody):
     snap["radar_enabled"] = radar_enabled_eff
     snap["radar_items"] = radar_plan.get("radar_items") or {}
     snap["radar_candidate_state"] = radar_candidate_state_eff if isinstance(radar_candidate_state_eff, dict) else {}
+    snap["commentary"] = commentary_opts.to_mapping()
     export_id = await montage_db.create_export(
         project_id=int(body.project_id) if body.project_id is not None else None,
         body=snap,
@@ -792,6 +984,7 @@ async def montage_export(body: MontageExportBody):
         clip_count=len(clip_paths),
         requested_encoder=cfg.montage_encoder or "auto",
         framemeld_enabled=framemeld_enabled_eff,
+        commentary_enabled=commentary_opts.enabled,
     )
 
     job = MontageExportJob(
@@ -826,6 +1019,12 @@ async def montage_export(body: MontageExportBody):
         },
         "clip_path_by_id": clip_path_by_id,
         "name_cards_by_clip_id": name_cards_by_clip_id if name_cards_enabled_eff else None,
+        "commentary": {
+            "options": commentary_opts,
+            "rows": rows,
+            "clip_ids": [int(x) for x in clip_ids],
+            "config": cfg,
+        },
     }
     job.task = asyncio.create_task(_run_montage_export_job(job, prepared))
     return montage_export_job_snapshot(job)

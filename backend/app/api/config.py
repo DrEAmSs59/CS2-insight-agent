@@ -19,6 +19,7 @@ from ..runtime_session import runtime_session_dependency
 from ..tls import public_ssl_context
 from ..env_utils import (
     LLMConfig,
+    TTSConfig,
     OBSConfig,
     detect_cs2_path,
     detect_ffmpeg_path,
@@ -47,6 +48,7 @@ class ExperimentalPayload(BaseModel):
 class ConfigPayload(BaseModel):
     obs: Optional[OBSConfig] = None
     llm: Optional[LLMConfig] = None
+    tts: Optional[TTSConfig] = None
     ffmpeg_path: Optional[str] = None
     montage_encoder: Optional[str] = None
     montage_export_dir: Optional[str] = None
@@ -87,6 +89,10 @@ def get_config():
     data = cfg.model_dump()
     if data["llm"]["api_key"]:
         data["llm"]["api_key"] = "****" + data["llm"]["api_key"][-4:]
+    tts_key = (data.get("tts") or {}).get("api_key") or ""
+    if tts_key:
+        data.setdefault("tts", {})
+        data["tts"]["api_key"] = "****" + str(tts_key)[-4:] if len(str(tts_key)) > 4 else "****"
     if data.get("steam_api_key"):
         raw = data["steam_api_key"]
         data["steam_api_key"] = "****" + raw[-4:] if len(raw) >= 4 else "****"
@@ -328,6 +334,88 @@ async def test_llm_connection():
         return {"ok": False, "detail": str(exc)[:300]}
 
 
+class CommentaryReferenceFetchBody(BaseModel):
+    url: str = Field(min_length=1, max_length=500)
+    language: str = Field(default="", max_length=8)
+
+
+@router.post("/api/config/commentary-reference/fetch")
+async def fetch_commentary_reference(body: CommentaryReferenceFetchBody):
+    """从 YouTube 链接抓字幕作为解说风格参考，成功即写入 tts.style_reference_text。"""
+    from ..commentary.style_reference import StyleReferenceError, fetch_youtube_transcript
+
+    try:
+        got = await fetch_youtube_transcript(body.url, body.language)
+    except StyleReferenceError as exc:
+        return {"ok": False, "code": exc.code, "detail": exc.detail[:300]}
+    except Exception as exc:  # noqa: BLE001
+        logging.warning("fetch_commentary_reference: %s", exc)
+        return {"ok": False, "code": "FETCH_FAILED", "detail": str(exc)[:300]}
+    cfg = load_config()
+    cfg.tts.style_reference_url = body.url.strip()
+    cfg.tts.style_reference_text = got["text"]
+    save_config(cfg)
+    return {
+        "ok": True,
+        "chars": len(got["text"]),
+        "lang": got["lang"],
+        "auto": got["auto"],
+        "preview": got["text"][:240],
+        "text": got["text"],
+    }
+
+
+class StylePackStatusBody(BaseModel):
+    dir: str = Field(default="", max_length=1000)
+
+
+@router.post("/api/config/style-pack/status")
+def style_pack_status(body: StylePackStatusBody):
+    """设置页：检查风格包目录（不保存），返回各类资产数量。"""
+    from ..commentary.style_pack import pack_status
+
+    return pack_status(body.dir)
+
+
+@router.post("/api/config/test-tts")
+async def test_tts_connection():
+    """用当前保存的 TTS 配置合成一句短语，确认接口可用。"""
+    from ..commentary.tts_client import TTSClient, TTSError, tts_is_configured
+    from ..env_utils import resolve_effective_locale
+
+    cfg = load_config()
+    tts = cfg.tts
+    if not (tts.base_url or "").strip():
+        return {"ok": False, "detail": "请填写 TTS 接口地址并保存后再测试。"}
+    if (tts.api_key or "").strip().startswith("****"):
+        return {
+            "ok": False,
+            "detail": "配置文件中的 TTS 密钥为脱敏占位（****…），请重新粘贴完整密钥并保存后再测试。",
+        }
+    if not tts_is_configured(tts):
+        return {"ok": False, "detail": "请填写 TTS API 密钥并保存后再测试（本机地址可留空）。"}
+    locale = resolve_effective_locale(cfg.locale)
+    sample = "解说连接测试成功。" if locale == "zh" else "Commentary voice test successful."
+    voice = (tts.voice_en if locale == "en" and tts.voice_en else tts.voice) or ""
+    try:
+        client = TTSClient.from_config(tts, timeout_seconds=45.0)
+        audio = await client.synthesize(
+            sample,
+            voice=voice,
+            speed=tts.speed,
+            response_format=tts.response_format,
+            instructions=tts.instructions,
+        )
+    except TTSError as exc:
+        return {"ok": False, "detail": f"{exc.code}: {exc.detail}"[:300], "code": exc.code}
+    except ValueError as exc:
+        return {"ok": False, "detail": str(exc)[:300]}
+    except Exception as exc:  # noqa: BLE001
+        logging.warning("test_tts: %s", exc)
+        return {"ok": False, "detail": str(exc)[:300]}
+    return {"ok": True, "detail": f"已合成 {len(audio)} 字节音频（{tts.response_format}）", "bytes": len(audio)}
+
+
 @router.put("/api/config")
 async def update_config(payload: ConfigPayload):
     cfg = load_config()
@@ -365,6 +453,14 @@ async def update_config(payload: ConfigPayload):
             cfg.llm.model = payload.llm.model
             if payload.llm.base_url is not None:
                 cfg.llm.base_url = payload.llm.base_url
+    if payload.tts:
+        incoming = payload.tts
+        raw_key = (incoming.api_key or "").strip()
+        if raw_key and not raw_key.startswith("****"):
+            cfg.tts = incoming
+        else:
+            kept_key = cfg.tts.api_key
+            cfg.tts = incoming.model_copy(update={"api_key": kept_key})
     if payload.cs2_path is not None:
         cfg.cs2_path = payload.cs2_path
     if payload.demo_directory is not None:

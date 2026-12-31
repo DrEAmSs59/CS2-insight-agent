@@ -19,7 +19,7 @@ import { formatFileSize } from "../utils/demoLibraryDisplay.js";
 import { countChangedFields } from "../utils/settingsDiff.js";
 import { readShowGuideOnStartup, saveShowGuideOnStartup } from "../utils/startupPreferences.js";
 import { formatObsEncoderLabel, obsEncoderIsConfigured, obsEncoderIsHardware } from "../utils/obsEncoderDisplay.js";
-import { NumberInput, PathPicker, Segmented, SelectInput, SettingsButton, SettingsGroup, SettingsNote, SettingsPageHeader, SettingsRow, SizeLabel, StatusText, Switch, TagList, TextInput } from "./settings/SettingsControls.jsx";
+import { NumberInput, PathPicker, Segmented, SelectInput, SettingsButton, SettingsGroup, SettingsNote, SettingsPageHeader, SettingsRow, SettingsSubhead, SizeLabel, StatusText, Switch, TagList, TextArea, TextInput } from "./settings/SettingsControls.jsx";
 import { RECORDING_PRESET_SECTIONS } from "./settings/recordingPresetSections.js";
 import { Settings as SettingsIcon, Search, Loader2, Check, CheckCircle2, XCircle, SlidersHorizontal, Cpu, FolderOpen, Monitor, AlertTriangle, RefreshCw, RotateCcw, ShieldAlert, PackageOpen, Info, Download, ExternalLink, X } from "lucide-react";
 
@@ -158,6 +158,7 @@ function resolveTabFromSearch(searchParams) {
 function buildConfigPayload(config) {
   const obs = config.obs ?? {};
   const llm = config.llm ?? {};
+  const tts = config.tts ?? {};
   return {
     cs2_path: config.cs2_path ?? "",
     ffmpeg_path: config.ffmpeg_path ?? "",
@@ -185,6 +186,19 @@ function buildConfigPayload(config) {
       model: llm.model ?? "",
       api_key: llm.api_key ?? "",
       provider: llm.provider ?? ""
+    },
+    tts: {
+      base_url: tts.base_url ?? null,
+      api_key: tts.api_key ?? "",
+      model: tts.model ?? "",
+      voice: tts.voice ?? "",
+      voice_en: tts.voice_en ?? "",
+      speed: Number.isFinite(Number(tts.speed)) ? Number(tts.speed) : 1,
+      response_format: tts.response_format ?? "wav",
+      instructions: tts.instructions ?? "",
+      style_reference_url: tts.style_reference_url ?? "",
+      style_reference_text: tts.style_reference_text ?? "",
+      style_pack_dir: tts.style_pack_dir ?? ""
     }
   };
 }
@@ -760,6 +774,79 @@ export default function SettingsPage() {
     setSaveMsg(null);
   }, [savedConfig]);
 
+  // ─── TTS（AI 解说配音）连接测试：先保存当前配置，再让后端合成一句试听 ───
+  const [ttsTest, setTtsTest] = useState({ busy: false, message: null });
+  const [refFetch, setRefFetch] = useState({ busy: false, message: null });
+  const [packStatus, setPackStatus] = useState({ busy: false, message: null });
+  const handleCheckStylePack = useCallback(async () => {
+    if (!config || packStatus.busy) return;
+    const dir = String(config.tts?.style_pack_dir || "").trim();
+    if (!dir) return;
+    setPackStatus({ busy: true, message: null });
+    try {
+      const { data } = await API.post("config/style-pack/status", { dir });
+      if (!data?.exists) {
+        setPackStatus({ busy: false, message: { text: t("settings.stylePackMissing"), tone: "error" } });
+        return;
+      }
+      setPackStatus({ busy: false, message: { text: t("settings.stylePackStatus", {
+        refs: data.reference_files ?? 0,
+        lessons: (data.lessons || []).join("/") || "-",
+        prompts: (data.system_prompts || []).join("/") || "-",
+        samples: data.samples ?? 0,
+      }), tone: "ok" } });
+    } catch (e) {
+      const msg = e?.response?.data?.detail ?? e?.message ?? String(e);
+      setPackStatus({ busy: false, message: { text: typeof msg === "string" ? msg : JSON.stringify(msg), tone: "error" } });
+    }
+  }, [config, packStatus.busy, t]);
+  const browseStylePack = useCallback(async () => {
+    try {
+      const selected = await browseDirectory(String(config?.tts?.style_pack_dir || ""));
+      if (selected) set("tts.style_pack_dir", selected);
+    } catch {
+      /* 用户取消 */
+    }
+  }, [browseDirectory, config, set]);
+  const handleFetchCommentaryReference = useCallback(async () => {
+    if (!config || refFetch.busy) return;
+    const url = String(config.tts?.style_reference_url || "").trim();
+    if (!url) return;
+    setRefFetch({ busy: true, message: { text: t("settings.ttsRefFetching"), tone: "neutral" } });
+    try {
+      await API.put("config", buildConfigPayload(config));
+      const { data } = await API.post("config/commentary-reference/fetch", { url, language: config.locale === "auto" ? "" : (config.locale || "") });
+      if (data?.ok) {
+        setConfig((prev) => prev ? { ...prev, tts: { ...(prev.tts ?? {}), style_reference_url: url, style_reference_text: data.text || "" } } : prev);
+        setSavedConfig((prev) => prev ? { ...prev, tts: { ...(prev.tts ?? {}), style_reference_url: url, style_reference_text: data.text || "" } } : prev);
+        setRefFetch({ busy: false, message: { text: t("settings.ttsRefFetchOk", { chars: data.chars, lang: data.lang || "?", auto: data.auto ? t("settings.ttsRefAuto") : "" }), tone: "ok" } });
+      } else {
+        setRefFetch({ busy: false, message: { text: t("settings.ttsRefFetchFail", { msg: data?.detail || data?.code || "" }), tone: "error" } });
+      }
+    } catch (e) {
+      const msg = e?.response?.data?.detail ?? e?.message ?? String(e);
+      setRefFetch({ busy: false, message: { text: t("settings.ttsRefFetchFail", { msg: typeof msg === "string" ? msg : JSON.stringify(msg) }), tone: "error" } });
+    }
+  }, [config, refFetch.busy, t]);
+  const handleTestTts = useCallback(async () => {
+    if (!config || ttsTest.busy) return;
+    setTtsTest({ busy: true, message: { text: t("settings.ttsTestSaving"), tone: "neutral" } });
+    try {
+      const payload = buildConfigPayload(config);
+      await API.put("config", payload);
+      setSavedConfig(config);
+      const { data } = await API.post("config/test-tts");
+      if (data?.ok) {
+        setTtsTest({ busy: false, message: { text: t("settings.ttsTestOk", { detail: data.detail || "" }), tone: "ok" } });
+      } else {
+        setTtsTest({ busy: false, message: { text: t("settings.ttsTestFail", { msg: data?.detail || "" }), tone: "error" } });
+      }
+    } catch (e) {
+      const msg = e.response?.data?.detail || e.message || "";
+      setTtsTest({ busy: false, message: { text: t("settings.ttsTestFail", { msg: typeof msg === "string" ? msg : JSON.stringify(msg) }), tone: "error" } });
+    }
+  }, [config, ttsTest.busy, t]);
+
   // ─── OBS Config Check / Calibrate ──────────────────────────────
 
   const fetchObsStatus = useCallback(async () => {
@@ -947,8 +1034,10 @@ export default function SettingsPage() {
   }
   const obs = config.obs ?? {};
   const llm = config.llm ?? {};
+  const tts = config.tts ?? {};
   const aiObsRecommendationEnabled = AI_OBS_RECOMMENDATION_ENABLED;
   const isLocalEndpoint = llm.base_url && (llm.base_url.includes("localhost") || llm.base_url.includes("127.0.0.1"));
+  const isLocalTtsEndpoint = Boolean(tts.base_url && (tts.base_url.includes("localhost") || tts.base_url.includes("127.0.0.1")));
   const obsRows = obsStatusRows(status);
   const obsHasIssues = obsRows.some(r => !r.skip && !r.infoOnly && !r.advisoryOnly && !r.ok);
   const obsIssueCount = obsRows.filter(r => !r.skip && !r.infoOnly && !r.ok).length;
@@ -1222,6 +1311,62 @@ export default function SettingsPage() {
                         <TextInput type="password" value={llm.api_key ?? ""} onChange={v => set("llm.api_key", v)} placeholder={t("settings.apiKeyPlaceholderKeep")} ariaLabel={t("settings.labelLlmApiKey")} mono className="w-80 max-w-full" />
                       </SettingsRow>
                     </> : null}
+                </SettingsGroup>
+
+                <SettingsGroup title={t("settings.sectionTts")} description={t("settings.sectionTtsHint")} search={hidden(t("settings.sectionTts"), "tts", "voice", "voxcpm", t("settings.labelTtsBaseUrl"))}>
+                  {isLocalTtsEndpoint ? <SettingsNote tone="neutral" icon={Info}>{t("settings.ttsLocalHint")}</SettingsNote> : null}
+                  <SettingsRow label={t("settings.labelTtsBaseUrl")}>
+                    <TextInput value={tts.base_url ?? ""} onChange={v => set("tts.base_url", v || null)} placeholder={t("settings.ttsBaseUrlPlaceholder")} ariaLabel={t("settings.labelTtsBaseUrl")} mono className="w-80 max-w-full" />
+                  </SettingsRow>
+                  <SettingsRow label={t("settings.labelTtsModel")}>
+                    <TextInput value={tts.model ?? ""} onChange={v => set("tts.model", v)} placeholder={t("settings.ttsModelPlaceholder")} ariaLabel={t("settings.labelTtsModel")} mono className="w-80 max-w-full" />
+                  </SettingsRow>
+                  <SettingsRow label={t("settings.labelTtsApiKey")} description={tts.api_key ? t("settings.apiKeySavedShort") : null}>
+                    <TextInput type="password" value={tts.api_key ?? ""} onChange={v => set("tts.api_key", v)} placeholder={t("settings.apiKeyPlaceholderKeep")} ariaLabel={t("settings.labelTtsApiKey")} mono className="w-80 max-w-full" />
+                  </SettingsRow>
+                  <SettingsRow label={t("settings.labelTtsVoice")}>
+                    <TextInput value={tts.voice ?? ""} onChange={v => set("tts.voice", v)} placeholder={t("settings.ttsVoicePlaceholder")} ariaLabel={t("settings.labelTtsVoice")} mono className="w-80 max-w-full" />
+                  </SettingsRow>
+                  <SettingsRow label={t("settings.labelTtsVoiceEn")}>
+                    <TextInput value={tts.voice_en ?? ""} onChange={v => set("tts.voice_en", v)} placeholder={t("settings.ttsVoiceEnPlaceholder")} ariaLabel={t("settings.labelTtsVoiceEn")} mono className="w-80 max-w-full" />
+                  </SettingsRow>
+                  <SettingsRow label={t("settings.labelTtsSpeed")}>
+                    <NumberInput value={Number.isFinite(Number(tts.speed)) ? Number(tts.speed) : 1} onChange={v => set("tts.speed", Math.max(0.5, Math.min(2, Number(v) || 1)))} min={0.5} max={2} step={0.05} ariaLabel={t("settings.labelTtsSpeed")} />
+                  </SettingsRow>
+                  <SettingsRow label={t("settings.labelTtsFormat")}>
+                    <SelectInput value={tts.response_format ?? "wav"} onChange={v => set("tts.response_format", v)} ariaLabel={t("settings.labelTtsFormat")} options={[{ value: "wav", label: "wav" }, { value: "mp3", label: "mp3" }, { value: "flac", label: "flac" }, { value: "opus", label: "opus" }]} className="w-40" />
+                  </SettingsRow>
+                  <SettingsRow label={t("settings.labelTtsInstructions")}>
+                    <TextInput value={tts.instructions ?? ""} onChange={v => set("tts.instructions", v)} placeholder={t("settings.ttsInstructionsPlaceholder")} ariaLabel={t("settings.labelTtsInstructions")} className="w-80 max-w-full" />
+                  </SettingsRow>
+                  <SettingsRow stacked>
+                    <div className="flex flex-wrap items-center gap-3">
+                      <SettingsButton onClick={() => void handleTestTts()} busy={ttsTest.busy} disabled={ttsTest.busy || !String(tts.base_url || "").trim()}>{t("settings.btnTestTts")}</SettingsButton>
+                      <MessageText message={ttsTest.message} />
+                    </div>
+                  </SettingsRow>
+                  <SettingsSubhead>{t("settings.ttsRefTitle")}</SettingsSubhead>
+                  <SettingsNote tone="neutral" icon={Info}>{t("settings.ttsRefHint")}</SettingsNote>
+                  <SettingsRow label={t("settings.labelTtsRefUrl")}>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <TextInput value={tts.style_reference_url ?? ""} onChange={v => set("tts.style_reference_url", v)} placeholder="https://www.youtube.com/watch?v=…" ariaLabel={t("settings.labelTtsRefUrl")} mono className="w-80 max-w-full" />
+                      <SettingsButton onClick={() => void handleFetchCommentaryReference()} busy={refFetch.busy} disabled={refFetch.busy || !String(tts.style_reference_url || "").trim()}>{t("settings.btnTtsRefFetch")}</SettingsButton>
+                    </div>
+                    <MessageText message={refFetch.message} />
+                  </SettingsRow>
+                  <SettingsRow label={t("settings.labelTtsRefText")} description={tts.style_reference_text ? t("settings.ttsRefChars", { chars: String(tts.style_reference_text).length }) : null} stacked>
+                    <TextArea value={tts.style_reference_text ?? ""} onChange={v => set("tts.style_reference_text", String(v).slice(0, 12000))} rows={6} placeholder={t("settings.ttsRefTextPlaceholder")} className="w-full" />
+                  </SettingsRow>
+                  <SettingsSubhead>{t("settings.stylePackTitle")}</SettingsSubhead>
+                  <SettingsNote tone="neutral" icon={Info}>{t("settings.stylePackHint")}</SettingsNote>
+                  <SettingsRow label={t("settings.labelStylePackDir")} stacked>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <TextInput value={tts.style_pack_dir ?? ""} onChange={v => { set("tts.style_pack_dir", v); setPackStatus({ busy: false, message: null }); }} placeholder="D:\\repos\\cs-caster-model" ariaLabel={t("settings.labelStylePackDir")} mono className="flex-1 basis-60" />
+                      <SettingsButton onClick={() => void browseStylePack()}>{t("settings.browseBtn")}</SettingsButton>
+                      <SettingsButton onClick={() => void handleCheckStylePack()} busy={packStatus.busy} disabled={packStatus.busy || !String(tts.style_pack_dir || "").trim()}>{t("settings.btnStylePackCheck")}</SettingsButton>
+                    </div>
+                    <MessageText message={packStatus.message} />
+                  </SettingsRow>
                 </SettingsGroup>
 
                 <SettingsGroup title={t("settings.sectionPlayers")} description={t("settings.sectionPlayersHint")} search={hidden(t("settings.sectionPlayers"), "players", ...(config.expected_parse_players ?? []))}>
