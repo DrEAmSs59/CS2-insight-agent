@@ -39,7 +39,7 @@ import {
   getMontageTimelineVariant,
   derivePlayerAssetsFromClips,
 } from "../utils/montageUtils";
-import { DEFAULT_COMMENTARY, DEFAULT_REL_EXPORT_DIR, FFMPEG_GATE_IDLE, FILTER_TABS, GLOBAL_TRANSITION_PRESET_SEC, GLOBAL_TRANSITION_TEMPLATES, TRANSITION_TYPES, buildGlobalTransitionStyleMap, buildTimestampMontageFilename, buildTransitionsPayload, clipBasename, clipMatchesLibraryFilter, dirnamePath, formatTransitionNodeLine, getEffectiveTransition, hydrateTransitionsFromApi, joinPathSegments, librarySearchMatch, montageToastFromError, normalizeCommentary, normalizeTransition, transitionTypeLabel, ttsLooksConfigured } from "./montage/montageWorkbenchUtils.js";
+import { COMMENTARY_FREEZE_TAIL_SEC, DEFAULT_COMMENTARY, DEFAULT_REL_EXPORT_DIR, FFMPEG_GATE_IDLE, FILTER_TABS, GLOBAL_TRANSITION_PRESET_SEC, GLOBAL_TRANSITION_TEMPLATES, TRANSITION_TYPES, buildGlobalTransitionStyleMap, buildTimestampMontageFilename, buildTransitionsPayload, clipBasename, clipMatchesLibraryFilter, dirnamePath, formatTransitionNodeLine, getEffectiveTransition, hydrateTransitionsFromApi, joinPathSegments, librarySearchMatch, montageToastFromError, normalizeCommentary, normalizeTransition, transitionTypeLabel, ttsLooksConfigured } from "./montage/montageWorkbenchUtils.js";
 
 export default function MontageWorkbenchDrawer({ open, onClose, layout = "drawer" }) {
   const t = useT();
@@ -280,6 +280,7 @@ export default function MontageWorkbenchDrawer({ open, onClose, layout = "drawer
       volume: commentary.volume,
       style: commentary.style,
       duck: commentary.duck !== false,
+      freeze_tail_sec: commentary.freezeTail === false ? 0 : COMMENTARY_FREEZE_TAIL_SEC,
       ...(commentaryLines ? { lines: commentaryLines } : {}),
     }),
     [commentary, commentaryLines],

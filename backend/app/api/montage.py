@@ -63,6 +63,8 @@ class CommentaryBody(BaseModel):
     voice: str = Field(default="", max_length=120)
     style: str = Field(default="hype", pattern="^(hype|analyst)$")
     duck: bool = True
+    # 收口句说不完时允许把片尾定格延长的秒数（0 = 关）
+    freeze_tail_sec: float = Field(default=3.0, ge=0.0, le=4.0)
     # 预览面板确认过的解说词：clip_id(str) -> 按槽位顺序的文本；缺省 = 导出时自动生成
     lines: Optional[dict[str, list[str]]] = None
 
@@ -93,7 +95,7 @@ class CommentaryPreviewAudioBody(BaseModel):
 @router.post("/api/montage/commentary/preview")
 async def montage_commentary_preview(body: CommentaryPreviewBody):
     from ..commentary.pipeline import CommentaryOptions, build_script_writer
-    from ..commentary.script import build_script, chars_budget, facts_from_row, resolve_commentary_language
+    from ..commentary.script import build_script, chars_budget, fit_limit, facts_from_row, resolve_commentary_language
     from ..commentary.tts_client import tts_is_configured
 
     cfg = load_config()
@@ -105,14 +107,19 @@ async def montage_commentary_preview(body: CommentaryPreviewBody):
     writer = build_script_writer(cfg, opts)
     ids = [int(x) for x in body.recorded_clip_ids]
     rows = await montage_db.get_recorded_clips_by_ids(ids) if ids else {}
+    from ..commentary.situation import load_match_results
+
+    match_results = await load_match_results(list(rows.values()))
     clips: list[dict[str, Any]] = []
     for cid in ids:
         row = rows.get(cid)
         if not row:
             clips.append({"clip_id": cid, "missing": True, "lines": []})
             continue
-        facts = facts_from_row(row)
-        script = await build_script(facts, language, writer, override_texts=opts.lines.get(cid))
+        facts = facts_from_row(row, match_result=match_results.get(str(row.get("demo_path") or "").strip()))
+        script = await build_script(
+            facts, language, writer, override_texts=opts.lines.get(cid), tail_max_sec=opts.freeze_tail_sec,
+        )
         clips.append({
             "clip_id": cid,
             "round": facts.round,
@@ -121,12 +128,14 @@ async def montage_commentary_preview(body: CommentaryPreviewBody):
             "category": facts.category,
             "duration_sec": facts.duration_sec,
             "source": script.source,
+            "tail_sec": script.tail_sec,
+            "situation": facts.situation is not None,
             "lines": [
                 {
                     "kind": line.kind,
                     "at_sec": line.at_sec,
                     "window_sec": line.window_sec,
-                    "max_chars": chars_budget(line.window_sec, script.language),
+                    "max_chars": fit_limit(chars_budget(line.window_sec, script.language)),
                     "text": line.text,
                 }
                 for line in script.lines

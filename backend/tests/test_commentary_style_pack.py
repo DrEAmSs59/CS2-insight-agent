@@ -50,7 +50,7 @@ def test_prompt_overrides_from_pack():
     p2 = select_system_prompt("zh", "analyst", "", system_override="你是解说。{style}")
     assert p2.startswith("你是解说。风格：冷静")
     p3 = select_system_prompt("zh", "hype", "", system_override="bad {missing}")
-    assert "CS2 赛事解说员" in p3  # 坏模板回退内置
+    assert "CS2 顶级赛事" in p3  # 坏模板回退内置
 
 
 def test_writer_gets_pack_assets(tmp_path, monkeypatch):

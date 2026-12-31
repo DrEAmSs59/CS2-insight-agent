@@ -11,7 +11,7 @@ from typing import Any, Callable, Optional
 from ..env_utils import AppConfig, get_data_dir, llm_api_key_configured
 from ..montage_exceptions import MontageComposerError
 from .style_pack import load_style_pack
-from .mixer import VoiceCue, mix_voice_into_clip, probe_media_duration
+from .mixer import VoiceCue, cue_effective_duration, mix_voice_into_clip, probe_media_duration
 from .script import (
     ClipFacts,
     CommentaryScript,
@@ -20,6 +20,7 @@ from .script import (
     facts_from_row,
     resolve_commentary_language,
 )
+from .situation import load_match_results
 from .style_pack import append_approved_sample, build_sample
 from .tts_client import TTSClient, TTSError, tts_cache_key, tts_is_configured
 
@@ -27,6 +28,9 @@ logger = logging.getLogger(__name__)
 
 COMMENTARY_LANGUAGES = ("auto", "zh", "en")
 COMMENTARY_STYLES = ("hype", "analyst")
+DEFAULT_FREEZE_TAIL_SEC = 3.0
+MAX_FREEZE_TAIL_SEC = 4.0
+TAIL_VOICE_MARGIN_SEC = 0.3
 
 
 @dataclass
@@ -37,6 +41,8 @@ class CommentaryOptions:
     voice: str = ""          # 覆盖设置中的音色；留空按语言取设置
     style: str = "hype"      # hype | analyst
     duck: bool = True
+    # 收口句说不完时，允许把片段最后一帧定格延长最多这么多秒（0 = 不延长）
+    freeze_tail_sec: float = DEFAULT_FREEZE_TAIL_SEC
     # 预览面板里用户确认/改过的解说词：clip_id -> 按槽位顺序的文本（空串 = 这句不说）
     lines: dict[int, list[str]] = field(default_factory=dict)
 
@@ -49,6 +55,10 @@ class CommentaryOptions:
             vol = max(0.0, min(2.0, float(raw.get("volume", 1.0))))
         except (TypeError, ValueError):
             vol = 1.0
+        try:
+            tail = max(0.0, min(MAX_FREEZE_TAIL_SEC, float(raw.get("freeze_tail_sec", DEFAULT_FREEZE_TAIL_SEC))))
+        except (TypeError, ValueError):
+            tail = DEFAULT_FREEZE_TAIL_SEC
         lines: dict[int, list[str]] = {}
         raw_lines = raw.get("lines")
         if isinstance(raw_lines, dict):
@@ -66,6 +76,7 @@ class CommentaryOptions:
             voice=str(raw.get("voice") or "").strip(),
             style=style if style in COMMENTARY_STYLES else "hype",
             duck=bool(raw.get("duck", True)),
+            freeze_tail_sec=tail,
             lines=lines,
         )
 
@@ -77,6 +88,7 @@ class CommentaryOptions:
             "voice": self.voice,
             "style": self.style,
             "duck": self.duck,
+            "freeze_tail_sec": self.freeze_tail_sec,
             "lines": {str(k): list(v) for k, v in self.lines.items()},
         }
 
@@ -88,6 +100,7 @@ class CommentaryResult:
     scripts: dict[int, CommentaryScript] = field(default_factory=dict)
     skipped: list[int] = field(default_factory=list)
     archived: list[int] = field(default_factory=list)  # 已追加到风格包 samples 的片段
+    tails: dict[int, float] = field(default_factory=dict)  # clip_id -> 实际用掉的定格延长秒数
 
 
 def commentary_cache_dir() -> Path:
@@ -169,6 +182,7 @@ async def prepare_commentary_clips(
     cancel_event: Any = None,
     tts_client: Optional[TTSClient] = None,
     writer: Optional[CommentaryScriptWriter] = None,
+    match_results: Optional[dict[str, dict[str, Any]]] = None,
 ) -> CommentaryResult:
     """为 ``clip_ids`` 中每个片段生成带解说音轨的副本（写入 ``work_dir``）。
 
@@ -193,6 +207,8 @@ async def prepare_commentary_clips(
 
     result = CommentaryResult(language=language)
     unique_ids = list(dict.fromkeys(int(x) for x in clip_ids))
+    if match_results is None:
+        match_results = await load_match_results([rows.get(cid) for cid in unique_ids])
     total = max(1, len(unique_ids))
 
     for index, clip_id in enumerate(unique_ids):
@@ -213,8 +229,13 @@ async def prepare_commentary_clips(
                 duration = float(row.get("duration_sec") or 0.0)
             except (TypeError, ValueError):
                 duration = 0.0
-        facts: ClipFacts = facts_from_row(row, duration_sec=duration)
-        script = await build_script(facts, language, script_writer, override_texts=options.lines.get(clip_id))
+        facts: ClipFacts = facts_from_row(
+            row, duration_sec=duration, match_result=match_results.get(str(row.get("demo_path") or "").strip()),
+        )
+        script = await build_script(
+            facts, language, script_writer,
+            override_texts=options.lines.get(clip_id), tail_max_sec=options.freeze_tail_sec,
+        )
         result.scripts[clip_id] = script
         if script.lines and clip_id in options.lines and getattr(config.tts, "style_pack_dir", ""):
             # 用户在预览面板里看过/改过这段的词并导出了：归档为一条审过的样本
@@ -251,6 +272,13 @@ async def prepare_commentary_clips(
                 raise MontageComposerError("MONTAGE_COMMENTARY_TTS_FAILED", reason="TTS_EMPTY_AUDIO")
             cues.append(VoiceCue(path=vpath, at_sec=line.at_sec, duration_sec=vdur, window_sec=line.window_sec))
 
+        # 定格尾巴只延长到「最后一句真的说完」为止，不白白多冻画面
+        tail_sec = 0.0
+        if script.tail_sec > 0:
+            voice_end = max(c.at_sec + cue_effective_duration(c) for c in cues)
+            tail_sec = round(max(0.0, min(script.tail_sec, voice_end + TAIL_VOICE_MARGIN_SEC - duration)), 3)
+        result.tails[clip_id] = tail_sec
+
         out_path = work_dir / f"commentary_{clip_id}{clip_path.suffix or '.mp4'}"
         await asyncio.to_thread(
             mix_voice_into_clip,
@@ -260,6 +288,8 @@ async def prepare_commentary_clips(
             out_path=out_path,
             clip_has_audio=bool(info.get("has_audio")),
             clip_duration_sec=duration,
+            tail_sec=tail_sec,
+            encoder_mode=str(getattr(config, "montage_encoder", "auto") or "auto"),
             voice_volume=options.volume,
             duck=options.duck,
         )

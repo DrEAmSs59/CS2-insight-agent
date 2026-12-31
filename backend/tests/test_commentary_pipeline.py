@@ -99,16 +99,17 @@ def test_pipeline_voices_eligible_clips_and_skips_short_ones(tmp_path, patched):
     assert result.skipped == [2]
     assert result.clip_paths[1].name == "commentary_1.mkv" and result.clip_paths[1].is_file()
     # 两句：开场 + 最后一杀后的反应，均用中文音色
-    assert len(tts.calls) == 2
+    assert len(tts.calls) == 3
     assert all(c["voice"] == "narrator" for c in tts.calls)
     assert result.scripts[1].source == "template"
     mix = patched["mixed"][0]
-    assert mix["clip_has_audio"] is True and mix["voice_volume"] == 1.2 and len(mix["cues"]) == 2
-    assert mix["cues"][0].at_sec == 0.6 and mix["cues"][1].at_sec > 9.0
+    assert mix["clip_has_audio"] is True and mix["voice_volume"] == 1.2 and len(mix["cues"]) == 3
+    assert mix["cues"][0].at_sec == 0.4 and mix["cues"][-1].at_sec > 9.0
+    assert mix["tail_sec"] >= 0.0
     assert progress[-1] == (1.0, "commentary")
     # 缓存：同一文本只合成一次
     cached = list((tmp_path / "cache").glob("*.wav"))
-    assert len(cached) == 2
+    assert len(cached) == 3
 
 
 def test_pipeline_uses_english_voice_for_english_language(tmp_path, patched):
@@ -134,7 +135,7 @@ def test_pipeline_reuses_cached_audio(tmp_path, patched):
     )
     asyncio.run(prepare_commentary_clips(**kwargs))
     asyncio.run(prepare_commentary_clips(**kwargs))
-    assert len(tts.calls) == 2  # second run hits the cache
+    assert len(tts.calls) == 3  # second run hits the cache
 
 
 def test_pipeline_fails_loudly_when_tts_errors(tmp_path, patched):

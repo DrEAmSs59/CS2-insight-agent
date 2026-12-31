@@ -113,3 +113,36 @@ describe("MontageCommentaryPanel style pack badge", () => {
     expect(screen.queryByTestId("montage-commentary-pack")).toBeNull();
   });
 });
+
+describe("MontageCommentaryPanel freeze tail switch", () => {
+  it("renders on by default and reports the toggle as freezeTail", () => {
+    const props = renderPanel();
+    const sw = screen.getByTestId("montage-commentary-freeze-tail");
+    expect(sw.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(sw);
+    expect(props.onChange).toHaveBeenCalledWith({ freezeTail: false });
+  });
+
+  it("reflects a saved off state", () => {
+    renderPanel({ commentary: { enabled: true, language: "en", volume: 1, style: "hype", duck: true, freezeTail: false } });
+    expect(screen.getByTestId("montage-commentary-freeze-tail").getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("labels the new open / call / payoff segments", () => {
+    renderPanel({
+      script: {
+        language: "en", llm_active: false, clips: [{
+          clip_id: 9, round: 3, player: "DJHB", kill_count: 2, source: "llm", lines: [
+            { kind: "open", text: "6-12, match point down.", at_sec: 0.4, window_sec: 3.1, max_chars: 51 },
+            { kind: "call", text: "Headshot, 2v3.", at_sec: 3.7, window_sec: 2.4, max_chars: 38 },
+            { kind: "payoff", text: "Match over.", at_sec: 6.3, window_sec: 3.0, max_chars: 48 },
+          ],
+        }],
+      },
+    });
+    // 测试里的 t() 原样返回键名
+    expect(screen.getByText("montage.commentaryLineKind_open")).toBeTruthy();
+    expect(screen.getByText("montage.commentaryLineKind_call")).toBeTruthy();
+    expect(screen.getByText("montage.commentaryLineKind_payoff")).toBeTruthy();
+  });
+});

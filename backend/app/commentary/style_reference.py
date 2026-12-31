@@ -126,11 +126,60 @@ def clean_reference_text(text: str, limit: int = MAX_REFERENCE_CHARS) -> str:
 _EXCITE = re.compile(r"[!！]|\b(ace|kill|clutch|wow|oh my|unbelievable|insane|no way)\b|杀|天哪|不可思议|漂亮|离谱", re.I)
 
 
-def reference_excerpt(text: str, limit: int = PROMPT_EXCERPT_CHARS) -> str:
-    """挑出整段里最「燃」的一截塞进提示词：按窗口统计感叹/关键词密度。"""
+def _split_units(text: str) -> list[str]:
+    """按行 / 句切成小段（字幕文本通常一行一句或没有标点）。"""
+    units: list[str] = []
+    for raw_line in (text or "").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        # 太长的一行再按句末标点切一刀
+        pieces = re.split(r"(?<=[。！？!?.])\s+", line) if len(line) > 240 else [line]
+        units.extend(pc.strip() for pc in pieces if pc.strip())
+    return units
+
+
+def reference_excerpt(text: str, limit: int = PROMPT_EXCERPT_CHARS, keywords: Optional[list[str]] = None) -> str:
+    """从整段字幕里挑一截塞进提示词。
+
+    给了 ``keywords``（残局 / eco / 赛点 / AWP……）就做情境检索：按滑动窗口统计关键词命中，
+    挑最相关的几段拼起来；没给就退回老办法——挑感叹 / 关键词密度最高的一截。"""
     t = (text or "").strip()
     if len(t) <= limit:
         return t
+    kws = [k.strip().lower() for k in (keywords or []) if k and k.strip()]
+    if kws:
+        units = _split_units(t)
+        if len(units) >= 4:
+            # 窗口：连续 3 个小段；分数 = 关键词命中（去重）×3 + 感叹词密度
+            win = 3
+            scored: list[tuple[float, int]] = []
+            for i in range(0, len(units) - win + 1):
+                chunk = " ".join(units[i:i + win])
+                low = chunk.lower()
+                hits = sum(1 for k in set(kws) if k in low)
+                score = hits * 3.0 + min(3, len(_EXCITE.findall(chunk))) * 0.5
+                if score > 0:
+                    scored.append((score, i))
+            scored.sort(key=lambda x: (-x[0], x[1]))
+            picked: list[int] = []
+            for _, i in scored:
+                if any(abs(i - j) < win for j in picked):
+                    continue
+                picked.append(i)
+                if len(picked) >= 4:
+                    break
+            if picked:
+                out: list[str] = []
+                total = 0
+                for i in sorted(picked):
+                    chunk = " ".join(units[i:i + win]).strip()
+                    if total + len(chunk) > limit and out:
+                        break
+                    out.append(chunk[:limit])
+                    total += len(chunk)
+                if out:
+                    return "\n…\n".join(out).strip()
     step = max(200, limit // 4)
     best_start, best_score = 0, -1
     for start in range(0, len(t) - limit + 1, step):

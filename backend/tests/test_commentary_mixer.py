@@ -73,3 +73,28 @@ def test_command_copies_video_and_maps_mixed_audio(tmp_path):
 def test_filter_requires_cues():
     with pytest.raises(ValueError):
         build_voice_mix_filter(clip_has_audio=True, clip_duration_sec=1.0, cues=[])
+
+
+def test_filter_with_tail_clones_last_frame_and_pads_audio():
+    fc = build_voice_mix_filter(clip_has_audio=True, clip_duration_sec=6.6, cues=[_cue(at=6.3, dur=2.0, window=3.0)], tail_sec=2.5)
+    assert "[0:v:0]tpad=stop_mode=clone:stop_duration=2.500[vout]" in fc
+    assert "apad=pad_dur=2.500[game]" in fc
+    fc2 = build_voice_mix_filter(clip_has_audio=False, clip_duration_sec=6.6, cues=[_cue()], tail_sec=1.0, duck=False)
+    assert "atrim=0:7.600" in fc2
+
+
+def test_command_with_tail_reencodes_video(tmp_path):
+    from app.commentary.mixer import tail_video_codec
+
+    cmd = build_voice_mix_command(
+        ffmpeg_bin=Path("ffmpeg.exe"), clip_path=tmp_path / "c.mp4", cues=[_cue()], out_path=tmp_path / "o.mp4",
+        clip_has_audio=True, clip_duration_sec=6.6, tail_sec=2.0, video_args=["-c:v", "h264_nvenc", "-preset", "p4"],
+    )
+    assert "-map" in cmd and "[vout]" in cmd and "copy" not in cmd
+    assert cmd[cmd.index("-c:v") + 1] == "h264_nvenc"
+    plain = build_voice_mix_command(
+        ffmpeg_bin=Path("ffmpeg.exe"), clip_path=tmp_path / "c.mp4", cues=[_cue()], out_path=tmp_path / "o.mp4",
+        clip_has_audio=True, clip_duration_sec=6.6,
+    )
+    assert plain[plain.index("-c:v") + 1] == "copy" and "0:v:0" in plain
+    assert tail_video_codec(Path("definitely-missing-ffmpeg.exe")) == "libx264"

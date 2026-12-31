@@ -1,4 +1,5 @@
 """把解说人声按落点混进单个片段：视频流直接拷贝，只重编音频。
+需要「定格延长尾巴」时例外：最后一帧用 tpad 克隆延长 tail_sec 秒，视频重编一次（优先硬件编码器）。
 
 在合辑拼接之前逐片段处理，这样转场、片头片尾、BGM 混音都无需改动。
 游戏原声在解说出现的时间窗内做闪避（volume 表达式，与 LiteCut 的 BGM 闪避同思路）。
@@ -19,6 +20,14 @@ AUDIO_STD = "aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo"
 DUCK_LEAD_SEC = 0.15
 DUCK_TAIL_SEC = 0.25
 MAX_ATEMPO = 1.35  # 超窗时最多提速 35%，再长就只能截断在片段末尾
+
+# 定格尾巴需要重编视频：按编码器给一套「质量优先、够快」的参数（探测用的那套画质太低）
+_TAIL_ENCODE_ARGS: dict[str, list[str]] = {
+    "h264_nvenc": ["-c:v", "h264_nvenc", "-preset", "p4", "-rc", "vbr", "-cq", "19", "-b:v", "0", "-pix_fmt", "yuv420p"],
+    "h264_qsv": ["-c:v", "h264_qsv", "-preset", "medium", "-global_quality", "20", "-pix_fmt", "yuv420p"],
+    "h264_amf": ["-c:v", "h264_amf", "-usage", "transcoding", "-quality", "balanced", "-rc", "cqp", "-qp_i", "18", "-qp_p", "20", "-pix_fmt", "yuv420p"],
+    "libx264": ["-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-pix_fmt", "yuv420p"],
+}
 
 
 @dataclass
@@ -55,14 +64,20 @@ def build_voice_mix_filter(
     voice_volume: float = 1.0,
     duck: bool = True,
     duck_level: float = 0.35,
+    tail_sec: float = 0.0,
 ) -> str:
     if not cues:
         raise ValueError("build_voice_mix_filter: cues must not be empty")
+    tail = max(0.0, float(tail_sec or 0.0))
     parts: list[str] = []
+    if tail > 0:
+        # 最后一帧克隆延长；音频同步补静音，amix 取 first（游戏声）的长度 = 片长 + 尾巴
+        parts.append(f"[0:v:0]tpad=stop_mode=clone:stop_duration={_fmt(tail)}[vout]")
     if clip_has_audio:
-        parts.append(f"[0:a]{AUDIO_STD}[game]")
+        pad = f",apad=pad_dur={_fmt(tail)}" if tail > 0 else ""
+        parts.append(f"[0:a]{AUDIO_STD}{pad}[game]")
     else:
-        parts.append(f"anullsrc=r=48000:cl=stereo,atrim=0:{_fmt(clip_duration_sec)},asetpts=N/SR/TB[game]")
+        parts.append(f"anullsrc=r=48000:cl=stereo,atrim=0:{_fmt(clip_duration_sec + tail)},asetpts=N/SR/TB[game]")
 
     vol = max(0.0, min(2.0, float(voice_volume)))
     voice_labels: list[str] = []
@@ -115,28 +130,46 @@ def build_voice_mix_command(
     clip_duration_sec: float,
     voice_volume: float = 1.0,
     duck: bool = True,
+    tail_sec: float = 0.0,
+    video_args: Optional[list[str]] = None,
 ) -> list[str]:
+    """``tail_sec`` > 0 时视频要重编（``video_args``，默认 libx264）；否则直接拷贝视频流。"""
+    tail = max(0.0, float(tail_sec or 0.0))
     fc = build_voice_mix_filter(
         clip_has_audio=clip_has_audio,
         clip_duration_sec=clip_duration_sec,
         cues=cues,
         voice_volume=voice_volume,
         duck=duck,
+        tail_sec=tail,
     )
     cmd = [str(ffmpeg_bin), "-y", "-hide_banner", "-loglevel", "error", "-i", str(clip_path)]
     for cue in cues:
         cmd += ["-i", str(cue.path)]
+    cmd += ["-filter_complex", fc]
+    if tail > 0:
+        cmd += ["-map", "[vout]", "-map", "[aout]", *(video_args or _TAIL_ENCODE_ARGS["libx264"])]
+    else:
+        cmd += ["-map", "0:v:0", "-map", "[aout]", "-c:v", "copy"]
     cmd += [
-        "-filter_complex", fc,
-        "-map", "0:v:0",
-        "-map", "[aout]",
-        "-c:v", "copy",
         "-c:a", "aac",
         "-b:a", "192k",
         "-shortest",
         str(out_path),
     ]
     return cmd
+
+
+def tail_video_codec(ffmpeg_bin: Path, encoder_mode: str = "auto") -> str:
+    """定格尾巴重编视频用哪个 H.264 编码器：跟合辑导出的设置走（auto = NVENC→QSV→AMF→libx264）。"""
+    try:
+        from ..montage_encoder import resolve_h264_codec_name
+
+        codec = resolve_h264_codec_name(ffmpeg_bin, encoder_mode or "auto")
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("commentary tail: encoder resolve failed (%s), using libx264", exc)
+        codec = "libx264"
+    return codec if codec in _TAIL_ENCODE_ARGS else "libx264"
 
 
 def probe_media_duration(path: Path, ffprobe: Path) -> Optional[float]:
@@ -175,22 +208,37 @@ def mix_voice_into_clip(
     clip_duration_sec: float,
     voice_volume: float = 1.0,
     duck: bool = True,
+    tail_sec: float = 0.0,
+    encoder_mode: str = "auto",
 ) -> Path:
     from ..video_composer import _run_ffmpeg_capture
 
-    cmd = build_voice_mix_command(
-        ffmpeg_bin=ffmpeg_bin,
-        clip_path=clip_path,
-        cues=cues,
-        out_path=out_path,
-        clip_has_audio=clip_has_audio,
-        clip_duration_sec=clip_duration_sec,
-        voice_volume=voice_volume,
-        duck=duck,
-    )
+    tail = max(0.0, float(tail_sec or 0.0))
+    codec = tail_video_codec(ffmpeg_bin, encoder_mode) if tail > 0 else ""
+    attempts = [codec] if tail > 0 else [""]
+    if tail > 0 and codec != "libx264":
+        attempts.append("libx264")  # 硬件编码器打开失败就退回软编
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    result = _run_ffmpeg_capture(cmd, timeout=1800, stage="montage_commentary_mix", output_path=out_path)
-    if result.returncode != 0 or not out_path.is_file():
+    result = None
+    for attempt in attempts:
+        cmd = build_voice_mix_command(
+            ffmpeg_bin=ffmpeg_bin,
+            clip_path=clip_path,
+            cues=cues,
+            out_path=out_path,
+            clip_has_audio=clip_has_audio,
+            clip_duration_sec=clip_duration_sec,
+            voice_volume=voice_volume,
+            duck=duck,
+            tail_sec=tail,
+            video_args=_TAIL_ENCODE_ARGS.get(attempt) if attempt else None,
+        )
+        result = _run_ffmpeg_capture(cmd, timeout=1800, stage="montage_commentary_mix", output_path=out_path)
+        if result.returncode == 0 and out_path.is_file():
+            break
+        if attempt and attempt != "libx264":
+            logger.warning("commentary tail encode with %s failed, retrying with libx264: %s", attempt, (getattr(result, "stderr", "") or "")[-400:])
+    if result is None or result.returncode != 0 or not out_path.is_file():
         logger.error(
             "commentary mix failed name=%s returncode=%s stderr=%s",
             clip_path.name,

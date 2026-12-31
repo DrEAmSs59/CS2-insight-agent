@@ -56,9 +56,11 @@ def test_preview_returns_editable_lines_per_clip(client):
     first = clips[5]
     assert first["round"] == 19 and first["player"] == "DJHB" and first["source"] == "template"
     kinds = [l["kind"] for l in first["lines"]]
-    assert kinds == ["intro", "payoff"]
+    assert kinds[0] == "open" and kinds[-1] == "payoff"
+    assert first["tail_sec"] >= 0 and first["situation"] is False
     assert "DJHB" in first["lines"][0]["text"]
-    assert "Double" in first["lines"][1]["text"]
+    assert "Two for DJHB" in first["lines"][-1]["text"]
+    assert first["tail_sec"] > 0  # 6.6s 的片段，收口靠定格尾巴
     for line in first["lines"]:
         assert line["max_chars"] >= len(line["text"])
         assert line["at_sec"] >= 0 and line["window_sec"] > 0
@@ -83,7 +85,7 @@ def test_preview_keeps_user_edits_unless_regenerate(client):
     })
     clip = res.json()["clips"][0]
     assert clip["source"] == "template"
-    assert len(clip["lines"]) == 2
+    assert len(clip["lines"]) == 3
 
 
 def test_preview_audio_requires_tts(monkeypatch):

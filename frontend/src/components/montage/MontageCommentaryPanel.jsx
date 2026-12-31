@@ -61,8 +61,10 @@ function ChipGroup({ label, value, options, onChange, disabled = false }) {
   );
 }
 
+const LINE_KIND_KEYS = { open: "montage.commentaryLineKind_open", call: "montage.commentaryLineKind_call", payoff: "montage.commentaryLineKind_payoff", intro: "montage.commentaryLineKind_intro" };
+
 function lineKindLabel(t, kind) {
-  return kind === "payoff" ? t("montage.commentaryLineKind_payoff") : t("montage.commentaryLineKind_intro");
+  return t(LINE_KIND_KEYS[kind] || LINE_KIND_KEYS.open);
 }
 
 function ScriptClipCard({ clip, index, t, disabled, onLineChange, onPlayLine, playingText }) {
@@ -132,7 +134,7 @@ function ScriptClipCard({ clip, index, t, disabled, onLineChange, onPlayLine, pl
 
 /**
  * 合辑导出：AI 解说配音选项 + 「先生成解说词」审改面板。
- * `commentary` 形如 { enabled, language, volume, style, duck }，`onChange(patch)` 合并更新。
+ * `commentary` 形如 { enabled, language, volume, style, duck, freezeTail }，`onChange(patch)` 合并更新。
  * `script` 是 POST /api/montage/commentary/preview 的返回（可带用户改动），为空表示尚未生成。
  */
 export function MontageCommentaryPanel({
@@ -239,6 +241,14 @@ export function MontageCommentaryPanel({
           checked={value.duck !== false}
           onChange={(v) => onChange?.({ duck: v })}
           disabled={!enabled}
+        />
+        <SwitchRow
+          label={t("montage.commentaryFreezeTail")}
+          hint={t("montage.commentaryFreezeTailHint")}
+          checked={value.freezeTail !== false}
+          onChange={(v) => onChange?.({ freezeTail: v })}
+          disabled={!enabled}
+          testId="montage-commentary-freeze-tail"
         />
       </div>
 

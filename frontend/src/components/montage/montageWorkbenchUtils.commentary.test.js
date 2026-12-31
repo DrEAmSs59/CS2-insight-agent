@@ -14,6 +14,7 @@ describe("normalizeCommentary", () => {
       volume: 2,
       style: "analyst",
       duck: false,
+      freezeTail: true,
     });
   });
 
@@ -23,6 +24,13 @@ describe("normalizeCommentary", () => {
     expect(out.style).toBe("hype");
     expect(out.volume).toBe(1);
     expect(out.duck).toBe(true);
+    expect(out.freezeTail).toBe(true);
+  });
+
+  it("maps the saved freeze_tail_sec seconds back to the switch", () => {
+    expect(normalizeCommentary({ freeze_tail_sec: 0 }).freezeTail).toBe(false);
+    expect(normalizeCommentary({ freeze_tail_sec: 3 }).freezeTail).toBe(true);
+    expect(normalizeCommentary({ freezeTail: false, freeze_tail_sec: 3 }).freezeTail).toBe(false);
   });
 });
 
