@@ -1091,6 +1091,10 @@ def test_checked_in_voice_template_contains_only_an_empty_payload():
     assert b"if (mirroredScoreboardActive)" in script
     assert b"function updateMirroredScoreboard(mask)" in script
     assert b"const mirrorEnabled = Boolean(advancedPlayback)" in script
+    assert b"scoreboard: false," in script
+    assert b"&& advancedQuickOptions.scoreboard && !inputHudUnavailable" in script
+    assert b'advancedToggleQuickOption("scoreboard")' in script
+    assert b"if (!advancedQuickOptions.scoreboard) releaseMirroredScoreboard();" in script
     assert b"&& advancedPovVisualsEnabled" in script
     assert b"&& !advancedHudHidden" in script
     assert b"mirrorEnabled && Boolean(mask & (1 << INPUT_HUD_SCOREBOARD_BIT))" in script

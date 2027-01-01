@@ -881,6 +881,7 @@
     const advancedQuickOptions = {
         xray: false,
         radar: !(advancedPlayback && advancedPlayback.radarHidden),
+        scoreboard: false,
         overhead: true,
     };
     let advancedLastRadarMode = null;
@@ -3414,6 +3415,7 @@
 
     function updateMirroredScoreboard(mask) {
         const mirrorEnabled = Boolean(advancedPlayback)
+            && advancedQuickOptions.scoreboard && !inputHudUnavailable
             && advancedPovVisualsEnabled
             && !advancedHudHidden;
         setMirroredScoreboardActive(
@@ -6005,9 +6007,11 @@
         Object.keys(advancedOptionButtons).forEach(function (key) {
             const button = advancedOptionButtons[key];
             if (!button || !button.IsValid()) return;
-            const enabled = !advancedHudHidden && Boolean(advancedQuickOptions[key]);
-            button.enabled = !advancedHudHidden;
-            button.style.opacity = advancedHudHidden ? "0.5" : "1";
+            const available = !advancedHudHidden
+                && (key !== "scoreboard" || (advancedPovVisualsEnabled && !inputHudUnavailable));
+            const enabled = available && Boolean(advancedQuickOptions[key]);
+            button.enabled = available;
+            button.style.opacity = available ? "1" : "0.5";
             advancedSetButtonText(
                 button,
                 advancedOptionLabels[key]
@@ -6132,6 +6136,13 @@
 
     function advancedToggleQuickOption(key) {
         if (!Object.prototype.hasOwnProperty.call(advancedQuickOptions, key)) {
+            return;
+        }
+        if (key === "scoreboard") {
+            if (!advancedPlayback || !advancedPovVisualsEnabled || advancedHudHidden || inputHudUnavailable) return;
+            advancedQuickOptions.scoreboard = !advancedQuickOptions.scoreboard;
+            if (!advancedQuickOptions.scoreboard) releaseMirroredScoreboard();
+            advancedRefreshQuickOptionButtons();
             return;
         }
         if (key === "radar") {
@@ -6899,6 +6910,7 @@
         }
         advancedHudHidden = profile === "hidden";
         advancedPovVisualsEnabled = profile === "pov";
+        if (!advancedPovVisualsEnabled && advancedQuickOptions.scoreboard) releaseMirroredScoreboard();
         const commands = advancedHudHidden ? [
             "cl_draw_only_deathnotices true",
             "cl_drawhud_force_teamid_overhead -1",
@@ -7952,19 +7964,16 @@
                 ["bottom_center", advancedCopy("底部中央", "Bottom")],
                 ["minimap_below", advancedCopy("小地图下", "Minimap")],
                 ["weapon_right", advancedCopy("武器HUD上", "Weapon")],
-            ].forEach(function (entry, index, choices) {
+            ].forEach(function (entry) {
                 const button = advancedCreateButton(
                     inputHudRow,
                     entry[1],
                     function () { advancedSetInputHudPosition(entry[0]); },
-                    "96px",
+                    "77px",
                 );
                 button.style.height = "25px";
                 button.style.paddingLeft = "4px";
                 button.style.paddingRight = "4px";
-                if (index === choices.length - 1) {
-                    button.style.marginRight = "0px";
-                }
                 const label = button.GetChild ? button.GetChild(0) : null;
                 if (label && label.IsValid()) {
                     label.style.width = "100%";
@@ -7974,6 +7983,16 @@
                 }
                 advancedInputHudButtons[entry[0]] = button;
             });
+            const followTab = advancedCreateButton(inputHudRow, "", function () {
+                advancedToggleQuickOption("scoreboard");
+            }, "fill-parent-flow(1)");
+            followTab.style.height = "25px";
+            followTab.style.paddingLeft = "4px";
+            followTab.style.paddingRight = "4px";
+            followTab.style.marginRight = "0px";
+            advancedOptionButtons.scoreboard = followTab;
+            advancedOptionLabels.scoreboard = advancedCopy("跟随 TAB ", "Follow TAB");
+            advancedRefreshQuickOptionButtons();
             advancedRefreshInputHudButtons();
         }
 

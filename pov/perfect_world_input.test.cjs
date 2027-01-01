@@ -45,6 +45,7 @@ for (const chinese of [true, false]) {
                 $: {CreatePanel: create}, advancedMenuBody: create('Panel', null, ''),
                 advancedCopy: (zh, en) => chinese ? zh : en, advancedChinese: () => chinese,
                 inputHudUnavailable: unavailable, advancedInputHudButtons: {},
+                advancedOptionButtons: {}, advancedOptionLabels: {}, advancedRefreshQuickOptionButtons() {},
                 advancedRefreshInputHudButtons() {}, advancedStyleButton() {},
             });
             vm.runInContext(['advancedCreatePanel', 'advancedCreateLabel',
@@ -58,6 +59,14 @@ for (const chinese of [true, false]) {
                 assert.ok(notice);
                 assert.equal(notice.style.whiteSpace, 'nowrap');
                 assert.equal(notice.parent.children.length, 2);
+                assert.equal(ctx.advancedOptionButtons.scoreboard, undefined);
+            } else {
+                const follow = ctx.advancedOptionButtons.scoreboard;
+                assert.equal(follow.style.width, 'fill-parent-flow(1)');
+                assert.equal(ctx.advancedOptionLabels.scoreboard, chinese ? '跟随 TAB ' : 'Follow TAB');
+                const fixed = follow.parent.children.filter(item => item !== follow)
+                    .reduce((w, item) => w + parseInt(item.style.width) + (parseInt(item.style.marginRight) || 0), 0);
+                assert.ok(500 - 2 * 12 - 2 - fixed >= 100, 'reserve space within the existing input row');
             }
         });
     }
