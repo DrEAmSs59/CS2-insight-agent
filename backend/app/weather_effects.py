@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 from .mapfx_scene import parse_scene
+from .mapfx_shadow_policy import SETTING as SHADOW_SETTING
 from .map_material_vpk import map_material_console_commands
 
 
@@ -35,14 +36,22 @@ def normalize_weather_effect_id(value: object) -> str:
     return effect_id
 
 
+def shadow_launch_args(value: object) -> tuple[str, ...]:
+    scene = parse_scene(str(value).strip().lower())
+    return (f"+{SHADOW_SETTING}", "1") if scene and scene.dynamic_shadows else ()
+
+
 def weather_effect_console_commands(value: object) -> tuple[str, ...]:
     selected = normalize_weather_effect_id(value)
     scene = parse_scene(selected)
     if (scene.light if scene else WEATHER_BASE.get(selected, selected)) == NIGHT_STORM_WEATHER_EFFECT_ID:
         # Same render settings as the seven manual previews, without development
         # logging, teleport aliases, or a dependency on their exec files.
-        return ("sv_cheats 1", "mat_fullbright 0", "r_directlighting 1",
-                "r_indirectlighting 1", "r_rendersun 0")
+        commands = ("sv_cheats 1", "mat_fullbright 0", "r_directlighting 1",
+                    "r_indirectlighting 1", "r_rendersun 0")
+        if scene and scene.dynamic_shadows:
+            return (*commands, f"{SHADOW_SETTING} 1")
+        return commands
     return ()
 
 

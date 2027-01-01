@@ -5,6 +5,7 @@ import API from "../api/api.js";
 import { useLocaleStore } from "../i18n/localeStore.js";
 import RecordingSkyboxControl from "./RecordingSkyboxControl.jsx";
 import MapAppearanceControls from "./MapAppearanceControls.jsx";
+import DemoPlayOptionsModal from "./DemoPlayOptionsModal.jsx";
 import MapFxStatus, { MapFxProvider } from "./MapFxStatus.jsx";
 
 vi.mock("../api/api.js", () => ({ default: { get: vi.fn(), post: vi.fn() } }));
@@ -41,7 +42,7 @@ describe("Workshop pack detection", () => {
     await screen.findByText("场景特效和蓝绿幕暂不可用");
     if (data.scene_layers === false) expect(screen.getByRole("button", { name: "更新资源包" })).toBeTruthy();
     const fields = document.querySelectorAll(".mapfx-fields select, .mapfx-strip button");
-    expect(fields.length).toBe(24);
+    expect(fields.length).toBe(25);
     expect([...fields].every(field => field.disabled)).toBe(true);
     fireEvent.change(fields[0], { target: { value: "rain" } });
     fireEvent.click(fields[6]);
@@ -55,6 +56,221 @@ describe("Workshop pack detection", () => {
     expect(finish).not.toHaveBeenCalled();
     fireEvent.click(screen.getAllByRole("button", { name: "恢复原版" })[0]);
     for (const callback of [weather, finish, sky]) expect(callback).toHaveBeenLastCalledWith("default");
+  });
+
+  it.each(["zh", "en"])("keeps wet ground, wet scene and rain independent in both editors (%s)", async locale => {
+    useLocaleStore.getState().hydrate(locale);
+    API.get.mockResolvedValue({ data: { status: "ready", scene_layers: true, soaked_supported: true,
+      dynamic_shadows_supported: true } });
+    const weather = vi.fn(), finish = vi.fn();
+    const editor = (id, visual = false) => <><MapFxStatus /><MapAppearanceControls weather={id} visual={visual}
+      material="waxed_reflection" onWeatherChange={weather} onMaterialChange={finish} /></>;
+    const { rerender } = render(editor("default"));
+    await screen.findByText(locale === "zh" ? /远古遗迹保留原有雨景/ : /Ancient keeps its original rain effects/);
+    const label = locale === "zh" ? "场景表面" : "Scene surfaces";
+    const surfaces = screen.getByRole("combobox", { name: label });
+    expect(Array.from(surfaces.options, opt => opt.value)).toEqual(["dry", "wet", "soaked", "snow"]);
+    expect(surfaces.value).toBe("dry");
+    expect(weather).not.toHaveBeenCalled();
+    fireEvent.change(surfaces, { target: { value: "soaked" } });
+    expect(weather).toHaveBeenLastCalledWith("fx2.day.soaked.000");
+    rerender(editor("fx2.day.soaked.000"));
+    fireEvent.change(screen.getByRole("combobox", { name: locale === "zh" ? "降雨" : "Rain" }),
+      { target: { value: "2" } });
+    expect(weather).toHaveBeenLastCalledWith("fx2.day.soaked.200");
+    rerender(editor("fx2.night_storm.wet.121.dyn", true));
+    const group = within(screen.getByRole("group", { name: label }));
+    fireEvent.click(group.getByRole("button", { name: locale === "zh" ? "全景湿润" : "Wet scene" }));
+    expect(weather).toHaveBeenLastCalledWith("fx2.night_storm.soaked.121.dyn");
+    rerender(editor("fx2.night_storm.soaked.121.dyn", true));
+    fireEvent.click(group.getByRole("button", { name: locale === "zh" ? "湿地" : "Wet ground" }));
+    expect(weather).toHaveBeenLastCalledWith("fx2.night_storm.wet.121.dyn");
+    expect(finish).not.toHaveBeenCalled();
+  });
+
+  it.each([{ status: "ready" }, { status: "ready", soaked_supported: false },
+    { status: "update", soaked_supported: true }])("preserves and allows removal of saved soaked scenes with %j", async data => {
+    API.get.mockResolvedValue({ data });
+    const change = vi.fn();
+    const editor = (weather, visual = false) => <><MapFxStatus /><MapAppearanceControls weather={weather}
+      material="default" onWeatherChange={change} visual={visual} /></>;
+    const { rerender } = render(editor("fx2.rain.soaked.100"));
+    await screen.findByText(/不支持全景湿润/);
+    const field = screen.getByRole("combobox", { name: "场景表面" });
+    expect(field.value).toBe("soaked");
+    expect(field.disabled).toBe(false);
+    expect(within(field).getByRole("option", { name: "全景湿润" }).disabled).toBe(true);
+    expect(change).not.toHaveBeenCalled();
+    fireEvent.change(field, { target: { value: "wet" } });
+    expect(change).toHaveBeenLastCalledWith("fx2.rain.wet.100");
+    rerender(editor("fx2.rain.soaked.100", true));
+    const surface = within(screen.getByRole("group", { name: "场景表面" }));
+    expect(surface.getByRole("button", { name: "全景湿润", pressed: true }).disabled).toBe(true);
+    fireEvent.click(surface.getByRole("button", { name: "原始" }));
+    expect(change).toHaveBeenLastCalledWith("fx2.rain.dry.100");
+    rerender(editor("rain"));
+    fireEvent.change(screen.getByRole("combobox", { name: "场景表面" }), { target: { value: "soaked" } });
+    expect(change).toHaveBeenCalledTimes(2);
+  });
+
+  it("checks saved wet-scene playback against the active pack before launch", async () => {
+    API.get.mockResolvedValue({ data: { status: "ready", scene_layers: true } });
+    const play = vi.fn(), change = vi.fn();
+    render(<DemoPlayOptionsModal open demoLabel="match.dem" recordingWeatherEffect="fx2.day.soaked.000"
+      onRecordingWeatherEffectChange={change} onPlayAdvanced={play} onClose={vi.fn()} />);
+    await screen.findByText("MapFX 工坊资源包已安装");
+    const button = screen.getByTestId("demo-play-advanced-option");
+    expect(button.disabled).toBe(true);
+    fireEvent.click(button);
+    expect(play).not.toHaveBeenCalled();
+    expect(change).not.toHaveBeenCalled();
+    API.get.mockResolvedValue({ data: { status: "ready", soaked_supported: true } });
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    expect(button.disabled).toBe(false);
+    fireEvent.click(button);
+    expect(play).toHaveBeenCalledOnce();
+  });
+
+  it.each(["zh", "en"])("offers one dry sand style and independent finish in both editors (%s)", async locale => {
+    useLocaleStore.getState().hydrate(locale);
+    API.get.mockResolvedValue({ data: { status: "ready", scene_layers: true, sand_supported: true,
+      dynamic_shadows_supported: true, soaked_supported: true } });
+    const weather = vi.fn(), finish = vi.fn();
+    const editor = (id, visual = false) => <><MapFxStatus /><MapAppearanceControls weather={id} visual={visual}
+      material="waxed_reflection" onWeatherChange={weather} onMaterialChange={finish} /></>;
+    const { rerender } = render(editor("fx2.night_storm.soaked.212.dyn"));
+    const name = locale === "zh" ? "扬沙" : "Blowing sand";
+    await screen.findByText(locale === "zh" ? "MapFX 工坊资源包已安装" : "MapFX Workshop pack installed");
+    const light = screen.getAllByRole("combobox")[0];
+    expect(Array.from(light.options, o => o.value)).toEqual(["day", "rain", "night_storm", "sand"]);
+    expect(screen.getByRole("option", { name }).disabled).toBe(false);
+    fireEvent.change(light, { target: { value: "sand" } });
+    expect(weather).toHaveBeenCalledWith("fx2.sand.dry.000");
+    expect(finish).not.toHaveBeenCalled();
+    rerender(editor("fx2.sand.dry.000"));
+    const fields = screen.getAllByRole("combobox");
+    expect(fields.map(field => field.value)).toEqual(["sand", "waxed_reflection"]);
+    expect(screen.getByText(locale === "zh" ? /远古遗迹使用白雾.*青灰色薄雾/ : /Ancient uses white mist.*blue-gray haze/)).toBeTruthy();
+    expect(screen.queryByRole("switch")).toBeNull();
+    fireEvent.change(fields[1], { target: { value: "waxed_reflection_strong" } });
+    expect(finish).toHaveBeenCalledWith("waxed_reflection_strong");
+    expect(weather).toHaveBeenCalledOnce();
+    rerender(editor("fx2.sand.dry.000", true));
+    expect(screen.getAllByRole("group")).toHaveLength(2);
+    expect(screen.getByRole("button", { name, pressed: true })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: locale === "zh" ? "夜景" : "Night" }));
+    expect(weather).toHaveBeenLastCalledWith("fx2.night_storm.dry.000");
+  });
+
+  it.each([{ status: "ready" }, { status: "ready", sand_supported: false }, { status: "update", sand_supported: true }])(
+    "hides unavailable sand but lets a saved selection return to daylight (%j)", async data => {
+      API.get.mockResolvedValue({ data });
+      const weather = vi.fn(), finish = vi.fn();
+      const editor = id => <><MapFxStatus /><MapAppearanceControls weather={id} material="waxed_reflection"
+        onWeatherChange={weather} onMaterialChange={finish} /></>;
+      const { rerender } = render(editor("fx2.sand.dry.000"));
+      await screen.findByText(/不支持扬沙/);
+      const light = screen.getAllByRole("combobox")[0];
+      expect(light.value).toBe("sand");
+      expect(screen.getByRole("option", { name: "扬沙" }).disabled).toBe(true);
+      expect(weather).not.toHaveBeenCalled();
+      fireEvent.change(light, { target: { value: "day" } });
+      expect(weather).toHaveBeenCalledWith("default");
+      expect(finish).not.toHaveBeenCalled();
+      rerender(editor("default"));
+      expect(screen.queryByRole("option", { name: "扬沙" })).toBeNull();
+    });
+
+  it.each(["zh", "en"])("shows dynamic shadows only at night in both editors (%s)", async locale => {
+    useLocaleStore.getState().hydrate(locale);
+    API.get.mockResolvedValue({ data: { status: "ready", scene_layers: true, dynamic_shadows_supported: true } });
+    const weather = vi.fn(), finish = vi.fn();
+    const editor = (id, visual = false) => <><MapFxStatus /><MapAppearanceControls weather={id} visual={visual}
+      material="default" onWeatherChange={weather} onMaterialChange={finish} /></>;
+    const { rerender } = render(editor("default"));
+    const name = locale === "zh" ? "动态投影" : "Dynamic shadows";
+    const hint = locale === "zh" ? /默认关闭.*原有夜景.*灯具.*墙上.*人物影子.*帧率/ : /Off by default.*night lighting.*fixtures.*walls.*player shadows.*FPS/;
+    await screen.findByText(locale === "zh" ? "MapFX 工坊资源包已安装" : "MapFX Workshop pack installed");
+    expect(screen.queryByRole("switch", { name })).toBeNull();
+    expect(screen.queryByText(hint)).toBeNull();
+    rerender(editor("night_storm"));
+    const toggle = screen.getByRole("switch", { name });
+    expect(toggle.disabled).toBe(false);
+    expect(toggle.checked).toBe(false);
+    expect(document.getElementById(toggle.getAttribute("aria-describedby")).textContent).toMatch(hint);
+    fireEvent.click(toggle);
+    expect(weather).toHaveBeenLastCalledWith("fx2.night_storm.wet.101.dyn");
+    rerender(editor("fx2.night_storm.wet.101.dyn"));
+    expect(toggle.checked).toBe(true);
+    const fields = screen.getAllByRole("combobox");
+    fireEvent.change(fields[1], { target: { value: "snow" } });
+    expect(weather).toHaveBeenLastCalledWith("fx2.night_storm.snow.101.dyn");
+    fireEvent.change(fields[2], { target: { value: "waxed_reflection" } });
+    expect(finish).toHaveBeenCalledWith("waxed_reflection");
+    expect(weather).toHaveBeenCalledTimes(2);
+    rerender(editor("fx2.night_storm.snow.101.dyn", true));
+    const groups = screen.getAllByRole("group");
+    fireEvent.click(within(groups[4]).getAllByRole("button")[2]);
+    expect(weather).toHaveBeenLastCalledWith("fx2.night_storm.snow.121.dyn");
+    fireEvent.click(toggle);
+    expect(weather).toHaveBeenLastCalledWith("fx2.night_storm.snow.101");
+    fireEvent.click(within(groups[0]).getAllByRole("button")[1]);
+    expect(weather).toHaveBeenLastCalledWith("fx2.rain.snow.101");
+    rerender(editor("fx2.rain.snow.101", true));
+    expect(screen.queryByRole("switch", { name })).toBeNull();
+    expect(screen.queryByText(hint)).toBeNull();
+    fireEvent.click(within(groups[0]).getAllByRole("button")[2]);
+    expect(weather).toHaveBeenLastCalledWith("fx2.night_storm.snow.101");
+    rerender(editor("fx2.night_storm.snow.101", true));
+    expect(screen.getByRole("switch", { name }).checked).toBe(false);
+  });
+
+  it.each([
+    ["fx2.night_storm.dry.000", false],
+    ["fx2.night_storm.soaked.100", true],
+  ])("restores the original night scene after toggling shadows on and off (%s)", async (scene, visual) => {
+    API.get.mockResolvedValue({ data: { status: "ready", scene_layers: true, dynamic_shadows_supported: true,
+      soaked_supported: true } });
+    const change = vi.fn();
+    const editor = weather => <><MapFxStatus /><MapAppearanceControls weather={weather}
+      material="default" onWeatherChange={change} visual={visual} /></>;
+    const { rerender } = render(editor(scene));
+    await screen.findByText("MapFX 工坊资源包已安装");
+    const toggle = screen.getByRole("switch", { name: "动态投影" });
+    expect(toggle.checked).toBe(false);
+    expect(change).not.toHaveBeenCalled();
+    fireEvent.click(toggle);
+    expect(change).toHaveBeenLastCalledWith(scene + ".dyn");
+    rerender(editor(scene + ".dyn"));
+    expect(toggle.checked).toBe(true);
+    fireEvent.click(toggle);
+    expect(change).toHaveBeenLastCalledWith(scene);
+    rerender(editor(scene));
+    expect(toggle.checked).toBe(false);
+  });
+
+  it.each([{ status: "ready" }, { status: "ready", dynamic_shadows_supported: false },
+    { status: "update", dynamic_shadows_supported: true }])("can turn off saved shadows with %j", async data => {
+    API.get.mockResolvedValue({ data });
+    const change = vi.fn();
+    const editor = (id, disabled = false) => <><MapFxStatus /><MapAppearanceControls weather={id}
+      material="default" onWeatherChange={change} disabled={disabled} /></>;
+    const { rerender } = render(editor("fx2.night_storm.dry.000"));
+    await screen.findByText(data.status === "ready" ? /不支持动态投影/ : "工坊资源包有更新");
+    const toggle = screen.getByRole("switch", { name: "动态投影" });
+    expect(toggle.disabled).toBe(true);
+    expect(screen.getByRole("combobox", { name: "降雪" }).disabled).toBe(data.status !== "ready");
+    rerender(editor("fx2.night_storm.dry.000.dyn", true));
+    expect(toggle.disabled).toBe(true);
+    rerender(editor("fx2.night_storm.dry.000.dyn"));
+    expect(toggle.disabled).toBe(false);
+    expect(toggle.checked).toBe(true);
+    expect(change).not.toHaveBeenCalled();
+    fireEvent.click(toggle);
+    expect(change).toHaveBeenCalledWith("fx2.night_storm.dry.000");
+    rerender(editor("fx2.snow.dry.000"));
+    expect(screen.queryByRole("switch", { name: "动态投影" })).toBeNull();
+    expect(screen.queryByText(/动态投影|原有夜景/)).toBeNull();
   });
 
   it("unlocks after installation and relocks on version change without overwriting settings", async () => {

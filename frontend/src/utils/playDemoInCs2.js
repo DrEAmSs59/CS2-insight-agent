@@ -8,11 +8,15 @@ import {
 } from "./recordingMapMaterial.js";
 import {
   normalizeRecordingWeatherEffectId,
-  RAIN_RECORDING_WEATHER_EFFECT,
+  migrateLegacyRainWeather,
 } from "./recordingWeatherEffect.js";
 
-export async function getDemoPlaybackPreflight() {
-  const { data } = await API.get("/demo/playback/preflight");
+export async function getDemoPlaybackPreflight({ id, path } = {}) {
+  const demoId = Number(id);
+  const params = Number.isFinite(demoId) && demoId > 0 ? { demo_id: demoId }
+    : typeof path === "string" && path.trim() ? { path: path.trim() } : null;
+  const url = "/demo/playback/preflight";
+  const { data } = params ? await API.get(url, { params }) : await API.get(url);
   return data || {};
 }
 
@@ -33,7 +37,7 @@ export async function playDemoInCs2({ id = null, path = null, advancedPlayback =
     ? DEFAULT_RECORDING_MAP_MATERIAL
     : normalizeRecordingMapMaterialId(playback?.map_material_id);
   const weatherEffectId = legacyRainMaterial
-    ? RAIN_RECORDING_WEATHER_EFFECT
+    ? migrateLegacyRainWeather(playback?.weather_effect_id)
     : normalizeRecordingWeatherEffectId(playback?.weather_effect_id);
   const body = {
     ...(playback?.player_aliases && Object.keys(playback.player_aliases).length

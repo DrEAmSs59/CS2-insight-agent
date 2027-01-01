@@ -17,9 +17,9 @@ from app.api import config
 from test_chroma_main_map import _make_inline_vpk
 
 
-def inner_pack(data=b"payload", corrupt=False):
-    files = {f"{root}/example.bin": {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
-             for root in sorted(fx.ROOTS)}
+def inner_pack(data=b"payload", corrupt=False, *, members=()):
+    keys = [*(f"{root}/example.bin" for root in sorted(fx.ROOTS)), *members]
+    files = {key: {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()} for key in keys}
     if corrupt:
         files["map_materials/example.bin"]["sha256"] = "0" * 64
     catalog = json.dumps(dict(app_id=730, resource_root="mapfx", schema_version=1, files=files)).encode()
@@ -124,6 +124,180 @@ def test_invalid_executable_or_layout(tmp_path):
         assert fx.mapfx_status(str(wrong)) == "invalid_path"
     exe.unlink()
     assert fx.mapfx_status(str(exe)) == "invalid_path"
+
+
+@pytest.mark.parametrize("present", [0, 5, 6])
+def test_soaked_requires_six_indexed_maps_in_cache_and_subscription(tmp_path, monkeypatch, present):
+    exe, folder = make_library(tmp_path)
+    members = list(fx.soaked_members())
+    assert len(members) == 6 and {Path(k).stem for k in members} == {
+        "de_anubis", "de_cache", "de_dust2", "de_inferno", "de_mirage", "de_nuke"
+    }
+    extra = ["weather_effects/scene_v2/soaked/de_ancient.json"] if present == 5 else []
+    package = inner_pack(members=[*fx.scene_members(), *members[:present], *extra])
+    index, _ = write_outer(folder, body=package)
+    monkeypatch.setattr(dl, "remote_version", lambda: None)
+    expected = present == 6
+    assert dl.status(str(exe)) == {"status": "ready"}
+    steam = dl.status(str(exe), check_updates=True)
+    assert steam["source"] == "steam" and steam["scene_layers"]
+    assert steam["soaked_supported"] is expected and not steam["dynamic_shadows_supported"]
+
+    cache = tmp_path / "installed"
+    checksum = fx.read_pack(index, cache)
+    assets._verify(cache, checksum)
+    monkeypatch.setattr(assets, "installed", lambda: (cache, "111"))
+    # Loose extras do not upgrade an older, valid pack.
+    for key in members[present:]:
+        dest = cache / key
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.touch()
+    cached = dl.status(str(exe), check_updates=True)
+    assert cached == {**steam, "source": "cache"}
+    if expected:
+        (cache / members[-1]).unlink()
+        assert not fx.has_soaked_assets(cache)
+
+
+@pytest.mark.parametrize("present", [0, 14, 15, 16, 17, 18, 19])
+def test_sand_is_a_single_capability_for_both_palettes(tmp_path, monkeypatch, present):
+    exe, folder = make_library(tmp_path)
+    members = list(fx.sand_members(haze=True))
+    assert len(set(members)) == 19 and members[:17] == list(fx.sand_members(flow=True))
+    assert members[:15] == list(fx.sand_members())
+    assert members == list(fx.sand_members(flow=True, haze=True))
+    package = inner_pack(members=[*fx.scene_members(), *members[:present]])
+    index, _ = write_outer(folder, body=package)
+    monkeypatch.setattr(dl, "remote_version", lambda: None)
+    steam = dl.status(str(exe), check_updates=True)
+    assert steam["source"] == "steam" and steam["scene_layers"]
+    assert steam["sand_supported"] is (present in (15, 17, 19))
+    assert "industrial_supported" not in steam
+    cache = tmp_path / "installed"
+    assets._verify(cache, fx.read_pack(index, cache))
+    monkeypatch.setattr(assets, "installed", lambda: (cache, "111"))
+    for key in members[present:]:
+        dest = cache / key
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.touch()
+    assert dl.status(str(exe), check_updates=True) == {**steam, "source": "cache"}
+    if present == 19:
+        (cache / members[-1]).unlink()
+        assert not fx.has_sand_assets(cache)
+    (cache / members[14]).unlink()
+    assert not fx.has_sand_assets(cache)
+
+
+@pytest.mark.parametrize("recipe,missing", [
+    ("FLOW_RECIPE", (15, 16)),
+    ("HAZE_RECIPE", (17, 18)),
+    ("HAZE_RECIPE", (15, 16)),
+    ("HAZE_RECIPE", (15, 16, 17, 18)),
+    ("HAZE_RECIPE", (15,)),
+    ("HAZE_RECIPE", (16,)),
+    ("HAZE_RECIPE", (17,)),
+    ("HAZE_RECIPE", (18,)),
+    ("HAZE_RECIPE", ()),
+    ("MAP_FOG_RECIPE", (15, 16, 17, 18)),
+    ("MAP_FOG_RECIPE", (17, 18)),
+    ("MAP_FOG_RECIPE", ()),
+    ("AIR_RECIPE", (15, 16, 17, 18)),
+    ("AIR_RECIPE", (17, 18)),
+    ("AIR_RECIPE", ()),
+    ("SCATTER_RECIPE", (15, 16)),
+    ("SCATTER_RECIPE", (17, 18)),
+    ("SCATTER_RECIPE", ()),
+    ("FINE_RECIPE", (15, 16, 17, 18, 19)),
+    ("FINE_RECIPE", (17, 18)),
+    ("FINE_RECIPE", (19,)),
+    ("FINE_RECIPE", ()),
+    ("THIN_RECIPE", (15, 16, 17, 18, 19)),
+    ("THIN_RECIPE", (19,)),
+    ("THIN_RECIPE", ()),
+    ("WARMER_RECIPE", (15, 16, 17, 18, 19)),
+    ("WARMER_RECIPE", (19,)),
+    ("WARMER_RECIPE", ()),
+    ("AMBER_RECIPE", (15, 16, 17, 18, 19)),
+    ("AMBER_RECIPE", (19,)),
+    ("AMBER_RECIPE", ()),
+    ("CLEAR_AMBER_RECIPE", (15, 16, 17, 18, 19)),
+    ("CLEAR_AMBER_RECIPE", (19,)),
+    ("CLEAR_AMBER_RECIPE", ()),
+    ("REGIONAL_RECIPE", (15, 16, 17, 18, 19)),
+    ("REGIONAL_RECIPE", (19,)),
+    ("REGIONAL_RECIPE", ()),
+    ("TERRACOTTA_RECIPE", (19,)),
+    ("TERRACOTTA_RECIPE", (20, 21, 22, 23)),
+    ("TERRACOTTA_RECIPE", (20,)),
+    ("TERRACOTTA_RECIPE", (21,)),
+    ("TERRACOTTA_RECIPE", (22,)),
+    ("TERRACOTTA_RECIPE", (23,)),
+    ("TERRACOTTA_RECIPE", ()),
+    ("CLOUD_RECIPE", (20, 21, 22, 23)),
+    ("CLOUD_RECIPE", (24, 25, 26)),
+    ("CLOUD_RECIPE", (24,)),
+    ("CLOUD_RECIPE", (25,)),
+    ("CLOUD_RECIPE", (26,)),
+    ("CLOUD_RECIPE", ()),
+    ("INFERNO_CLOUD_RECIPE", (24, 25, 26)),
+    ("INFERNO_CLOUD_RECIPE", (25,)),
+    ("INFERNO_CLOUD_RECIPE", ()),
+    ("HALF_CLOUD_RECIPE", (24, 25, 26)),
+    ("HALF_CLOUD_RECIPE", (25,)),
+    ("HALF_CLOUD_RECIPE", ()),
+    ("EXTENDED_CLOUD_RECIPE", (24, 25, 26)),
+    ("EXTENDED_CLOUD_RECIPE", (24,)),
+    ("EXTENDED_CLOUD_RECIPE", ()),
+    ("CACHE_SOFT_RECIPE", ()),
+    ("CACHE_SOFT_RECIPE", (37, 38, 39)),
+    *(("CACHE_SOFT_RECIPE", (i,)) for i in range(35, 40)),
+    ("CACHE_TEAL_RECIPE", ()),
+    ("CACHE_TEAL_RECIPE", (37, 38, 39)),
+    ("CACHE_TEAL_RECIPE", tuple(range(35, 40))),
+    *(("CACHE_TEAL_RECIPE", (i,)) for i in range(35, 40)),
+    ("CACHE_FOG_RECIPE", ()),
+    ("CACHE_FOG_RECIPE", (36,)),
+    ("CACHE_FOG_RECIPE", (35,)),
+    ("CACHE_FOG_RECIPE", (35, 36)),
+    ("NUKE_GROUND_RECIPE", ()),
+    ("NUKE_GROUND_RECIPE", (35,)),
+    ("NUKE_GROUND_RECIPE", (34,)),
+    ("NUKE_GROUND_RECIPE", tuple(range(27, 36))),
+    ("NUKE_FOG_RECIPE", ()),
+    ("NUKE_FOG_RECIPE", tuple(range(27, 35))),
+    ("NUKE_FOG_RECIPE", (34,)),
+    ("MIST_RECIPE", ()),
+    ("MIST_RECIPE", tuple(range(27, 35))),
+    *(("MIST_RECIPE", (i,)) for i in range(24, 35)),
+])
+def test_sand_recipe_requires_every_indexed_layer(tmp_path, monkeypatch, recipe, missing):
+    from app import mapfx_sand
+
+    data = b"fixture recipe"
+    monkeypatch.setattr(mapfx_sand, recipe, hashlib.sha256(data).hexdigest())
+    exe, folder = make_library(tmp_path)
+    fine = recipe in {"FINE_RECIPE", "THIN_RECIPE", "WARMER_RECIPE", "AMBER_RECIPE",
+                      "CLEAR_AMBER_RECIPE", "REGIONAL_RECIPE"}
+    members = list(fx.sand_members(flow=True, haze=recipe != "FLOW_RECIPE", fine=fine,
+                                   terracotta=recipe == "TERRACOTTA_RECIPE",
+                                   ground_cloud=recipe.endswith("CLOUD_RECIPE"),
+                                   mist=recipe in {"MIST_RECIPE", "NUKE_FOG_RECIPE"},
+                                   nuke_ground=recipe == "NUKE_GROUND_RECIPE",
+                                   cache_fog=recipe == "CACHE_FOG_RECIPE",
+                                   cache_teal=recipe in {"CACHE_TEAL_RECIPE", "CACHE_SOFT_RECIPE"}))
+    if recipe in {"CACHE_TEAL_RECIPE", "CACHE_SOFT_RECIPE"}:
+        assert [Path(key).name for key in members[37:]] == [
+            "cache.vpost_c", "cache_flow.vpcf_c", "cache_grain.vpcf_c"]
+    included = [key for i, key in enumerate(members) if i not in missing]
+    index, _ = write_outer(folder, body=inner_pack(data, members=[*fx.scene_members(), *included]))
+    status, copy = fx.inspect_workshop(str(exe))
+    assert status == "ready" and fx.supports_sand(copy) is (not missing)
+    cache = tmp_path / "installed"
+    assets._verify(cache, fx.read_pack(index, cache))
+    # A complete set on disk cannot upgrade an incomplete manifest.
+    for i in missing:
+        (cache / members[i]).write_bytes(data)
+    assert fx.has_sand_assets(cache) is (not missing)
 
 
 @pytest.mark.parametrize("volume", [0, 2, 0x7FFF])

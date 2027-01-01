@@ -1,3 +1,4 @@
+import { normalizeMapKey, normalizeMapOverrides, resolveMapAppearance } from "../utils/recordingMapOverrides.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   hasInvalidPlayerAliases,
@@ -41,6 +42,9 @@ export function useDemoPlaybackDialog() {
   const { showPlayToast, PlayDemoToast } = usePlayDemoToast();
   const [open, setOpen] = useState(false);
   const [target, setTarget] = useState(null);
+  const [demoMap, setDemoMap] = useState("");
+  const preflightRevision = useRef(0);
+  const sceneEdited = useRef(false);
   const [checking, setChecking] = useState(false);
   const [blockedReason, setBlockedReason] = useState("");
   const [launchingMode, setLaunchingMode] = useState("");
@@ -89,28 +93,38 @@ export function useDemoPlaybackDialog() {
     };
   }, [restoreMonitor?.sessionId, t]);
 
-  const runPreflight = useCallback(async () => {
+  const runPreflight = useCallback(async demo => {
+    const revision = ++preflightRevision.current;
     setChecking(true);
     setBlockedReason("");
     setError("");
     try {
-      const data = await getDemoPlaybackPreflight();
+      const data = await getDemoPlaybackPreflight(demo);
+      if (revision !== preflightRevision.current) return;
       setBlockedReason(blockedReasonFromPreflight(data));
       setRecordingSkybox(normalizeRecordingSkyboxId(data?.recording_skybox));
-      // Advanced playback is session-scoped. Always enter with the original
-      // map material instead of inheriting the last recording preset.
-      setRecordingMapMaterial(DEFAULT_RECORDING_MAP_MATERIAL);
-      setRecordingWeatherEffect(DEFAULT_RECORDING_WEATHER_EFFECT);
+      const map = normalizeMapKey(data?.map_name) || (data?.map_name != null ? "unknown" : "");
+      setDemoMap(map);
+      // Legacy presets still start with the original appearance. Only an
+      // explicit map profile opts playback into map-aware preset defaults.
+      const overrides = normalizeMapOverrides(data?.recording_map_overrides);
+      if (!sceneEdited.current && Object.keys(overrides).length) {
+        const scene = resolveMapAppearance({ ...data, recording_map_overrides: overrides }, map);
+        setRecordingMapMaterial(scene.recording_map_material);
+        setRecordingWeatherEffect(scene.recording_weather_effect);
+      }
       setSkyboxResources(Array.isArray(data?.skyboxes) ? data.skyboxes : []);
     } catch (preflightError) {
       // The launch endpoint remains authoritative; keep the choices available if preflight itself fails.
-      setError(playDemoErrorLabel(preflightError, t));
+      if (revision === preflightRevision.current) setError(playDemoErrorLabel(preflightError, t));
     } finally {
-      setChecking(false);
+      if (revision === preflightRevision.current) setChecking(false);
     }
   }, [t]);
 
   const requestPlayDemo = useCallback(async ({ id = null, path = null, label = "Demo" } = {}) => {
+    sceneEdited.current = false;
+    setDemoMap("");
     setTarget({ id, path, label });
     setOpen(true);
     setLaunchingMode("");
@@ -121,11 +135,12 @@ export function useDemoPlaybackDialog() {
     setAliasEditor({ enabled: false, drafts: {} });
     setAliasesReady(false);
     setSkyboxResources([]);
-    await runPreflight();
+    await runPreflight({ id, path });
   }, [runPreflight]);
 
   const close = useCallback(() => {
     if (launchingMode) return;
+    ++preflightRevision.current;
     setOpen(false);
     setTarget(null);
     setBlockedReason("");
@@ -133,11 +148,13 @@ export function useDemoPlaybackDialog() {
   }, [launchingMode]);
 
   const changeRecordingMapMaterial = useCallback((value) => {
+    sceneEdited.current = true;
     const nextMapMaterial = normalizeRecordingMapMaterialId(value);
     setRecordingMapMaterial(nextMapMaterial);
   }, []);
 
   const changeRecordingWeatherEffect = useCallback((value) => {
+    sceneEdited.current = true;
     const nextWeatherEffect = normalizeRecordingWeatherEffectId(value);
     setRecordingWeatherEffect(nextWeatherEffect);
   }, []);
@@ -227,6 +244,7 @@ export function useDemoPlaybackDialog() {
         showRadar={showRadar}
         onShowRadarChange={setShowRadar}
         recordingSkybox={recordingSkybox}
+        demoMap={demoMap}
         recordingMapMaterial={recordingMapMaterial}
         recordingWeatherEffect={recordingWeatherEffect}
         aliasDemos={target ? [{ key: "playback", id: target.id, path: target.path, label: target.label }] : []}
@@ -236,7 +254,7 @@ export function useDemoPlaybackDialog() {
         onAliasesReadyChange={setAliasesReady}
         skyboxResources={skyboxResources}
         onClose={close}
-        onRetry={runPreflight}
+        onRetry={() => void runPreflight(target)}
         onPlayAdvanced={() => void launch()}
         onRecordingSkyboxChange={setRecordingSkybox}
         onRecordingMapMaterialChange={changeRecordingMapMaterial}

@@ -1,3 +1,6 @@
+import { useOptionalAppShell } from "../../context/AppShellContext";
+import { resolveMapAppearance } from "../../utils/recordingMapOverrides.js";
+import { hasMapEffects, sceneSummary } from "../../utils/recordingMapQueue.js";
 import {
   AlertTriangle,
   Crosshair,
@@ -57,7 +60,15 @@ export default function QueueWorkspaceRow({
   const timeline = isTimelineSourceClip(clip);
   const Icon = timeline ? History : CAT_ICON[category] || Crosshair;
   const playerLabel = String(item.targetPlayer || clip.player_name || "").trim();
-  const mapName = String(clip.map_name || clip.map || "").trim();
+  const shell = useOptionalAppShell();
+  const mapName = String(clip.map_name || clip.map || item.matchMeta?.map_name || "").trim();
+  const settings = {
+    recording_map_overrides: shell?.recordingMapOverrides,
+    recording_weather_effect: shell?.recordingWeatherEffect,
+    recording_map_material: shell?.recordingMapMaterial,
+  };
+  const scene = resolveMapAppearance(settings, mapName);
+  const sceneText = hasMapEffects(settings) || hasMapEffects(scene) ? sceneSummary(scene, t) : "";
   const meta = [playerLabel, mapName, queueItemRoundLabel(item, clip, t)].filter(Boolean).join(" · ");
   const estimate = estimateItemRecordSeconds(item, globalPacing, roundPlan);
   const po = item.pacing_override || {};
@@ -107,6 +118,7 @@ export default function QueueWorkspaceRow({
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[13px] font-semibold text-cs2-text-primary">{friendlyClipTitleForQueue(clip, t)}</span>
           <span className="mt-0.5 block truncate text-[11.5px] text-cs2-text-muted">{meta || "—"}</span>
+          {sceneText && <span className="block truncate text-[11px] text-cs2-text-secondary" title={sceneText}>{sceneText}</span>}
         </span>
         <span className="flex shrink-0 flex-col items-end gap-1">
           <span className="font-mono text-[11.5px] tabular-nums text-cs2-text-secondary">

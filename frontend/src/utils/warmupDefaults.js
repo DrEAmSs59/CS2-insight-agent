@@ -1,3 +1,4 @@
+import { normalizeMapOverrides } from "./recordingMapOverrides.js";
 import { normalizeAnyHudLayout } from "./anyHudLayout.js";
 import { normalizeRecordingSkyboxId } from "./recordingSkybox.js";
 import { normalizeRecordingMapMaterialId } from "./recordingMapMaterial.js";
@@ -231,6 +232,7 @@ export function splitRecordWarmupConfirmPayload(payload) {
     experimental_pov_enabled,
     recording_skybox,
     recording_map_material,
+    recording_map_overrides,
     recording_weather_effect,
     obs_transition_enabled,
     obs_transition_name,
@@ -258,6 +260,7 @@ export function splitRecordWarmupConfirmPayload(payload) {
       experimental_pov_enabled: !!experimental_pov_enabled,
       recording_skybox: normalizeRecordingSkyboxId(recording_skybox),
       recording_map_material: normalizeRecordingMapMaterialId(recording_map_material),
+      recording_map_overrides: normalizeMapOverrides(recording_map_overrides),
       recording_weather_effect: normalizeRecordingWeatherEffectId(recording_weather_effect),
       obs_transition_enabled,
       obs_transition_name,

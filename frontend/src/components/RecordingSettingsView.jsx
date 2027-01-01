@@ -1,4 +1,4 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import RecordingSettingsSections from './RecordingSettingsSections.jsx';
 import RecordingOutputSettings from './RecordingOutputSettings.jsx';
 import { SettingsHelpContext } from '../pages/settings/SettingsControls.jsx';
@@ -13,11 +13,13 @@ const VisualSettings = lazy(() => import('../features/recording-preview/Recordin
 export default function RecordingSettingsView({ aliasEditor, onSaveAnyHud, anyHudSaveDisabled = false, ...props }) {
   const view = useRecordingSettingsViewStore(s => s.view);
   const t = useT();
-  if (view === 'list') return <RecordingSettingsSections {...props} />;
+  const [editingMap, setEditingMap] = useState("");
+  if (view === 'list') return <RecordingSettingsSections {...props} editingMap={editingMap} setEditingMap={setEditingMap} />;
   const recording = {
     ...createRecordingDraft(), warmup: props.warmupOpts,
     povEnabled: props.povEnabled, skyboxId: props.skyboxId,
     mapMaterialId: props.mapMaterialId, weatherEffectId: props.weatherEffectId,
+    mapOverrides: props.mapOverrides, editingMap,
     transition: { enabled: props.obsTransEnabled, name: props.obsTransName, durationMs: props.obsTransDurationMs },
     launchArgs: props.localCs2ExtraLaunchArgs, consoleLines: props.localRecordInjectLines,
     aliases: aliasEditor || { enabled: false, drafts: {} },
@@ -28,7 +30,8 @@ export default function RecordingSettingsView({ aliasEditor, onSaveAnyHud, anyHu
         <VisualSettings recording={recording} onAnyHudChange={anyhud => props.patchWarmup({ anyhud })}
           onSaveAnyHud={onSaveAnyHud} anyHudSaveDisabled={anyHudSaveDisabled}
           outputControls={<RecordingOutputSettings {...props} compact id="preview-canvas" />}
-          controls={<RecordingSettingsSections {...props} idPrefix="preview" cameraSliders separateSceneEffects compactPovRows includeOutput={false} />}
+          controls={<RecordingSettingsSections {...props} editingMap={editingMap} setEditingMap={setEditingMap}
+            idPrefix="preview" cameraSliders separateSceneEffects compactPovRows includeOutput={false} />}
         />
       </SettingsHelpContext.Provider>
     </Suspense>

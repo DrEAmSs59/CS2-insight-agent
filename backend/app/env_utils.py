@@ -422,7 +422,9 @@ class AppConfig(BaseModel):
     recording_skybox: str = "default"
     # 录制/高级播放地图材质预设；default 保持原地图，waxed_reflection 临时覆盖。
     recording_map_material: str = "default"
-    # 录制天气效果；与天空盒独立，非 default 时不能与打蜡地图材质同时启用。
+    # 按图冻结当前天气与地面反光。缺少地图键时才继承全局，原版也可显式保存。
+    recording_map_overrides: dict[str, dict[str, str]] = Field(default_factory=dict)
+    # 录制天气效果，与天空盒独立，可与地面反光叠加。
     recording_weather_effect: str = "default"
     # 录制启动 cs2.exe 时附加的命令行参数（shlex 分词后追加在内置参数与 +exec 之前）
     cs2_extra_launch_args: str = _DEFAULT_CS2_EXTRA_LAUNCH_ARGS

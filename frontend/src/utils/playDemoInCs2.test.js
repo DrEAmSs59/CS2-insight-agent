@@ -11,6 +11,29 @@ import API from "../api/api.js";
 import { getDemoPlaybackPreflight, getDemoPlaybackStatus, playDemoErrorLabel, playDemoInCs2 } from "./playDemoInCs2.js";
 
 describe("playDemoInCs2", () => {
+  it.each([
+    ["default", "fx2.night_storm.snow.212.dyn"], ["rain_puddles", "fx2.night_storm.snow.212.dyn"],
+    ["default", "fx2.rain.soaked.100"], ["rain_puddles", "fx2.day.soaked.000"],
+    ["default", "fx2.sand.dry.000"], ["rain_puddles", "fx2.sand.dry.000"],
+  ])("sends %s material with unchanged scene %s", async (material, weather) => {
+    API.post.mockResolvedValue({ data: { ok: true } });
+    await playDemoInCs2({ path: "match.dem", advancedPlayback: {
+      enabled: true, weather_effect_id: weather, map_material_id: material, skybox_id: "cartoon1",
+    } });
+    expect(API.post.mock.lastCall[1]).toMatchObject({
+      weather_effect: { id: weather }, map_material: { id: "default" }, pov_hud: { skybox_id: "cartoon1" },
+    });
+  });
+
+  it("uses the same Demo for map preflight and playback", async () => {
+    API.get.mockResolvedValue({ data: { map_name: "de_mirage" } });
+    await getDemoPlaybackPreflight({ id: "7", path: "other.dem" });
+    expect(API.get).toHaveBeenLastCalledWith("/demo/playback/preflight", { params: { demo_id: 7 } });
+    await getDemoPlaybackPreflight({ path: "  local match.dem " });
+    expect(API.get).toHaveBeenLastCalledWith("/demo/playback/preflight", { params: { path: "local match.dem" } });
+  });
+
+
   beforeEach(() => {
     API.get.mockReset();
     API.post.mockReset();

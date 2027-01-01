@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager, nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import hashlib
 import json
 from pathlib import Path
@@ -20,7 +20,8 @@ from .weather_particle_vpk import _LAYER_HASHES, compose_rain_particle_override_
 
 BOLT_TEXTURE = "materials/nightstorm/bolt.vtex_c"
 OFF_SHA256 = "a38ad442c5d0fea583791e638ffb5b3b7aadd7b9ddf25a5783d55e83969a51a4"
-SCENE_PATTERN = re.compile(r"fx2\.(day|rain|snow|night_storm)\.(dry|wet|snow)\.([012])([012])([012])")
+SCENE_PATTERN = re.compile(r"fx2\.(day|rain|snow|night_storm)\.(dry|wet|soaked|snow)\.([012])([012])([012])(\.dyn)?")
+SAND_EFFECT = "fx2.sand.dry.000"
 
 
 @dataclass(frozen=True)
@@ -30,6 +31,14 @@ class Scene:
     rain: int
     snow: int
     bolt: int
+    dynamic_shadows: bool = False
+
+    def settings(self) -> dict:
+        # Keep pre-switch scene receipts byte-compatible when disabled.
+        result = vars(self).copy()
+        if not self.dynamic_shadows:
+            del result["dynamic_shadows"]
+        return result
 
     @property
     def needs_frost_variant(self) -> bool:
@@ -46,11 +55,15 @@ class Scene:
 
 
 def parse_scene(value: object) -> Scene | None:
+    if str(value) == SAND_EFFECT:
+        return Scene("sand", "dry", 0, 0, 0)
     match = SCENE_PATTERN.fullmatch(str(value))
     if not match:
         return None
-    light, ground, *levels = match.groups()
-    return Scene(light, ground, *map(int, levels))
+    light, ground, *levels, dynamic = match.groups()
+    if dynamic and light != "night_storm":
+        return None
+    return Scene(light, ground, *map(int, levels), dynamic_shadows=bool(dynamic))
 
 
 def snow_footsteps(value: object) -> bool:
@@ -68,9 +81,24 @@ def _layer(root, name):
 
 def compose_scene(root: Path, scene: Scene, name: str, base: bytes | None,
                   *, winter_root: Path | None = None) -> bytes:
+    from .mapfx_wet_steps import add_audio
+    data = _compose_base(root, scene, name, base, winter_root=winter_root)
+    return add_audio(root, scene, name, data)
+
+
+def _compose_base(root, scene, name, base, *, winter_root):
     """Assign independent resource names so snow cannot replace rain textures."""
     if name not in SNOW_MAPS:
         raise ValueError(f"MapFX scene unavailable on {name}")
+    if scene.light == "sand":
+        from .mapfx_sand import compose_sand
+        if scene != parse_scene(SAND_EFFECT):
+            raise ValueError("Sand requires a dry scene with precipitation and shadows off")
+        return compose_sand(root, name, base)
+    if scene.ground == "soaked":
+        from .mapfx_soaked import apply_visuals
+        wet = _compose_base(root, replace(scene, ground="wet"), name, base, winter_root=winter_root)
+        return wet if name == "de_ancient" else apply_visuals(root, name, scene.rain, wet)
     off_path = root / "scene_v2" / "off.vpcf_c"
     if not off_path.is_file() or off_path.is_symlink():
         raise ValueError("请先更新 MapFX 工坊资源包 / Update the MapFX Workshop pack for layered scenes")
@@ -145,27 +173,112 @@ def _scene_variant(catalog: dict, scene: Scene) -> dict:
     return variants
 
 
+def _dynamic_profile(file: Path, catalog_bytes: bytes, scene: Scene, entity: dict, output_key: str):
+    # Only a lamp lump and its expected VPK identity may differ. Never let
+    # this optional catalog replace ground, retail inputs or arbitrary paths.
+    directory = file.parent / "dynamic"
+    path = directory / file.name
+    if (scene.light != "night_storm" or not path.is_file() or path.is_symlink()
+            or not path.resolve().is_relative_to(file.parent.resolve())):
+        raise ValueError("请更新 MapFX 动态投影资源 / Update the MapFX dynamic shadow resources")
+    lights = json.loads(path.read_bytes())
+    if (not isinstance(lights, dict) or lights.get("schema_version") != 1
+            or lights.get("base_sha256") != hashlib.sha256(catalog_bytes).hexdigest()
+            or entity["kind"] != "main_entity_lump" or entity["status"] != "validated"):
+        raise ValueError("MapFX shadow catalog does not match this scene")
+    filename = Path(safe_path(entity["payload_relative_path"])).name
+    data = lights["entities"][filename]
+    output = lights["outputs"][output_key + ("-frost" if scene.needs_frost_variant else "")]
+    status = lights["status"]
+    return (
+        dict(entity, status=status, payload_relative_path=f"scene_v2/dynamic/{filename}",
+             payload_sha256=data["payload_sha256"], payload_size=data["payload_size"],
+             payload_crc32=data["payload_crc32"]),
+        dict(status=status, expected_output_sha256=output["expected_output_sha256"],
+             expected_output_size=output["expected_output_size"]),
+    )
+
+
+class SceneNotConfirmed(ValueError):
+    """A well-formed scene whose selected layers are not cleared for this session."""
+
+
+def require_confirmed_scene(name: str, manifest: dict) -> None:
+    """Recording and preflight both reject any unconfirmed scene layer."""
+    profile = manifest["maps"][name]
+    statuses = {profile["status"], *(row["status"] for row in profile["loose_outer_replacements"])}
+    if statuses != {"validated"}:
+        raise SceneNotConfirmed("当前地图的场景资源未经验证，请更新 MapFX 资源包。")
+
+
 @contextmanager
-def scene_profile(root: Path, scene: Scene, name: str, *, winter_root: Path | None = None):
+def scene_profile(root: Path, scene: Scene, name: str, *, winter_root: Path | None = None,
+                  retail: Path | None = None):
+    with _resolved_profile(root, scene, name, winter_root=winter_root, retail=retail,
+                           inspect_only=False) as result:
+        yield result
+
+
+def check_scene_status(root: Path, scene: Scene, name: str) -> None:
+    """Read the same layer chain without creating a VPK or staging surface files."""
+    with _resolved_profile(root, scene, name, winter_root=None, retail=None,
+                           inspect_only=True) as (_, manifest):
+        require_confirmed_scene(name, manifest)
+
+
+@contextmanager
+def _resolved_profile(root, scene, name, *, winter_root, retail, inspect_only):
+    from .mapfx_night_fixtures import add_night_fixtures
+    from .mapfx_wall_shadows import add_fixture_shadows
+    from .mapfx_wet_steps import add_contacts
+    with _base_profile(root, scene, name, winter_root=winter_root, retail=retail, inspect_only=inspect_only) as (path, manifest):
+        manifest = add_contacts(root, scene, name, path, manifest)
+        manifest = add_fixture_shadows(root, scene, name, path, manifest)
+        yield path, add_night_fixtures(root, scene, name, path, manifest)
+
+
+@contextmanager
+def _base_profile(root, scene, name, *, winter_root, retail, inspect_only):
+    if scene.light == "sand":
+        from .mapfx_sand import sand_profile
+        if scene != parse_scene(SAND_EFFECT):
+            raise ValueError("Invalid sand scene")
+        yield root, sand_profile(root, name)
+        return
+    if scene.ground == "soaked":
+        from .mapfx_soaked import surface_profile
+        with _base_profile(root, replace(scene, ground="wet"), name, winter_root=winter_root, retail=retail, inspect_only=inspect_only) as (path, wet):
+            if name == "de_ancient":
+                yield path, wet
+            else:
+                with surface_profile(path, name, scene.light, wet, retail, inspect_only=inspect_only) as result:
+                    yield result
+        return
     if name not in SNOW_MAPS:
         raise ValueError(f"MapFX scene unavailable on {name}")
     file = root / "scene_v2" / f"{name}.json"
     if not file.is_file():
         raise ValueError("请先更新 MapFX 工坊资源包 / Update the MapFX Workshop pack for layered scenes")
-    catalog = json.loads(file.read_bytes())
+    raw = file.read_bytes()
+    catalog = json.loads(raw)
     pair = f"{scene.light}-{scene.ground}"
     mask = scene.host_flags | (8 if scene.ground == "snow" else 0)
     variant = _scene_variant(catalog, scene)
     entity = variant["entities"][f"{scene.light}-{mask}"]
+    output_key = f"{pair}-{scene.host_flags}"
+    output = dict(variant["outputs"][output_key])
+    if scene.dynamic_shadows:
+        if output.get("status") != "validated":
+            raise ValueError("MapFX dynamic shadows require a verified base scene")
+        entity, output = _dynamic_profile(file, raw, scene, entity, output_key)
     rows = [entity, *catalog["ground"][pair]]
-    output = dict(variant["outputs"][f"{pair}-{scene.host_flags}"])
     profile = {
         "status": output.pop("status", "candidate_requires_in_game_gate"),
         "main_source": {**catalog["source"], **output},
         "loose_outer_replacements": rows,
     }
     manifest = {"schema_version": 2, "maps": {name: profile}}
-    if scene.ground != "snow":
+    if inspect_only or scene.ground != "snow":
         yield root, manifest
         return
     # The snow archive is per-map and temporary. Stage just its companions

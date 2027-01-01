@@ -72,7 +72,9 @@ from .skybox_vpk import (
     normalize_skybox_id,
     normalize_skybox_map_name,
 )
-from .mapfx_scene import compose_scene, parse_scene, scene_profile
+from .mapfx_scene import compose_scene, parse_scene, require_confirmed_scene, scene_profile
+from .mapfx_shadow_policy import MANAGED_LINE, apply_policy as apply_shadow_policy
+from .mapfx_workshop import has_sand_assets, has_shadow_assets, has_soaked_assets
 from .weather_effects import (
     WEATHER_BASE,
     DEFAULT_WEATHER_EFFECT_ID,
@@ -301,6 +303,7 @@ def remove_pov_gameinfo_entries(content: str) -> tuple[str, int]:
         for line in lines
         if not _line_loads_pov_vpk(line)
         and not _line_loads_chroma_runtime(line)
+        and line.strip() != MANAGED_LINE
     ]
     return "".join(kept), len(lines) - len(kept)
 
@@ -680,6 +683,7 @@ class PovHudManager:
         return bool(
             gameinfo_loads_pov_vpk(content)
             or gameinfo_loads_chroma_runtime(content)
+            or MANAGED_LINE in content
         )
 
     def _read_manifest(self) -> dict[str, Any]:
@@ -1296,6 +1300,12 @@ class PovHudManager:
         if scene:
             try:
                 weather_root = self.get_weather_effect_assets_dir("scene_v2").parent
+                if scene.light == "sand" and not has_sand_assets(weather_root.parent):
+                    raise PovHudError("请更新 MapFX 扬沙资源 / Update the MapFX blowing sand resources")
+                if scene.ground == "soaked" and not has_soaked_assets(weather_root.parent):
+                    raise PovHudError("请更新 MapFX 全景湿润资源 / Update the MapFX wet scene resources")
+                if scene.dynamic_shadows and not has_shadow_assets(weather_root.parent):
+                    raise PovHudError("请更新 MapFX 动态投影资源 / Update the MapFX dynamic shadow resources")
                 if scene.ground == "snow":
                     winter_root = staging_stack.enter_context(
                         snow_payload_root(weather_root / "snow", effective_map_name)
@@ -1378,7 +1388,7 @@ class PovHudManager:
             and (
                 selected_skybox != DEFAULT_SKYBOX_ID
                 or selected_weather == RAIN_WEATHER_EFFECT_ID
-                or (scene is not None and scene.light == "rain")
+                or (scene is not None and scene.light in ("rain", "sand"))
             )
         )
         if suppress_map_visual_sun:
@@ -1395,6 +1405,7 @@ class PovHudManager:
         if selected_weather == RAIN_WEATHER_EFFECT_ID or (scene and scene.light == "rain"):
             try:
                 post_build = compose_train_environment_postprocess_vpk(
+                    rain_scene=scene,
                     csgo_dir=self.get_csgo_dir(),
                     map_name=effective_map_name,
                     base_vpk_bytes=package_bytes,
@@ -1542,10 +1553,13 @@ class PovHudManager:
                 try:
                     if scene:
                         weather_payload_root, weather_manifest = staging_stack.enter_context(
-                            scene_profile(weather_assets_dir.parent, scene, effective_map_name, winter_root=winter_root)
+                            scene_profile(weather_assets_dir.parent, scene, effective_map_name,
+                                          winter_root=winter_root,
+                                          retail=self.get_csgo_dir() / "maps" / f"{effective_map_name}.vpk"
+                                          if scene.ground == "soaked" else None)
                         )
                         weather_particle_metadata = {"route": "scene_v2", "effect_id": weather_preset,
-                                                     "map_name": effective_map_name, **vars(scene)}
+                                                     "map_name": effective_map_name, **scene.settings()}
                     else:
                         weather_payload_root = weather_assets_dir
                         weather_manifest_path = weather_assets_dir / "manifest.json"
@@ -1564,6 +1578,8 @@ class PovHudManager:
                         weather_payload_root = staging_stack.enter_context(
                             snow_payload_root(weather_assets_dir, effective_map_name)
                         )
+                    if scene:
+                        require_confirmed_scene(effective_map_name, weather_manifest)
                     weather_build = build_chroma_main_map_vpk(
                         csgo_dir=self.get_csgo_dir(),
                         payload_root=weather_payload_root,
@@ -1718,6 +1734,11 @@ class PovHudManager:
                 raw_gi,
                 include_chroma_runtime=False,
             )
+            if scene and scene.dynamic_shadows:
+                try:
+                    patched_txt = apply_shadow_policy(patched_txt, enabled=True)
+                except ValueError as exc:
+                    raise PovHudError(f"无法临时设置 MapFX 动态投影：{exc}") from exc
             planned_patched_sha = hashlib.sha256(
                 patched_txt.encode("utf-8")
             ).hexdigest()

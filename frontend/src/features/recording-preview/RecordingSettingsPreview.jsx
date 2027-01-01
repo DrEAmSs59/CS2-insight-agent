@@ -18,6 +18,7 @@ import CameraPreview from './CameraPreview.jsx';
 import PreviewCrosshair from './PreviewCrosshair.jsx';
 import { CROSSHAIR_PRESETS, crosshairPreset } from '../../utils/anyHudCrosshair.js';
 import { REFERENCE_ASSETS } from './sceneReferences.js';
+import { resolveMapAppearance } from '../../utils/recordingMapOverrides.js';
 import Avatar from './PreviewAvatar.jsx';
 import { NativeHealth, NativeAmmo, NativeBottomDecoration } from './NativeBottomHud.jsx';
 import Scoreboard from './PreviewScoreboard.jsx';
@@ -160,11 +161,16 @@ export default function RecordingSettingsPreview({ recording: liveRecording, con
   const [weatherPaused, setWeatherPaused] = useState(() =>
     typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
   const [compare, setCompare] = useState(false);
-  useEffect(() => { setCompare(false); }, [tab, recording.weatherEffectId, recording.mapMaterialId, recording.skyboxId]);
+  const [localMap, setLocalMap] = useState('');
+  const editingMap = embedded ? recording.editingMap : localMap;
+  const { recording_weather_effect: weatherEffectId, recording_map_material: mapMaterialId } =
+    resolveMapAppearance({ recording_weather_effect: recording.weatherEffectId,
+      recording_map_material: recording.mapMaterialId, recording_map_overrides: recording.mapOverrides }, editingMap);
+  useEffect(() => { setCompare(false); }, [tab, editingMap, weatherEffectId, mapMaterialId, recording.skyboxId]);
   const sceneRecording = tab === 'scene' && compare ? {
     ...recording, weatherEffectId: 'default', mapMaterialId: 'default', skyboxId: 'default',
     capture: { ...recording.capture, skybox_id: 'default' },
-  } : recording;
+  } : editingMap ? { ...recording, editingMap, weatherEffectId, mapMaterialId } : recording;
   useEffect(() => { if (!TABS.some(item => item.id === tab)) setTab('camera'); }, [tab]);
   const [selected, setSelected] = useState('input');
   const [events, setEvents] = useState({ kills: 3, roundKills: 3, scoreboard: false, flash: 0 });
@@ -432,7 +438,8 @@ export default function RecordingSettingsPreview({ recording: liveRecording, con
                 </div>
               </div>
           )}
-          {controls || <ExistingRecordingControls recording={recording} update={updateRecording} />}
+          {controls || <ExistingRecordingControls recording={recording} update={updateRecording}
+            editingMap={localMap} setEditingMap={setLocalMap} />}
         </div>
       </section>
     </main>

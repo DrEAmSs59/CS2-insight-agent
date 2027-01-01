@@ -1,3 +1,4 @@
+import { sceneSummary } from "../../utils/recordingMapQueue.js";
 import { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
@@ -190,7 +191,7 @@ function RecordingResultCard({ result, copiedIdx, onCopy, onReveal, onDurationDe
   const title = friendlyClipTitleForQueue(clip, t);
   const playerName = String(clip.player_name || result?._queueItem?.targetPlayer || "").trim();
   const demo = fileName(clip.demo_filename || clip.demo_path || result?._queueItem?.demoFilename || result?._queueItem?.demoPath);
-  const map = String(clip.map_name || clip.map || "").trim();
+  const map = String(result._scene?.map_name || clip.map_name || clip.map || "").trim();
   const round = Number(clip.round);
   const killCount = Number(clip.kill_count);
   const combat = combatSummary(clip, t, locale);
@@ -247,6 +248,9 @@ function RecordingResultCard({ result, copiedIdx, onCopy, onReveal, onDurationDe
 
           <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-cs2-text-secondary">
             {map ? <span>{map}</span> : null}
+            {result._scene && <span className={result._scene.fallback ? "text-cs2-amber-on-surface" : ""}>
+              {sceneSummary(result._scene, t)}
+            </span>}
             {Number.isFinite(round) && round > 0 ? <span className="font-mono">R{round}</span> : null}
             {Number.isFinite(round) && round > 0 ? <span>{t("montage.factRound", { n: round })}</span> : null}
             {Number.isFinite(killCount) && killCount > 0 ? <span>{t("montage.killCount", { kc: killCount })}</span> : null}

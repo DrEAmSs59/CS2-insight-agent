@@ -9,6 +9,7 @@ import struct
 import zstandard as zstd
 
 MAGIC = b"SPHY\x01"
+WET_MAGIC = b"WPHY\x01"  # Wet-walk VRF donors use Zstd level 3.
 CHUNK = 128 * 1024
 WINDOW = 4 * CHUNK
 MAX_LANE = 160 * 1024 * 1024
@@ -74,10 +75,11 @@ def restore_physics(original: bytes, patch: bytes, expected_size: int) -> bytes:
 
 def _restore_physics(original: bytes, patch: bytes, expected_size: int) -> bytes:
     stream = io.BytesIO(patch)
-    if _read(stream, len(MAGIC)) != MAGIC:
+    kind = _read(stream, len(MAGIC))
+    if kind not in (MAGIC, WET_MAGIC):
         raise ValueError("Unsupported snow physics delta")
     output = io.BytesIO()
-    encoder = zstd.ZstdCompressor(level=5)
+    encoder = zstd.ZstdCompressor(level=3 if kind == WET_MAGIC else 5)
     for index, source in enumerate(physics_parts(original)):
         target_size, = U32.unpack(_read(stream, U32.size))
         if target_size > MAX_LANE:

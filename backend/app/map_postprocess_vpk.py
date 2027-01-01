@@ -15,11 +15,14 @@ import zlib
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Mapping
+from typing import TYPE_CHECKING, Any, Mapping
 
 from . import chroma_skybox_child as _vpk
 from .demo_voice_hud import read_inline_vpk, write_inline_vpk
 from .skybox_vpk import normalize_skybox_map_name
+
+if TYPE_CHECKING:
+    from .mapfx_scene import Scene
 
 
 TRAIN_ENVIRONMENT_POSTPROCESS_PATH = (
@@ -123,6 +126,7 @@ def compose_train_environment_postprocess_vpk(
     csgo_dir: Path,
     map_name: object,
     base_vpk_bytes: bytes | None,
+    rain_scene: Scene | None = None,
 ) -> MapPostprocessVpkBuild:
     """Replace the map's environment vpost with Train's official overcast grade."""
 
@@ -148,13 +152,26 @@ def compose_train_environment_postprocess_vpk(
         directory_vpk,
         TRAIN_ENVIRONMENT_POSTPROCESS_PATH,
     )
+    target_payload = source_payload
+    profile = {}
+    if (normalized_map == "de_anubis" and rain_scene is not None
+            and rain_scene.light == "rain" and rain_scene.ground == "soaked"):
+        from .mapfx_anubis import rain_highlights
+
+        target_payload = rain_highlights(source_payload)
+        profile = {
+            "anubis_rain_profile": (
+                "highlights_v3" if target_payload != source_payload else "unrecognized_train_revision"
+            ),
+            "target_sha256": hashlib.sha256(target_payload).hexdigest(),
+        }
     entries = read_inline_vpk(base_vpk_bytes)
     existing = entries.get(target)
-    if existing is not None and existing != source_payload:
+    if existing is not None and existing != target_payload:
         raise MapPostprocessVpkError(
             f"temporary VPK already overrides environment post-process: {target}"
         )
-    entries[target] = source_payload
+    entries[target] = target_payload
     output = write_inline_vpk(entries)
     return MapPostprocessVpkBuild(
         vpk_bytes=output,
@@ -167,6 +184,7 @@ def compose_train_environment_postprocess_vpk(
             "source_size": len(source_payload),
             "source_sha256": hashlib.sha256(source_payload).hexdigest(),
             "target_postprocess": target,
+            **profile,
             "light_environment_modified": False,
             "output_size": len(output),
             "output_sha256": hashlib.sha256(output).hexdigest(),

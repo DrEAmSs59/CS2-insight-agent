@@ -1,4 +1,4 @@
-import { useMapFxRecordingGuard } from "./MapFxRecordingGuard.jsx";
+import { QueueSceneSummary, useMapFxRecordingGuard } from "./MapFxRecordingGuard.jsx";
 import RecordingSettingsView from "./RecordingSettingsView.jsx";
 import RecordingSettingsViewToggle from "./RecordingSettingsViewToggle.jsx";
 import { useRecordingSettingsViewStore } from "../stores/recordingSettingsViewStore.js";
@@ -14,6 +14,7 @@ import { hasInvalidPlayerAliases, PLAYER_ALIAS_ENTRY_VISIBLE, playerAliasMaps } 
 import { useT } from "../i18n/useT.js";
 import { normalizeRecordingSkyboxId } from "../utils/recordingSkybox.js";
 import { DEFAULT_RECORDING_MAP_MATERIAL, normalizeRecordingMapMaterialId } from "../utils/recordingMapMaterial.js";
+import { normalizeMapOverrides } from "../utils/recordingMapOverrides.js";
 import { DEFAULT_RECORDING_WEATHER_EFFECT, normalizeRecordingWeatherEffectId } from "../utils/recordingWeatherEffect.js";
 import { normalizePovVoiceMode } from "../utils/povVoiceMode.js";
 /** 拼装随观战选项变化的 cvar（顺序与后端一致）；固定 cvar 见 record_inject_console_lines 配置 */
@@ -60,6 +61,7 @@ export default function RecordWarmupModal({
   open,
   onClose,
   onConfirm,
+  queueTargets,
   onSaveSettings,
   aliasDemos = [],
   defaultOverrides,
@@ -67,6 +69,7 @@ export default function RecordWarmupModal({
   recordingSkybox = "default",
   recordingMapMaterial = DEFAULT_RECORDING_MAP_MATERIAL,
   recordingWeatherEffect = DEFAULT_RECORDING_WEATHER_EFFECT,
+  recordingMapOverrides,
   cs2ExtraLaunchArgs = "",
   recordInjectConsoleLines = "",
   initObsTransEnabled = false,
@@ -97,6 +100,7 @@ export default function RecordWarmupModal({
   const [sessionCombatStatsHudEnabled, setSessionCombatStatsHudEnabled] = useState(true);
   const [sessionSkybox, setSessionSkybox] = useState("default");
   const [sessionMapMaterial, setSessionMapMaterial] = useState(DEFAULT_RECORDING_MAP_MATERIAL);
+  const [sessionMapOverrides, setSessionMapOverrides] = useState({});
   const [sessionWeatherEffect, setSessionWeatherEffect] = useState(DEFAULT_RECORDING_WEATHER_EFFECT);
   const [sessionCs2ExtraLaunchArgs, setSessionCs2ExtraLaunchArgs] = useState("");
   const [sessionRecordInjectConsoleLines, setSessionRecordInjectConsoleLines] = useState("");
@@ -144,9 +148,10 @@ export default function RecordWarmupModal({
     setSessionSkybox(normalizeRecordingSkyboxId(recordingSkybox));
     setSessionMapMaterial(normalizeRecordingMapMaterialId(recordingMapMaterial));
     setSessionWeatherEffect(normalizeRecordingWeatherEffectId(recordingWeatherEffect));
+    setSessionMapOverrides(normalizeMapOverrides(recordingMapOverrides));
     setSessionCs2ExtraLaunchArgs(cs2ExtraLaunchArgs);
     setSessionRecordInjectConsoleLines(recordInjectConsoleLines);
-  }, [open, defaultOverrides, initObsTransEnabled, initObsTransName, initObsTransDurationMs, experimentalPovEnabled, recordingSkybox, recordingMapMaterial, recordingWeatherEffect, cs2ExtraLaunchArgs, recordInjectConsoleLines]);
+  }, [open, defaultOverrides, initObsTransEnabled, initObsTransName, initObsTransDurationMs, experimentalPovEnabled, recordingSkybox, recordingMapMaterial, recordingWeatherEffect, recordingMapOverrides, cs2ExtraLaunchArgs, recordInjectConsoleLines]);
   useEffect(() => {
     if (!open) return;
     const timer = setTimeout(() => {
@@ -183,6 +188,7 @@ export default function RecordWarmupModal({
         recording_skybox: sessionSkybox,
         recording_map_material: sessionMapMaterial,
         recording_weather_effect: sessionWeatherEffect,
+        recording_map_overrides: sessionMapOverrides,
         cs2_extra_launch_args: sessionCs2ExtraLaunchArgs,
         record_inject_console_lines: sessionRecordInjectConsoleLines,
         obs_transition_enabled: obsTransEnabled,
@@ -198,7 +204,7 @@ export default function RecordWarmupModal({
       setSaving(false);
     }
   };
-  const handleSubmit = async (originalOnce = false) => {
+  const handleSubmit = async (originalOnce = null) => {
     if (aliasesBlocked || false || saving || false) return;
     const vr = validateWarmupResolution(opts);
     if (!vr.ok) {
@@ -254,16 +260,16 @@ export default function RecordWarmupModal({
       recording_skybox: normalizeRecordingSkyboxId(sessionSkybox),
       recording_map_material: normalizeRecordingMapMaterialId(sessionMapMaterial),
       recording_weather_effect: normalizeRecordingWeatherEffectId(sessionWeatherEffect),
+      recording_map_overrides: normalizeMapOverrides(sessionMapOverrides),
       session_cs2_extra_launch_args: sessionCs2ExtraLaunchArgs,
       session_record_inject_console_lines: sessionRecordInjectConsoleLines
     };
-    if (originalOnce) {
-      onConfirm(mapFx.withoutEffects(payload));
-      return;
-    }
-    if (mapFx.needsCheck(payload) && !(await mapFx.allow(payload))) return;
-    if (onSaveSettings && !(await savePreferences())) return;
-    onConfirm(payload);
+    const checked = originalOnce || (mapFx.needsCheck(payload)
+      ? await mapFx.allow(payload, queueTargets) : { payload });
+    if (!checked) return;
+    if (!originalOnce && onSaveSettings && !(await savePreferences())) return;
+    if (checked.plan) onConfirm(checked.payload, checked.plan);
+    else onConfirm(checked.payload);
   };
   if (!open) return null;
   const sessionWarmup = {
@@ -305,7 +311,7 @@ export default function RecordWarmupModal({
         }}>
             <div className="mx-auto w-full max-w-[1040px] px-5 pb-6 pt-5 sm:px-7" data-testid="recording-session-content">
               {null}
-              <RecordingSettingsView onSaveAnyHud={savePreferences} anyHudSaveDisabled={saving || !onSaveSettings} aliasEditor={aliasEditor} idPrefix="rw" visible={open} batchRecording={saving} saveDisabled={saving} warmupOpts={sessionWarmup} patchWarmup={patchSessionWarmup} warmupResolutionError={resolutionError} povEnabled={povEnabled} setPovEnabled={setSessionPovEnabled} skyboxId={sessionSkybox} setSkyboxId={setSessionSkybox} mapMaterialId={sessionMapMaterial} setMapMaterialId={setSessionMapMaterial} weatherEffectId={sessionWeatherEffect} setWeatherEffectId={setSessionWeatherEffect} obsTransEnabled={obsTransEnabled === true} setObsTransEnabled={enabled => {
+              <RecordingSettingsView onSaveAnyHud={savePreferences} anyHudSaveDisabled={saving || !onSaveSettings} aliasEditor={aliasEditor} idPrefix="rw" visible={open} batchRecording={saving} saveDisabled={saving} warmupOpts={sessionWarmup} patchWarmup={patchSessionWarmup} warmupResolutionError={resolutionError} povEnabled={povEnabled} setPovEnabled={setSessionPovEnabled} skyboxId={sessionSkybox} setSkyboxId={setSessionSkybox} mapOverrides={sessionMapOverrides} setMapOverrides={setSessionMapOverrides} mapMaterialId={sessionMapMaterial} setMapMaterialId={setSessionMapMaterial} weatherEffectId={sessionWeatherEffect} setWeatherEffectId={setSessionWeatherEffect} obsTransEnabled={obsTransEnabled === true} setObsTransEnabled={enabled => {
               setObsTransEnabled(enabled ? true : null);
               if (enabled && obsTransDurationMs == null) setObsTransDurationMs(RECORD_WARMUP_DEFAULT_OBS_TRANSITION.durationMs);
               if (enabled && !obsTransName) setObsTransName(RECORD_WARMUP_DEFAULT_OBS_TRANSITION.name);
@@ -315,6 +321,11 @@ export default function RecordWarmupModal({
           </div>
         </fieldset>
 
+        <QueueSceneSummary requests={queueTargets} settings={{
+          recording_map_overrides: sessionMapOverrides,
+          recording_weather_effect: sessionWeatherEffect,
+          recording_map_material: sessionMapMaterial,
+        }} />
         <div className="flex shrink-0 flex-col gap-2 border-t border-cs2-border bg-cs2-bg-input/60 px-6 py-4 sm:flex-row sm:items-center sm:justify-end">
           {saveMessage ? <p role="status" className="text-xs text-cs2-text-secondary">{saveMessage}</p> : null}
           <div className="flex justify-end gap-2">
@@ -330,6 +341,6 @@ export default function RecordWarmupModal({
           </div>
         </div>
       </div>
-      {mapFx.prompt(() => handleSubmit(true))}
+      {mapFx.prompt(handleSubmit)}
     </div>;
 }

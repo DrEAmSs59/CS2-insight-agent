@@ -215,7 +215,7 @@ export function SizeLabel({ children }) {
 
 /* ─── Inputs ─────────────────────────────────────────────────────────── */
 
-export function Switch({ checked, onChange, ariaLabel, disabled = false, testId }) {
+export function Switch({ checked, onChange, ariaLabel, ariaDescribedBy, disabled = false, testId }) {
   const on = !!checked;
   return (
     <label className={`relative inline-flex shrink-0 items-center py-3 -my-3 ${disabled ? "cursor-not-allowed" : "cursor-pointer"}`}>
@@ -224,6 +224,7 @@ export function Switch({ checked, onChange, ariaLabel, disabled = false, testId 
         role="switch"
         data-testid={testId}
         aria-label={ariaLabel}
+        aria-describedby={ariaDescribedBy}
         checked={on}
         disabled={disabled}
         onChange={(event) => {

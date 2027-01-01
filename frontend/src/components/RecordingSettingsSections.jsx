@@ -65,6 +65,7 @@ export default function RecordingSettingsSections({
   setPovEnabled,
   skyboxId,
   setSkyboxId,
+  mapOverrides, setMapOverrides, editingMap, setEditingMap,
   mapMaterialId,
   setMapMaterialId,
   weatherEffectId,
@@ -137,13 +138,17 @@ export default function RecordingSettingsSections({
         input_hud_position: v
       })} onInputHudDisplayModeChange={v => patchWarmup({
         input_hud_display_mode: v
-      })} recordingSkybox={skyboxId} onRecordingSkyboxChange={setSkyboxId} skyboxResources={undefined} recordingMapMaterial={mapMaterialId} onRecordingMapMaterialChange={setMapMaterialId} recordingWeatherEffect={weatherEffectId} onRecordingWeatherEffectChange={setWeatherEffectId} />
+      })} recordingSkybox={skyboxId} onRecordingSkyboxChange={setSkyboxId} skyboxResources={undefined} recordingMapOverrides={mapOverrides} onRecordingMapOverridesChange={setMapOverrides}
+          editingMap={editingMap} setEditingMap={setEditingMap}
+          recordingMapMaterial={mapMaterialId} onRecordingMapMaterialChange={setMapMaterialId} recordingWeatherEffect={weatherEffectId} onRecordingWeatherEffectChange={setWeatherEffectId} />
         {experimentalContent}
       </SettingsGroup>
 
       {separateSceneEffects && <SettingsGroup id={`${idPrefix}-scene`} title={t("settings.preset.scene")}>
         <ExperimentalPovSection layout="rows" sceneOnly showSkyboxPreview={false} visible={visible} checkboxDisabled={batchRecording}
           recordingSkybox={skyboxId} onRecordingSkyboxChange={setSkyboxId}
+          recordingMapOverrides={mapOverrides} onRecordingMapOverridesChange={setMapOverrides}
+          editingMap={editingMap} setEditingMap={setEditingMap}
           recordingMapMaterial={mapMaterialId} onRecordingMapMaterialChange={setMapMaterialId}
           recordingWeatherEffect={weatherEffectId} onRecordingWeatherEffectChange={setWeatherEffectId} />
       </SettingsGroup>}

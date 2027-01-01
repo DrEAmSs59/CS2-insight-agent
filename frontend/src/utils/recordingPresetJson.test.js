@@ -17,11 +17,43 @@ const preset = {
 };
 
 describe("recording preset share JSON", () => {
-  test("keeps all scene layers and the explicit sky when sharing a preset", () => {
-    const layered = { ...preset, recording_weather_effect: "fx2.night_storm.snow.212",
+  test("keeps original, night, and sand per map while still importing v8 globals", () => {
+    const recording_map_overrides = {
+      de_train: { recording_weather_effect: "default", recording_map_material: "default" },
+      de_nuke: { recording_weather_effect: "fx2.sand.dry.000", recording_map_material: "default" },
+      de_dust2: { recording_weather_effect: "fx2.night_storm.soaked.201.dyn", recording_map_material: "waxed_reflection" },
+    };
+    const settings = { ...preset, recording_map_overrides };
+    const file = JSON.parse(JSON.stringify(buildRecordingPresetFile(settings)));
+    expect(parseRecordingPresetFile(file, RECORD_WARMUP_DEFAULT_OPTIONS)).toEqual(settings);
+    expect(parseRecordingPresetFile({ ...file, version: 8, preset }, RECORD_WARMUP_DEFAULT_OPTIONS)).toEqual(preset);
+    file.preset.recording_map_overrides.de_train.recording_weather_effect = "fx2.day.dry.000.dyn";
+    expect(() => parseRecordingPresetFile(file, RECORD_WARMUP_DEFAULT_OPTIONS)).toThrow();
+  });
+
+  test.each(["fx2.night_storm.snow.212", "fx2.night_storm.snow.212.dyn", "fx2.rain.soaked.100",
+    "fx2.day.soaked.000", "fx2.night_storm.soaked.212.dyn", "fx2.sand.dry.000"])("keeps all layers and the explicit sky for %s", weather => {
+    const layered = { ...preset, recording_weather_effect: weather,
       recording_map_material: "waxed_reflection_strong" };
     const file = buildRecordingPresetFile(layered);
     expect(parseRecordingPresetFile(file, RECORD_WARMUP_DEFAULT_OPTIONS)).toEqual(layered);
+  });
+
+  test("preserves an explicit dynamic night during rain_puddles migration and rejects daytime shadows", () => {
+    const weather = "fx2.night_storm.wet.101.dyn";
+    const file = buildRecordingPresetFile({ ...preset, recording_weather_effect: weather, recording_map_material: "rain_puddles" });
+    expect(parseRecordingPresetFile(file, RECORD_WARMUP_DEFAULT_OPTIONS)).toMatchObject({
+      recording_map_material: "default", recording_weather_effect: weather,
+    });
+    file.preset.recording_weather_effect = "fx2.day.soaked.000";
+    expect(parseRecordingPresetFile(file, RECORD_WARMUP_DEFAULT_OPTIONS).recording_weather_effect).toBe("fx2.day.soaked.000");
+    file.preset.recording_weather_effect = "fx2.sand.dry.000";
+    expect(parseRecordingPresetFile(file, RECORD_WARMUP_DEFAULT_OPTIONS).recording_weather_effect).toBe("fx2.sand.dry.000");
+    file.preset.recording_weather_effect = "night_storm";
+    expect(parseRecordingPresetFile(file, RECORD_WARMUP_DEFAULT_OPTIONS).recording_weather_effect).toBe("rain");
+    file.preset.recording_map_material = "default";
+    file.preset.recording_weather_effect = "fx2.day.wet.101.dyn";
+    expect(() => parseRecordingPresetFile(file, RECORD_WARMUP_DEFAULT_OPTIONS)).toThrow();
   });
 
   test("caps the old 20-second pre-roll while retaining the other imported parameters", () => {

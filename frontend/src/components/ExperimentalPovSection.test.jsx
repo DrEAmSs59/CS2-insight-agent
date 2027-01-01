@@ -290,7 +290,7 @@ describe("ExperimentalPovSection POV recovery", () => {
       />,
     );
 
-    const weatherSelect = screen.getByRole("combobox", { name: weather === "snow" ? "地表" : "环境光照" });
+    const weatherSelect = screen.getByRole("combobox", { name: weather === "snow" ? "场景表面" : "环境光照" });
     fireEvent.change(weatherSelect, { target: { value: weather } });
     expect(onMapMaterialChange).not.toHaveBeenCalled();
     expect(onWeatherEffectChange).toHaveBeenCalledWith(weather === "snow" ? "fx2.day.snow.000" : "fx2." + weather + ".dry.000");

@@ -10,7 +10,7 @@ import { RECORD_WARMUP_DEFAULT_OBS_TRANSITION } from '../../components/recording
 
 // Reuse the original controls, resource inspection and explicit recovery action.
 // Settings callbacks edit only the local preview draft.
-export default function ExistingRecordingControls({ recording, update, capabilities }) {
+export default function ExistingRecordingControls({ recording, update, editingMap, setEditingMap }) {
   const t = useT();
   const resolution = validateWarmupResolution(recording.warmup);
   const set = key => value => update(prev => ({ ...prev, [key]: typeof value === 'function' ? value(prev[key]) : value }));
@@ -27,6 +27,8 @@ export default function ExistingRecordingControls({ recording, update, capabilit
       skyboxId={recording.skyboxId} setSkyboxId={set('skyboxId')}
       mapMaterialId={recording.mapMaterialId} setMapMaterialId={set('mapMaterialId')}
       weatherEffectId={recording.weatherEffectId} setWeatherEffectId={set('weatherEffectId')}
+      mapOverrides={recording.mapOverrides} setMapOverrides={set('mapOverrides')}
+      editingMap={editingMap} setEditingMap={setEditingMap}
       obsTransEnabled={recording.transition.enabled} setObsTransEnabled={enabled => patchTransition({enabled})}
       obsTransName={recording.transition.name} setObsTransName={name => patchTransition({name})}
       obsTransDurationMs={recording.transition.durationMs} setObsTransDurationMs={durationMs => patchTransition({durationMs})}

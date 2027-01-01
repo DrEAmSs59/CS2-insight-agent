@@ -8,6 +8,7 @@ import zlib
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
+from types import MappingProxyType
 
 from . import chroma_skybox_child as vpk
 from .env_utils import _steam_install_from_registry
@@ -170,11 +171,13 @@ def _verify_copy(copy: WorkshopCopy):
     # Cache only successful checks, including the identity of every volume and the manifest.
     folder = copy.index.parent
     verify_download(folder.parents[4], copy.version, lambda *_: None, steam_root=copy.steam_root)
-    members = set()
+    members = {}
     read_pack(copy.index, members=members)
     if _snapshot(folder, copy.steam_root) != copy:
         raise MapFxError("Workshop files changed during verification")
-    return frozenset(members)
+    # The recipe hash distinguishes a complete old pack from a newer one
+    # missing an entire layer. Reuse the digests already checked by read_pack.
+    return MappingProxyType({key: spec["sha256"] for key, spec in members.items()})
 
 
 def scene_members():
@@ -184,8 +187,137 @@ def scene_members():
         yield f"weather_effects/scene_v2/{name}.json"
 
 
+def dynamic_shadow_members():
+    # Optional extension. An older pack still supports all original recipes.
+    from .snow_vpk import SNOW_MAPS
+    for name in SNOW_MAPS:
+        prefix = f"weather_effects/scene_v2/dynamic/{name}"
+        yield f"{prefix}.json"
+        for suffix in ("6", "7", "14", "15", "6-frost", "14-frost"):
+            yield f"{prefix}-night_storm-{suffix}.vents_c"
+
+
+def supports_dynamic_shadows(copy: WorkshopCopy) -> bool:
+    files = _verify_copy(copy)
+    return all(key in files for key in dynamic_shadow_members())
+
+
+def soaked_members():
+    from .snow_vpk import SNOW_MAPS
+    for name in sorted(SNOW_MAPS - {"de_ancient"}):
+        yield f"weather_effects/scene_v2/soaked/{name}.json"
+
+
+def supports_soaked(copy: WorkshopCopy) -> bool:
+    files = _verify_copy(copy)
+    return all(key in files for key in soaked_members())
+
+
+_SAND_FOLDER = "weather_effects/scene_v2/sand/"
+_SAND_MANIFEST = _SAND_FOLDER + "manifest.json"
+
+
+def sand_members(*, flow=False, haze=False, fine=False, terracotta=False, ground_cloud=False, mist=False,
+                 nuke_ground=False, cache_fog=False, cache_teal=False):
+    from .mapfx_sand import (members, FINE_POST, FLOW_LAYERS, HAZE_TEXTURES, TERRACOTTA_FILES,
+                             CLOUD_FILES, MIST_FILES, NUKE_GROUND_TEXTURE, CACHE_CLOUD, CACHE_TEAL_FILES)
+    cache_fog = cache_fog or cache_teal
+    nuke_ground = nuke_ground or cache_fog
+    mist = mist or nuke_ground
+    ground_cloud = ground_cloud or mist
+    terracotta = terracotta or ground_cloud
+    fine = fine or terracotta
+    haze = haze or fine
+    yield from (_SAND_FOLDER + key for key in members())
+    if flow or haze:
+        yield from (_SAND_FOLDER + key for key in FLOW_LAYERS.values())
+    if haze:
+        yield from (_SAND_FOLDER + key for key in HAZE_TEXTURES.values())
+    if fine:
+        yield _SAND_FOLDER + FINE_POST
+    if terracotta:
+        yield from (_SAND_FOLDER + key for key in TERRACOTTA_FILES)
+    if ground_cloud:
+        yield from (_SAND_FOLDER + key for key in CLOUD_FILES)
+    if mist:
+        yield from (_SAND_FOLDER + key for key in MIST_FILES)
+    if nuke_ground:
+        yield _SAND_FOLDER + NUKE_GROUND_TEXTURE
+    if cache_fog:
+        yield _SAND_FOLDER + CACHE_CLOUD
+    if cache_teal:
+        yield from (_SAND_FOLDER + key for key in CACHE_TEAL_FILES)
+
+
+def _required_sand_members(files, recipe):
+    from .mapfx_sand import (FINE_POST, FLOW_RECIPE, FLOW_LAYERS, HAZE_TEXTURES, TERRACOTTA_FILES,
+                             TERRACOTTA_RECIPE, CLOUD_FILES, MIST_FILES, mist_recipes,
+                             NUKE_GROUND_RECIPE, NUKE_GROUND_TEXTURE, CACHE_FOG_RECIPE, CACHE_CLOUD,
+                             CACHE_TEAL_RECIPE, CACHE_SOFT_RECIPE, CACHE_TEAL_FILES,
+                             cloud_recipes, fine_recipes, haze_recipes)
+    # A known recipe mandates the entire layer, even if both files are
+    # missing. Also reject partially indexed layers on earlier revisions.
+    flow = recipe == FLOW_RECIPE or any(_SAND_FOLDER + k in files for k in FLOW_LAYERS.values())
+    haze = recipe in haze_recipes() or any(
+        _SAND_FOLDER + k in files for k in HAZE_TEXTURES.values())
+    fine = recipe in fine_recipes() or _SAND_FOLDER + FINE_POST in files
+    clay = recipe == TERRACOTTA_RECIPE or any(_SAND_FOLDER + k in files for k in TERRACOTTA_FILES)
+    cloud = recipe in cloud_recipes() or any(
+        _SAND_FOLDER + k in files for k in CLOUD_FILES)
+    mist = recipe in mist_recipes() or any(_SAND_FOLDER + k in files for k in MIST_FILES)
+    teal = recipe in (CACHE_TEAL_RECIPE, CACHE_SOFT_RECIPE) or any(
+        _SAND_FOLDER + k in files for k in CACHE_TEAL_FILES)
+    cache = recipe == CACHE_FOG_RECIPE or _SAND_FOLDER + CACHE_CLOUD in files
+    yard = recipe == NUKE_GROUND_RECIPE or _SAND_FOLDER + NUKE_GROUND_TEXTURE in files
+    return sand_members(flow=flow, haze=haze, fine=fine, terracotta=clay, ground_cloud=cloud,
+                        mist=mist, nuke_ground=yard, cache_fog=cache, cache_teal=teal)
+
+
+def supports_sand(copy: WorkshopCopy) -> bool:
+    files = _verify_copy(copy)
+    if _SAND_MANIFEST not in files:
+        return False
+    return all(key in files for key in _required_sand_members(files, files[_SAND_MANIFEST]))
+
+
+def _installed_extension(root: Path, folder: str, members) -> bool:
+    # Installed caches can contain unrelated user files. Count only members
+    # declared in the pack index, as we do for a subscribed Workshop item.
+    if not (root / "weather_effects/scene_v2" / folder).is_dir():
+        return False
+    try:
+        files = json.loads((root / "index.json").read_bytes())["files"]
+        if isinstance(files, dict) and callable(members):
+            members = members(files)
+        return isinstance(files, dict) and all(
+            key in files and (root / key).is_file() for key in members
+        )
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        return False
+
+
+def has_shadow_assets(root: Path) -> bool:
+    return _installed_extension(root, "dynamic", dynamic_shadow_members())
+
+
+def has_soaked_assets(root: Path) -> bool:
+    return _installed_extension(root, "soaked", soaked_members())
+
+
+def has_sand_assets(root: Path) -> bool:
+    path = root / _SAND_MANIFEST
+    try:
+        if not path.is_file() or path.is_symlink() or path.stat().st_size > 1024**2:
+            return False
+        recipe = hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return False
+    return _installed_extension(root, "sand", lambda files: _required_sand_members(files, recipe))
+
+
 def supports_scene_layers(copy: WorkshopCopy) -> bool:
-    return _verify_copy(copy).issuperset(scene_members())
+    files = _verify_copy(copy)
+    return all(key in files for key in scene_members())
 
 
 def inspect_workshop(cs2_path: str) -> tuple[str, WorkshopCopy | None]:

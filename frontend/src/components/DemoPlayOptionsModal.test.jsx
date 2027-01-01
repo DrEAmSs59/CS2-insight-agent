@@ -110,7 +110,7 @@ describe("DemoPlayOptionsModal", () => {
       { value: "waxed_reflection_strong", label: "加强打蜡" },
     ]);
     expect(screen.getByRole("combobox", { name: "环境光照" }).options).toHaveLength(3);
-    expect(screen.queryByText(/地表积雪/)).toBeNull();
+    expect(screen.queryByText(/场景表面积雪/)).toBeNull();
     fireEvent.change(materialSelect, { target: { value: "default" } });
     expect(onRecordingMapMaterialChange).toHaveBeenCalledWith("default");
     expect(onRecordingWeatherEffectChange).not.toHaveBeenCalled();

@@ -15,7 +15,7 @@ import subprocess
 import time
 import unicodedata
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from pathlib import Path
 from typing import Any, Callable, List, Literal, Optional, Tuple
@@ -2597,6 +2597,8 @@ class OBSDirector:
 
         if control_log_filename is not None:
             argv.extend(["-con_logfile", str(self._control_log_path)])
+        from .weather_effects import shadow_launch_args
+        argv.extend(shadow_launch_args(getattr(warmup, "weather_effect_id", "default")))
         argv.extend(["+exec", stem])
         logger.info("Launch CS2 cwd=%s cmd=%s", cwd, " ".join(argv))
         creationflags = 0
@@ -3720,6 +3722,7 @@ class OBSDirector:
         requests: "list",
         warmup: "Optional[RecordingWarmupExtras]" = None,
         fade_controller=None,
+        mapfx_batch=None,
     ) -> "list[dict]":
         """
         [RecordingV3] Execute a list of RecordingRequestDTOs using the new
@@ -3773,6 +3776,17 @@ class OBSDirector:
             demo_groups.setdefault(key, []).append(dto)
             if key not in demo_abs_map:
                 demo_abs_map[key] = Path(dto.demo.demo_path or dto.demo.demo_filename)
+
+        # Check every playback source before the first install. A later unsupported
+        # map must never fail halfway through a mixed queue.
+        group_scenes = {}
+        if mapfx_batch:
+            for key, group in demo_groups.items():
+                for dto in group:
+                    group_scenes[key] = await asyncio.to_thread(
+                        mapfx_batch.resolve, demo_abs_map[key], dto.demo.map_name)
+                    self._check_abort()
+        queue_warmup = warmup
 
         # OBSClient is created here but connected lazily (right before the executor starts)
         # so the WebSocket receive thread does not die during the ~60s CS2 warmup window.
@@ -3828,7 +3842,12 @@ class OBSDirector:
         anyhud_v3 = warmup.anyhud if warmup and warmup.anyhud and warmup.anyhud.enabled else None
         persistent_killfeed_v3 = bool(warmup and warmup.persistent_killfeed)
         panorama_fast_path_enabled = os.environ.get("CS2_INSIGHT_PANORAMA_FAST_PATH", "0").lower() in {"1", "true", "yes", "on"}
-        recording_vpk_on_v3 = recording_hud_on_v3 or visual_layer_on_v3 or persistent_killfeed_v3 or panorama_fast_path_enabled or anyhud_v3 is not None
+        common_vpk = (recording_hud_on_v3 or panorama_fast_path_enabled
+                      or persistent_killfeed_v3 or anyhud_v3 is not None)
+        recording_vpk_on_v3 = common_vpk or visual_layer_on_v3
+        if group_scenes:
+            recording_vpk_on_v3 = (common_vpk or skybox_on_v3
+                                   or any(scene.enabled for _, scene in group_scenes.values()))
         pov_install_attempted = False
         pov_expected_gameinfo_sha256: Optional[str] = None
         pov_restoration: Optional[dict[str, Any]] = None
@@ -3884,7 +3903,8 @@ class OBSDirector:
                     from .env_utils import load_config as _load_cfg
                     _app_cfg = _load_cfg()
                     pov_mgr_v3 = PovHudManager(_app_cfg)
-                    if not recording_vpk_on_v3:
+                    if not recording_vpk_on_v3 or (group_scenes and not (
+                            common_vpk or skybox_on_v3)):
                         stale_status = pov_mgr_v3.status()
                         if stale_status.get("needs_restore"):
                             pov_install_attempted = True
@@ -3903,11 +3923,21 @@ class OBSDirector:
                                     "上次录制 VPK 恢复校验失败："
                                     f"{pov_restoration.get('error') or '未通过校验'}"
                                 )
+                            pov_install_attempted = False
+                            pov_expected_gameinfo_sha256 = None
                 except PovHudError as _pov_e:
                     raise PovHudError(f"录制 VPK 初始化失败：{_pov_e}") from _pov_e
 
             for job_idx, (demo_key, demo_requests) in enumerate(demo_groups.items()):
                 demo_abs = demo_abs_map[demo_key]
+                if group_scenes:
+                    _, selected = group_scenes[demo_key]
+                    map_material_id_v3 = selected.material
+                    weather_effect_id_v3 = selected.weather
+                    visual_layer_on_v3 = skybox_on_v3 or selected.enabled
+                    warmup = replace(queue_warmup, map_material_id=selected.material,
+                                     weather_effect_id=selected.weather)
+                install_for_job = common_vpk or visual_layer_on_v3
                 demo_name = demo_abs.name
                 logger.info("[RecordingV3] Job %d/%d: %s (%d requests)",
                             job_idx + 1, len(demo_groups), demo_name, len(demo_requests))
@@ -3959,6 +3989,7 @@ class OBSDirector:
                     if not fast_path_for_job:
                         raise PanoramaControlError("OBS BOT 接管录制需要完整的 Panorama 计划")
                     recording_vpk_on_v3 = True
+                    install_for_job = True
                     if pov_mgr_v3 is None:
                         from .env_utils import load_config as _load_cfg
                         pov_mgr_v3 = PovHudManager(_load_cfg())
@@ -3998,30 +4029,30 @@ class OBSDirector:
 
                 # The speaking schedule is demo-specific. CS2 is stopped between
                 # groups, so restore/reinstall the package with this demo's data.
-                if recording_vpk_on_v3 and pov_mgr_v3 is not None:
+                # A scene-only VPK from the previous demo must also come off
+                # before a completely unmodified demo (no HUD, no new VPK).
+                if pov_install_attempted and pov_mgr_v3 is not None:
+                    pov_restoration = await asyncio.to_thread(
+                        restore_pov_after_cs2_exit, pov_mgr_v3, pov_expected_gameinfo_sha256,
+                        is_running=is_cs2_running, logger=logger,
+                    )
+                    if not pov_restoration.get("verified"):
+                        raise PovHudError(
+                            f"录制 VPK 准备失败（{demo_name}）：上一场录制 VPK 恢复校验失败："
+                            f"{pov_restoration.get('error') or '未通过校验'}"
+                        )
+                    pov_install_attempted = False
+                    pov_expected_gameinfo_sha256 = None
+                    self._check_abort()
+                if install_for_job and pov_mgr_v3 is not None:
                     try:
-                        if pov_install_attempted:
-                            # Shutdown can finish before Windows releases VPK handles.
-                            # Use the same retry/verification flow as final cleanup
-                            # before installing another demo's voice and map data.
-                            restored = await asyncio.to_thread(
-                                restore_pov_after_cs2_exit,
-                                pov_mgr_v3,
-                                pov_expected_gameinfo_sha256,
-                                is_running=is_cs2_running,
-                                logger=logger,
-                            )
-                            if not restored.get("verified"):
-                                raise PovHudError(
-                                    "上一场录制 VPK 恢复校验失败："
-                                    f"{restored.get('error') or '未通过校验'}"
-                                )
-                            self._check_abort()
                         demo_map_name = str(
                             getattr(demo_requests[0].demo, "map_name", "") or ""
                         ).strip()
                         if visual_layer_on_v3:
                             detected_demo_map = _detect_chroma_demo_map_name(demo_abs)
+                            if group_scenes and detected_demo_map != group_scenes[demo_key][0]:
+                                raise PovHudError("Demo 地图在预检后发生变化，请重新检查。")
                             declared_demo_map = normalize_skybox_map_name(demo_map_name)
                             if declared_demo_map and declared_demo_map != detected_demo_map:
                                 raise PovHudError(
@@ -4549,7 +4580,7 @@ class OBSDirector:
                         "recording_vpk_restored": pov_restore_ok,
                     }
                 )
-            if map_material_on_v3:
+            if map_material_on_v3 and not group_scenes:
                 recovery.update(
                     {
                         "recording_map_material_id": map_material_id_v3,
@@ -4559,7 +4590,7 @@ class OBSDirector:
                         "recording_vpk_restored": pov_restore_ok,
                     }
                 )
-            if weather_on_v3:
+            if weather_on_v3 and not group_scenes:
                 recovery.update(
                     {
                         "recording_weather_effect_id": weather_effect_id_v3,
@@ -4583,6 +4614,10 @@ class OBSDirector:
             # every item so success and ordinary failure UIs can report reality.
             for item in all_results:
                 item["recovery"] = dict(recovery)
+                if group_scenes:
+                    for layer in ("recording_weather_effect", "recording_map_material"):
+                        if item.get(layer, "default") != "default":
+                            item["recovery"].update({f"{layer}_id": item[layer], f"{layer}_enabled": True})
 
         logger.info("[RecordingV3] execute_plan_queue done: %d results", len(all_results))
         return all_results

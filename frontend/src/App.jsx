@@ -31,10 +31,11 @@ import {
   normalizeRecordingMapMaterialId,
   RAIN_PUDDLES_MAP_MATERIAL,
 } from "./utils/recordingMapMaterial.js";
+import { normalizeMapOverrides } from "./utils/recordingMapOverrides.js";
 import {
   DEFAULT_RECORDING_WEATHER_EFFECT,
   normalizeRecordingWeatherEffectId,
-  RAIN_RECORDING_WEATHER_EFFECT,
+  migrateLegacyRainWeather,
 } from "./utils/recordingWeatherEffect.js";
 import { useDemoAnalysisWorkflows } from "./features/demo-analysis/useDemoAnalysisWorkflows";
 import { useDemoLibraryController } from "./features/demo-library/useDemoLibraryController";
@@ -159,6 +160,7 @@ export default function App() {
   const [commonParamsOpen, setCommonParamsOpen] = useState(false);
   const [experimentalPovEnabled, setExperimentalPovEnabled] = useState(false);
   const [recordingSkybox, setRecordingSkybox] = useState("default");
+  const [recordingMapOverrides, setRecordingMapOverrides] = useState({});
   const [recordingMapMaterial, setRecordingMapMaterial] = useState(
     DEFAULT_RECORDING_MAP_MATERIAL,
   );
@@ -296,6 +298,7 @@ export default function App() {
     recordingRecoveryPrompt,
     recordWarmupOpen,
     recordingAliasDemos,
+    recordingSceneRequests,
     configBackupStatus,
     configBackupLoading,
     refreshConfigBackupStatus,
@@ -511,6 +514,7 @@ export default function App() {
     if (typeof data.recording_skybox === "string") {
       setRecordingSkybox(normalizeRecordingSkyboxId(data.recording_skybox));
     }
+    setRecordingMapOverrides(normalizeMapOverrides(data.recording_map_overrides));
     if (typeof data.recording_map_material === "string") {
       const legacyRain = data.recording_map_material.trim().toLowerCase()
         === RAIN_PUDDLES_MAP_MATERIAL;
@@ -521,7 +525,7 @@ export default function App() {
       );
       setRecordingWeatherEffect(
         legacyRain
-          ? RAIN_RECORDING_WEATHER_EFFECT
+          ? migrateLegacyRainWeather(data.recording_weather_effect)
           : normalizeRecordingWeatherEffectId(data.recording_weather_effect),
       );
     } else if (typeof data.recording_weather_effect === "string") {
@@ -634,6 +638,7 @@ export default function App() {
       obs_transition_duration_ms: Number(payload?.obs_transition_duration_ms) || 100,
       recording_skybox: normalizeRecordingSkyboxId(payload?.recording_skybox),
       recording_map_material: normalizeRecordingMapMaterialId(payload?.recording_map_material),
+      recording_map_overrides: normalizeMapOverrides(payload?.recording_map_overrides),
       recording_weather_effect: normalizeRecordingWeatherEffectId(payload?.recording_weather_effect),
       experimental: { pov_enabled: !!payload?.experimental_pov_enabled },
     };
@@ -1329,6 +1334,7 @@ export default function App() {
     experimentalPovEnabled,
     recordingSkybox,
     recordingMapMaterial,
+    recordingMapOverrides,
     recordingWeatherEffect,
     hasDemos,
     parsing,
@@ -1534,6 +1540,7 @@ export default function App() {
         <RecordWarmupModal
           open={recordWarmupOpen}
           aliasDemos={recordingAliasDemos}
+          queueTargets={recordingSceneRequests}
           onClose={dismissWarmup}
           onConfirm={handleWarmupConfirm}
           onSaveSettings={saveAllCommonParams}
@@ -1541,6 +1548,7 @@ export default function App() {
           experimentalPovEnabled={experimentalPovEnabled}
           recordingSkybox={recordingSkybox}
           recordingMapMaterial={recordingMapMaterial}
+          recordingMapOverrides={recordingMapOverrides}
           recordingWeatherEffect={recordingWeatherEffect}
           cs2ExtraLaunchArgs={cs2ExtraLaunchArgs}
           recordInjectConsoleLines={recordInjectConsoleLines}

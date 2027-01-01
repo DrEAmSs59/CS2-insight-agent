@@ -1,9 +1,10 @@
+import { MapFxProvider } from "../components/MapFxStatus.jsx";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import API from "../api/api.js";
 import { TextEncoder } from "node:util";
 globalThis.TextEncoder ||= TextEncoder;
-vi.mock("../api/api.js", () => ({ default: { post: vi.fn() } }));
+vi.mock("../api/api.js", () => ({ default: { post: vi.fn(), get: vi.fn() } }));
 
 vi.mock("../utils/playDemoInCs2.js", () => ({
   getDemoPlaybackPreflight: vi.fn(),
@@ -40,6 +41,7 @@ describe("useDemoPlaybackDialog restoration monitor", () => {
     getDemoPlaybackStatus.mockReset();
     playDemoInCs2.mockReset();
     API.post.mockReset();
+    API.get.mockReset();
   });
 
   it("hides the radar for one launch and resets the preview for the next demo", async () => {
@@ -165,4 +167,116 @@ describe("useDemoPlaybackDialog restoration monitor", () => {
       }),
     })));
   });
+  it("keeps the sand choice and blocks advanced playback while pack support is unavailable", async () => {
+    getDemoPlaybackPreflight.mockResolvedValue({ cs2_path_configured: true });
+    playDemoInCs2.mockResolvedValue({ ok: true });
+    let supported = true;
+    API.get.mockImplementation(async url => ({ data: url === "config/mapfx"
+      ? { status: "ready", scene_layers: true, sand_supported: supported } : {} }));
+    render(<MapFxProvider><Harness /></MapFxProvider>);
+    fireEvent.click(screen.getByRole("button", { name: "open" }));
+    await screen.findByText("MapFX 工坊资源包已安装");
+    const launch = screen.getByTestId("demo-play-advanced-option");
+    const light = screen.getByRole("combobox", { name: "环境光照" });
+    fireEvent.change(light, { target: { value: "sand" } });
+    expect(screen.getByRole("option", { name: "扬沙默认（随地图调整）" }).selected).toBe(true);
+    expect(launch.disabled).toBe(false);
+    supported = false;
+    fireEvent.focus(window);
+    await screen.findByText(/不支持扬沙/);
+    expect(launch.disabled).toBe(true);
+    expect(light.value).toBe("sand");
+    supported = true;
+    fireEvent.focus(window);
+    await waitFor(() => expect(launch.disabled).toBe(false));
+    fireEvent.click(launch);
+    await waitFor(() => expect(playDemoInCs2).toHaveBeenCalledOnce());
+    expect(playDemoInCs2.mock.calls[0][0].advancedPlayback.weather_effect_id).toBe("fx2.sand.dry.000");
+  });
+
+  it("keeps night lighting when a pack change requires switching off dynamic shadows", async () => {
+    getDemoPlaybackPreflight.mockResolvedValue({ cs2_path_configured: true });
+    playDemoInCs2.mockResolvedValue({ ok: true });
+    let supported = true;
+    API.get.mockImplementation(async url => ({ data: url === "config/mapfx"
+      ? { status: "ready", scene_layers: true, dynamic_shadows_supported: supported } : {} }));
+    render(<MapFxProvider><Harness /></MapFxProvider>);
+    fireEvent.click(screen.getByRole("button", { name: "open" }));
+    await screen.findByText("MapFX 工坊资源包已安装");
+    const launch = screen.getByTestId("demo-play-advanced-option");
+    expect(screen.queryByRole("switch", { name: "动态投影" })).toBeNull();
+    fireEvent.change(screen.getByRole("combobox", { name: "环境光照" }), { target: { value: "night_storm" } });
+    const toggle = screen.getByRole("switch", { name: "动态投影" });
+    expect(toggle.checked).toBe(false);
+    fireEvent.click(toggle);
+    expect(toggle.checked).toBe(true);
+    expect(launch.disabled).toBe(false);
+    supported = false;
+    fireEvent.focus(window);
+    await screen.findByText(/不支持动态投影/);
+    expect(launch.disabled).toBe(true);
+    expect(toggle.disabled).toBe(false);
+    fireEvent.click(toggle);
+    fireEvent.click(launch);
+    await waitFor(() => expect(playDemoInCs2).toHaveBeenCalledOnce());
+    expect(playDemoInCs2.mock.calls[0][0].advancedPlayback.weather_effect_id).toBe("fx2.night_storm.dry.000");
+  });
+
+  it.each([
+    ["maps/DE_NUKE.vpk", "night_storm", "soaked", "waxed_reflection"],
+    ["de_dust2", "rain", "wet", "default"],
+    ["de_train", "day", "dry", "default"],
+  ])("prefills the map profile or inherited scene for %s and keeps edits temporary", async (map, light, ground, finish) => {
+    const overrides = {
+      de_nuke: { recording_map_material: "waxed_reflection", recording_weather_effect: "fx2.night_storm.soaked.100.dyn" },
+      de_train: { recording_map_material: "default", recording_weather_effect: "default" },
+    };
+    getDemoPlaybackPreflight.mockResolvedValue({ cs2_path_configured: true, map_name: map,
+      recording_map_overrides: overrides, recording_weather_effect: "fx2.rain.wet.100" });
+    API.get.mockImplementation(async url => ({ data: url === "config/mapfx"
+      ? { status: "ready", scene_layers: true, soaked_supported: true, dynamic_shadows_supported: true } : {} }));
+    playDemoInCs2.mockResolvedValue({ ok: true });
+    render(<MapFxProvider><Harness /></MapFxProvider>);
+    fireEvent.click(screen.getByRole("button", { name: "open" }));
+    await screen.findByText("MapFX 工坊资源包已安装");
+    expect(getDemoPlaybackPreflight).toHaveBeenCalledWith({ id: 7, path: null });
+    const lighting = screen.getByRole("combobox", { name: "环境光照" });
+    expect(lighting.value).toBe(light);
+    expect(lighting.disabled).toBe(map === "de_train");
+    expect(screen.getByRole("combobox", { name: "场景表面" }).value).toBe(ground);
+    expect(screen.getByRole("combobox", { name: "地面反光" }).value).toBe(finish);
+    if (light === "night_storm") {
+      const toggle = screen.getByRole("switch", { name: "动态投影" });
+      expect(toggle.checked).toBe(true);
+      fireEvent.click(toggle);
+    }
+    fireEvent.click(screen.getByTestId("demo-play-advanced-option"));
+    await waitFor(() => expect(playDemoInCs2).toHaveBeenCalledOnce());
+    expect(playDemoInCs2.mock.calls[0][0].advancedPlayback.weather_effect_id).toBe(
+      light === "day" ? "default" : "fx2." + light + "." + ground + ".100");
+    expect(overrides.de_nuke.recording_weather_effect).toBe("fx2.night_storm.soaked.100.dyn");
+  });
+
+  it("blocks incompatible inherited playback effects until the user chooses original", async () => {
+    getDemoPlaybackPreflight.mockResolvedValue({ cs2_path_configured: true, map_name: "de_train",
+      recording_map_overrides: { de_nuke: { recording_map_material: "default", recording_weather_effect: "default" } },
+      recording_map_material: "waxed_reflection", recording_weather_effect: "fx2.rain.dry.000" });
+    API.get.mockImplementation(async url => ({ data: url === "config/mapfx"
+      ? { status: "ready", scene_layers: true } : {} }));
+    playDemoInCs2.mockResolvedValue({ ok: true });
+    render(<MapFxProvider><Harness /></MapFxProvider>);
+    fireEvent.click(screen.getByRole("button", { name: "open" }));
+    await screen.findByText("MapFX 工坊资源包已安装");
+    expect(screen.getByText(/de_train 暂不支持/)).toBeTruthy();
+    const launch = screen.getByTestId("demo-play-advanced-option");
+    expect(launch.disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "恢复原版" }));
+    expect(launch.disabled).toBe(false);
+    fireEvent.click(launch);
+    await waitFor(() => expect(playDemoInCs2).toHaveBeenCalledOnce());
+    expect(playDemoInCs2.mock.calls[0][0].advancedPlayback).toMatchObject({
+      map_material_id: "default", weather_effect_id: "default",
+    });
+  });
+
 });

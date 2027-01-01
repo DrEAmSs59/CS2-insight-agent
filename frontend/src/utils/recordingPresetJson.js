@@ -1,3 +1,4 @@
+import { normalizeMapOverrides } from "./recordingMapOverrides.js";
 import { normalizeAnyHudLayout } from "./anyHudLayout.js";
 import { isRecordingSkyboxId } from "./recordingSkybox.js";
 import {
@@ -10,14 +11,14 @@ import {
   DEFAULT_RECORDING_WEATHER_EFFECT,
   isRecordingWeatherEffectId,
   normalizeRecordingWeatherEffectId,
-  RAIN_RECORDING_WEATHER_EFFECT,
+  migrateLegacyRainWeather,
 } from "./recordingWeatherEffect.js";
 import { isPovVoiceMode, normalizePovVoiceMode } from "./povVoiceMode.js";
 import { isInputHudPosition, normalizeInputHudPosition } from "./inputHudPlacement.js";
 import { limitRecordingPacing, MAX_RECORDING_MERGE_GAP_SECONDS } from "./recordingPacing.js";
 
 export const RECORDING_PRESET_FORMAT = "cs2-insight-recording-preset";
-export const RECORDING_PRESET_VERSION = 7;
+export const RECORDING_PRESET_VERSION = 9;
 export const RECORDING_PRESET_MAX_BYTES = 256 * 1024;
 
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -132,7 +133,7 @@ export function buildRecordingPresetFile(preset, exportedAt = new Date().toISOSt
 export function parseRecordingPresetFile(value, warmupDefaults) {
   if (!isObject(value)) invalid("root", "type");
   if (value.format !== RECORDING_PRESET_FORMAT) invalid("format", "format");
-  if (![1, 2, 3, 4, 5, 6, RECORDING_PRESET_VERSION].includes(value.version)) invalid("version", "version");
+  if (![1, 2, 3, 4, 5, 6, 7, 8, RECORDING_PRESET_VERSION].includes(value.version)) invalid("version", "version");
   if (!isObject(value.preset)) invalid("preset", "type");
 
   const p = value.preset;
@@ -155,6 +156,13 @@ export function parseRecordingPresetFile(value, warmupDefaults) {
       ? requireString(p.recording_weather_effect, "recording_weather_effect", 64)
       : DEFAULT_RECORDING_WEATHER_EFFECT,
   };
+  if (Object.hasOwn(p, "recording_map_overrides")) {
+    try {
+      result.recording_map_overrides = normalizeMapOverrides(p.recording_map_overrides, { strict: true });
+    } catch {
+      invalid("recording_map_overrides", "range");
+    }
+  }
   if (!isRecordingSkyboxId(result.recording_skybox)) {
     invalid("recording_skybox", "range");
   }
@@ -162,7 +170,7 @@ export function parseRecordingPresetFile(value, warmupDefaults) {
     === RAIN_PUDDLES_MAP_MATERIAL;
   if (legacyRainMaterial) {
     result.recording_map_material = DEFAULT_RECORDING_MAP_MATERIAL;
-    result.recording_weather_effect = RAIN_RECORDING_WEATHER_EFFECT;
+    result.recording_weather_effect = migrateLegacyRainWeather(result.recording_weather_effect);
   }
   if (!isRecordingMapMaterialId(result.recording_map_material)) {
     invalid("recording_map_material", "range");

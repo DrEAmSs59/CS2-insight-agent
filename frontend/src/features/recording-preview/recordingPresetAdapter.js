@@ -15,6 +15,7 @@ export function exportPreviewPreset(recording) {
     experimental_pov_enabled: recording.povEnabled,
     recording_skybox: recording.skyboxId,
     recording_map_material: recording.mapMaterialId,
+    recording_map_overrides: recording.mapOverrides || {},
     recording_weather_effect: recording.weatherEffectId,
   };
   return buildRecordingPresetFile(parseRecordingPresetFile(buildRecordingPresetFile(preset), RECORD_WARMUP_DEFAULT_OPTIONS));
@@ -40,6 +41,7 @@ export function importPreviewPreset(file, current) {
     povEnabled: preset.experimental_pov_enabled,
     skyboxId: preset.recording_skybox,
     mapMaterialId: preset.recording_map_material,
+    mapOverrides: preset.recording_map_overrides || {},
     weatherEffectId: preset.recording_weather_effect,
   };
 }

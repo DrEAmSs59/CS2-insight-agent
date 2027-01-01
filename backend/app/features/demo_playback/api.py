@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 from ...api_errors import error_detail
 from ...databases import demo_db
 from ...demo_cache import ensure_row_cached
-from ...demo_paths import UPLOAD_DIR, resolve_working_demo_path
+from ...demo_paths import UPLOAD_DIR, resolve_demo_path, resolve_working_demo_path
 from ...demo_playback_service import (
     DemoPlaybackBusyError,
     DemoPlaybackCs2RunningError,
@@ -27,7 +27,8 @@ from ...map_material_vpk import (
     normalize_map_material_id,
 )
 from ...player_aliases import PlayerAliases, PlayerAliasError, player_alias_roster
-from ...pov_hud_manager import PovHudError
+from ...mapfx_scene import parse_scene
+from ...pov_hud_manager import PovHudError, _detect_chroma_demo_map_name
 from ...skybox_resources import list_skybox_resources
 from ...skybox_vpk import SkyboxVpkError, normalize_skybox_id
 from ...weather_effects import (
@@ -176,8 +177,33 @@ def launch_cs2_play_demo(
         ) from exc
 
 
+async def _preview_map_name(demo_id: int | None, path: str | None) -> str:
+    """Read the same Demo as playback, without creating a working copy for a dialog."""
+    try:
+        if demo_id is not None:
+            row = await demo_db.get_demo_by_id(demo_id)
+            if not row:
+                return ""
+        else:
+            row = await demo_db.get_demo_by_path(path) or await demo_db.get_demo_by_cached_path(path)
+        if row:
+            cached = row.get("cached_path")
+            source = Path(cached) if cached and Path(cached).is_file() else Path(row["path"])
+        else:
+            source = resolve_demo_path(path, upload_dir=UPLOAD_DIR)
+        if source.suffix.lower() != ".dem":
+            return ""
+        return await asyncio.to_thread(_detect_chroma_demo_map_name, source)
+    except (HTTPException, OSError, ValueError, PovHudError):
+        # A missing or unreadable Demo is handled by the normal launch path.
+        return ""
+
+
 @router.get("/api/demo/playback/preflight")
-async def demo_playback_preflight():
+async def demo_playback_preflight(
+    demo_id: Annotated[int | None, Query(gt=0)] = None,
+    path: Annotated[str | None, Query(max_length=32768)] = None,
+):
     cfg = ensure_cs2_path(load_config())
     result = await asyncio.to_thread(demo_playback_service.preflight, cfg)
     recording_map_material = str(
@@ -192,7 +218,15 @@ async def demo_playback_preflight():
     )
     if recording_map_material == RAIN_PUDDLES_MAP_MATERIAL_ID:
         recording_map_material = "default"
-        recording_weather_effect = RAIN_WEATHER_EFFECT_ID
+        scene = parse_scene(recording_weather_effect.strip().lower())
+        if not (scene and (scene.dynamic_shadows or scene.ground == "soaked" or scene.light == "sand")):
+            recording_weather_effect = RAIN_WEATHER_EFFECT_ID
+    if demo_id is not None or path:
+        result = {
+            **result,
+            "map_name": await _preview_map_name(demo_id, path),
+            "recording_map_overrides": getattr(cfg, "recording_map_overrides", {}) or {},
+        }
     return {
         **result,
         "recording_skybox": recording_skybox,

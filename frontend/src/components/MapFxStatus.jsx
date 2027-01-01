@@ -63,11 +63,30 @@ const problems = {
 
 const MapFxContext = createContext(null);
 
+function supportsDynamicShadows(state) {
+  return state?.status === "ready" && state.dynamic_shadows_supported === true;
+}
+
+function supportsSoaked(state) {
+  return state?.status === "ready" && state.soaked_supported === true;
+}
+
+function supportsSand(state) {
+  return state?.status === "ready" && state.sand_supported === true;
+}
+
 // App views share the provider. Standalone layout previews have no live pack state.
 export function useMapFxAccess() {
-  const status = useContext(MapFxContext)?.state.status;
+  const state = useContext(MapFxContext)?.state;
+  const status = state?.status;
   const locked = status != null && status !== "ready";
-  return { locked, showNotice: locked && status !== "checking" && !busy.has(status) };
+  return {
+    locked, showNotice: locked && status !== "checking" && !busy.has(status),
+    dynamicShadowsSupported: supportsDynamicShadows(state),
+    sandSupported: supportsSand(state),
+    soakedSupported: supportsSoaked(state),
+    soakedUnavailable: status === "ready" && !supportsSoaked(state),
+  };
 }
 
 export function useRecordingPackCheck() {
@@ -103,14 +122,21 @@ export function MapFxProvider({ children }) {
       (data.offline && data.manifest && data.manifest === outdatedManifest.current);
     return data.status === "ready" && stale ? { ...data, status: "update" } : data;
   }, []);
-  const checkRecording = useCallback(async signal => {
+  const checkRecording = useCallback(async (signal, scene) => {
     // Visual settings may not have mounted the scene panel yet.
     const result = refresh.current
       ? await refresh.current()
       : resolveStatus((await API.get("config/mapfx", {
         params: { check_updates: true }, signal, timeout: 15000,
       })).data);
-    return result?.status === "ready" ? null : (messages[result?.status] || messages.error);
+    // A mixed queue must see one consistent resource snapshot.
+    const checkScene = selected => {
+      if (result?.status !== "ready") return messages[result?.status] || messages.error;
+      if (selected.light === "sand" && !supportsSand(result)) return "record.scene.sandUnavailable";
+      if (selected.ground === "soaked" && !supportsSoaked(result)) return "record.scene.soakedUnavailable";
+      return selected.dynamicShadows && !supportsDynamicShadows(result) ? "record.scene.dynamicUnavailable" : null;
+    };
+    return Array.isArray(scene) ? scene.map(checkScene) : checkScene(scene);
   }, [resolveStatus]);
   const watch = useCallback(() => {
     setViews(n => n + 1);

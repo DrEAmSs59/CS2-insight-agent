@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { readScene } from "../../utils/recordingMapAppearance.js";
-import { REFERENCE_ASSETS } from "./sceneReferences.js";
+import { REFERENCE_ASSETS, sandPreviewHaze } from "./sceneReferences.js";
 
 // The two reference cameras have different foreground occlusion. Keep the
 // surface within the visible A-site paving and in the same projection as the sky.
@@ -8,25 +8,38 @@ const floors = {
   world: "polygon(19% 81%, 43% 66.8%, 69.5% 74%, 77% 100%, 17% 100%)",
   shoulder: "polygon(48% 67%, 59% 70%, 49% 89%, 62% 89%, 62% 100%, 40% 100%, 41% 84%, 48% 75%)",
 };
+// Reuse the sampled lighting for the facades and boxes. Avoid the sky and
+// the shoulder-camera player silhouette. Rain particles remain independent.
+const exteriors = {
+  world: "polygon(0 33%, 30% 44%, 29% 66%, 43% 61%, 53% 62%, 54% 38%, 68% 33%, 77% 9%, 91% 0, 100% 0, 100% 100%, 79% 100%, 70% 74%, 42% 67%, 20% 82%, 18% 100%, 0 100%)",
+  shoulder: "polygon(54.5% 38%, 68% 33%, 77% 9%, 91% 0, 100% 0, 100% 100%, 62% 100%, 62% 88%, 51% 88%, 53% 84%, 50% 84%, 61% 67%, 61% 61%, 54.5% 61%)",
+};
 export function SceneSurface({ recording, reference, worldStyle }) {
   const { light, ground } = readScene(recording.weatherEffectId);
   const finish = recording.mapMaterialId;
   const wax = finish?.startsWith("waxed_reflection");
   const strong = finish === "waxed_reflection_strong";
-  const desired = ground === "snow" ? "snow" : ground === "wet" ? "rain" : "default";
+  const soaked = ground === "soaked";
+  const desired = ground === "snow" ? "snow" : (ground === "wet" || soaked) ? "rain" : "default";
   const night = light === "night_storm";
+  const daylight = light === "day" || light === "sand";
   const layer = (id, filter, opacity = 1, mixBlendMode = "normal") =>
     <img className="camera-world" alt="" draggable="false"
       src={REFERENCE_ASSETS + id + "-" + reference.mode + ".webp"}
       style={{ ...worldStyle, clipPath: floors[reference.mode], filter, opacity, mixBlendMode }} />;
-  const brightness = night ? (ground === "snow" ? .78 : .58) : light === "day" ? 1 : 0.85;
+  const brightness = night ? (ground === "snow" ? .78 : .58) : daylight ? 1 : 0.85;
   return <>
-    {desired !== reference.appearance && !(wax && ground === "dry" && light === "day")
+    {soaked && recording.editingMap !== "de_ancient" && <img className="camera-world" alt="" draggable="false" src={reference.background}
+      style={{ ...worldStyle, clipPath: exteriors[reference.mode],
+        filter: night ? "brightness(.9) contrast(1.08)" : "brightness(.79) contrast(1.13) saturate(1.08)" }} />}
+    {desired !== reference.appearance && !(wax && ground === "dry" && daylight)
       && layer(desired, "brightness(" + brightness + ") saturate(.88)")}
-    {wax && (strong || light !== "day" || ground !== "dry")
+    {wax && (strong || !daylight || ground !== "dry")
       && layer("waxed_reflection", "contrast(1.3) brightness(" + (night ? .72 : 1) + ")",
         ground === "snow" ? (strong ? .43 : .19) : (strong ? .86 : .57),
-        ground === "snow" || (light === "day" && ground === "dry") ? "screen" : "normal")}
+        ground === "snow" || (daylight && ground === "dry") ? "screen" : "normal")}
+    {light === "sand" && <div aria-hidden className="camera-world camera-sand"
+      style={{ ...worldStyle, backgroundImage: sandPreviewHaze(recording.editingMap), opacity: .62 }} />}
   </>;
 }
 

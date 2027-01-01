@@ -1,5 +1,4 @@
 import { Fragment, useState } from "react";
-import { weatherEnvironment } from "../utils/recordingMapAppearance.js";
 import MapFxStatus from "./MapFxStatus.jsx";
 import { AlertTriangle, CheckCircle2, XCircle } from "lucide-react";
 import {
@@ -8,7 +7,6 @@ import {
 import RecordingSkyboxControl from "./RecordingSkyboxControl.jsx";
 import { normalizePovVoiceMode, POV_VOICE_MODES } from "../utils/povVoiceMode.js";
 import { INPUT_HUD_PLACEMENTS, inputHudStateFromPlacement } from "../utils/inputHudPlacement.js";
-import MapAppearanceControls from "./MapAppearanceControls.jsx";
 
 /** Pro's row presentation, restricted to existing Free controls. */
 export default function ExperimentalPovRows({
@@ -25,12 +23,8 @@ export default function ExperimentalPovRows({
   onInputHudDisplayModeChange,
   onInputHudPositionChange,
   canChangeMapAppearance,
-  selectedMapMaterial,
-  selectedWeatherEffect,
-  waxedSelected,
-  rainSelected,
-  onRecordingMapMaterialChange,
-  onRecordingWeatherEffectChange,
+  mapEditor,
+  environment,
   recordingSkybox,
   skyboxResources,
   skyboxResourcesError,
@@ -182,17 +176,10 @@ export default function ExperimentalPovRows({
           className={sceneOnly ? "mapfx-settings-row mapfx-settings-visual" : "mapfx-settings-row"}
           stacked
           label={t("record.scene.title")}
-          description={t("record.scene.hint")}
+          description={environment === "sand" ? undefined : t("record.scene.hint")}
           aside={visible && <MapFxStatus />}
         >
-          <MapAppearanceControls visual={sceneOnly}
-            material={selectedMapMaterial}
-            weather={selectedWeatherEffect}
-            onMaterialChange={onRecordingMapMaterialChange}
-            onWeatherChange={onRecordingWeatherEffectChange}
-            skybox={recordingSkybox} onSkyboxChange={onRecordingSkyboxChange}
-            disabled={checkboxDisabled}
-          />
+          {mapEditor}
         </SettingsRow>
       ) : null}
 
@@ -203,9 +190,7 @@ export default function ExperimentalPovRows({
           resourcesError={skyboxResourcesError}
           onRecordingSkyboxChange={onRecordingSkyboxChange}
           checkboxDisabled={checkboxDisabled}
-          rainSelected={rainSelected}
-          snowSelected={weatherEnvironment(selectedWeatherEffect) === "snow"}
-          nightStormSelected={weatherEnvironment(selectedWeatherEffect) === "night_storm"}
+          environment={environment}
         />
       ) : null}
       </>}

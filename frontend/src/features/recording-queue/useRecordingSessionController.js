@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { hasMapEffects } from "../../utils/recordingMapQueue.js";
+import { recordingMapSettings } from "../../utils/recordingSessionSettings.js";
 import API from "../../api/api";
 import { useRecordingQueue } from "../../stores/recordingQueueStore";
 import { messageFromApiCode } from "../../utils/apiErrorMessages";
@@ -46,6 +48,11 @@ export function useRecordingSessionController({
   });
   const [recordWarmupOpen, setRecordWarmupOpen] = useState(false);
   const [recordingAliasDemos, setRecordingAliasDemos] = useState([]);
+  const recordingSceneRequests = useMemo(() => {
+    if (!recordWarmupOpen) return [];
+    return buildRecordingQueueRequestsFromQueue(queue, useRecordingQueue.getState().globalPacing,
+      uploadedDemos, parsedMatches, demoLibraryItems);
+  }, [recordWarmupOpen, queue, uploadedDemos, parsedMatches, demoLibraryItems]);
   const [warmupIntent, setWarmupIntent] = useState(null);
   const [configBackupStatus, setConfigBackupStatus] = useState(null);
   const [configBackupLoading, setConfigBackupLoading] = useState(false);
@@ -119,7 +126,8 @@ export function useRecordingSessionController({
     setProgressText("");
   }, [configBackupStatus, obsConfig, queue, uploadedDemos, parsedMatches, demoLibraryItems, setProgressText, setQueueDrawerOpen, t]);
 
-  const handleWarmupConfirm = useCallback(async (warmupPayload) => {
+  const handleWarmupConfirm = useCallback(async (warmupPayload, scenePlan) => {
+    const reviewedScenes = new Map(scenePlan?.items.map(item => [item.request_id, item]));
     const intent = warmupIntent;
     const { warmupForApi, session } = splitRecordWarmupConfirmPayload(warmupPayload);
     setRecordWarmupOpen(false);
@@ -140,7 +148,7 @@ export function useRecordingSessionController({
 
     let openResultsAfterRecording = false;
     try {
-      let requests = buildRecordingQueueRequestsFromQueue(
+      let requests = scenePlan?.requests ?? buildRecordingQueueRequestsFromQueue(
         queue,
         useRecordingQueue.getState().globalPacing,
         uploadedDemos,
@@ -171,8 +179,7 @@ export function useRecordingSessionController({
         cs2_extra_launch_args: session.cs2_extra_launch_args,
         record_inject_console_lines: session.record_inject_console_lines,
         skybox: { id: session.recording_skybox },
-        map_material: { id: session.recording_map_material },
-        weather: { id: session.recording_weather_effect },
+        ...recordingMapSettings(session),
         pov_hud: povHud,
       };
       if (!recordingAbortRequestedRef.current) {
@@ -192,6 +199,7 @@ export function useRecordingSessionController({
         ...result,
         _queueItem: requestQueueItems[result?.request_id] ?? null,
         _index: index,
+        _scene: reviewedScenes.get(result?.request_id),
       }));
       if (results.length > 0 && results.every((result) => result?.success)) clearQueue();
       setRecordingResults(annotatedResults);
@@ -210,6 +218,7 @@ export function useRecordingSessionController({
           || session.recording_skybox !== "default"
           || session.recording_map_material !== "default"
           || session.recording_weather_effect !== "default"
+          || Object.values(session.recording_map_overrides || {}).some(hasMapEffects)
           || povHud.voice_mode !== "mute" || povHud.input_hud_enabled;
         const backupStatus = await refreshConfigBackupStatus();
         let povStatus = null;
@@ -380,6 +389,7 @@ export function useRecordingSessionController({
     recordingRecoveryPrompt,
     recordWarmupOpen,
     recordingAliasDemos,
+    recordingSceneRequests,
     configBackupStatus,
     configBackupLoading,
     refreshConfigBackupStatus,

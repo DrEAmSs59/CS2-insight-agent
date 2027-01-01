@@ -748,3 +748,34 @@ def test_cleanup_does_not_follow_linked_pack(tmp_path, monkeypatch):
             link.rmdir()
         else:
             link.unlink()
+
+
+def test_subscription_preflight_checks_real_layer_status(tmp_path, monkeypatch):
+    from app import mapfx_sand
+    from app.recording import mapfx
+
+    monkeypatch.setattr(mapfx, "_local_pack", lambda _: {
+        "root": None, "subscription": object(), "scene_layers": True, "sand_supported": True,
+    })
+    monkeypatch.setattr(assets, "resource_root", lambda _: tmp_path)
+    profile = {"status": "candidate_requires_in_game_gate", "loose_outer_replacements": []}
+    monkeypatch.setattr(mapfx_sand, "sand_profile", lambda root, name: {"maps": {name: profile}})
+    batch = mapfx.MapFxBatch("", mapfx.SceneSelection("fx2.sand.dry.000"), {})
+    assert batch.inspect("de_dust2")["reason_code"] == "unconfirmed_scene"
+
+
+@pytest.mark.parametrize("desktop", [True, False])
+def test_steamcmd_needs_space_for_both_copies_only_on_fallback(tmp_path, monkeypatch, desktop):
+    monkeypatch.setattr(dl.shutil, "disk_usage", lambda _: SimpleNamespace(free=2 * 1024**3 - 1))
+    monkeypatch.setattr(dl, "remote_version", lambda **_: pytest.fail("not enough space for SteamCMD"))
+    monkeypatch.setattr(dl, "_desktop_download", lambda *_: (tmp_path, "41") if desktop else None)
+    installed = []
+    monkeypatch.setattr(assets, "install", lambda path, version, *_a, **_k: installed.append(version))
+    if desktop:
+        dl.run_install(lambda *_: None)
+        assert installed == ["41"]
+    else:
+        with pytest.raises(OSError) as error:
+            dl.run_install(lambda *_: None)
+        assert error.value.errno == 28
+        assert installed == []

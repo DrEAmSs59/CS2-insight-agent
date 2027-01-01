@@ -650,6 +650,9 @@ def run_install(progress, cs2_path: str = "", locale: str = "en"):
         logger.info("MapFX installed from Steam client, manifest %s", version)
         return
     progress("preparing")
+    # SteamCMD stores the Workshop volumes alongside the expanded pack.
+    if shutil.disk_usage(store).free < 2 * 1024**3:
+        raise OSError(28, "Not enough space for MapFX download and extraction")
     expected = remote_version(force=True)
     with tempfile.TemporaryDirectory(dir=store, prefix="steam-", ignore_cleanup_errors=True) as temp:
         client = Path(temp)
@@ -735,8 +738,25 @@ def status(cs2_path: str, *, check_updates=False):
         return {"status": local}
     version = active[1] if active else subscription.version
     latest = remote_version()
-    layered = (all((active[0] / key).is_file() for key in workshop.scene_members())
-               if active else workshop.supports_scene_layers(subscription))
-    return {"scene_layers": layered, "status": "update" if latest and latest != version else "ready",
+    return {**scene_capabilities(active, subscription),
+            "status": "update" if latest and latest != version else "ready",
             "source": "cache" if active else "steam", "manifest": version,
             "offline": latest is None}
+
+
+def scene_capabilities(active, subscription):
+    """Only inspect the selected local copy; queue checks never contact Steam."""
+    layered = (all((active[0] / key).is_file() for key in workshop.scene_members())
+               if active else workshop.supports_scene_layers(subscription))
+    capabilities = {}
+    if layered:
+        capabilities["dynamic_shadows_supported"] = (
+            workshop.has_shadow_assets(active[0]) if active else workshop.supports_dynamic_shadows(subscription)
+        )
+        capabilities["soaked_supported"] = (
+            workshop.has_soaked_assets(active[0]) if active else workshop.supports_soaked(subscription)
+        )
+        capabilities["sand_supported"] = (
+            workshop.has_sand_assets(active[0]) if active else workshop.supports_sand(subscription)
+        )
+    return {"scene_layers": layered, **capabilities}

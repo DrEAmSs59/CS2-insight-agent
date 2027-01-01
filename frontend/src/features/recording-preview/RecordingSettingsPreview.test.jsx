@@ -3,6 +3,8 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import RecordingSettingsPreview from './RecordingSettingsPreview.jsx';
 import { STORAGE_KEY } from './previewModel.js';
+import { MapFxProvider } from '../../components/MapFxStatus.jsx';
+import API from '../../api/api.js';
 import { useLocaleStore } from '../../i18n/localeStore.js';
 vi.mock('./cameraRenderer.js', () => ({ createCameraRenderer: () => ({ update() {}, resize() {}, dispose() {} }) }));
 vi.mock('../../api/api.js', () => ({ default: { get: vi.fn(() => new Promise(() => {})), post: vi.fn() } }));
@@ -121,6 +123,40 @@ describe('recording preview interactions', () => {
     expect(document.querySelector('[data-hud="input"]')).toBeTruthy();
   });
 
+  it('previews the selected map, restores global editing and keeps saved overrides', async () => {
+    API.get.mockResolvedValue({ data: { status: 'ready', scene_layers: true, sand_supported: true } });
+    const view = render(<MapFxProvider><RecordingSettingsPreview /></MapFxProvider>);
+    click('tab', '场景效果（实验性）');
+    await screen.findByText('MapFX 工坊资源包已安装');
+    const haze = () => document.querySelector('.camera-sand')?.style.backgroundImage;
+    click('button', 'Nuke');
+    click('button', '扬沙');
+    const nuke = haze();
+    expect(nuke).toBeTruthy();
+    click('button', '全局设置');
+    expect(haze()).toBeUndefined();
+    click('button', '扬沙');
+    expect(haze()).not.toBe(nuke);
+    click('button', 'Cache');
+    expect(haze()).toBe(nuke);
+    click('button', 'Ancient');
+    expect(haze()).not.toBe(nuke);
+    click('button', '全局设置');
+    click('button', '原版');
+    click('button', '保存设置');
+    view.unmount();
+    render(<MapFxProvider><RecordingSettingsPreview /></MapFxProvider>);
+    click('tab', '场景效果（实验性）');
+    await screen.findByText('MapFX 工坊资源包已安装');
+    expect(haze()).toBeUndefined();
+    click('button', 'Cache');
+    expect(haze()).toBeUndefined();
+    click('button', 'Nuke');
+    expect(haze()).toBe(nuke);
+    click('button', '跟随全局设置');
+    expect(haze()).toBeUndefined();
+    API.get.mockImplementation(() => new Promise(() => {}));
+  });
   it.each([true, false])('localizes OBS and AnyHUD without resetting the layout (POV %s)', async povEnabled => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ version: 2, recording: { povEnabled }, layout: {} }));
     const assertEnglish = () => {

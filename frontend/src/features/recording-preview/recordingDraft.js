@@ -1,5 +1,6 @@
 import { RECORD_WARMUP_DEFAULT_OPTIONS, RECORD_WARMUP_DEFAULT_OBS_TRANSITION } from '../../components/recordingQueue/recordingWarmupDefaults.js';
 import { weatherEnvironment } from '../../utils/recordingMapAppearance.js';
+import { normalizeMapOverrides } from '../../utils/recordingMapOverrides.js';
 import { PREVIEW_PLAYER_NAMES } from './previewPlayers.js';
 
 export function createRecordingDraft() {
@@ -10,6 +11,7 @@ export function createRecordingDraft() {
     presetPacing: {},
     povEnabled: true,
     skyboxId: 'default', mapMaterialId: 'default', weatherEffectId: 'default',
+    mapOverrides: {},
     transition: { ...RECORD_WARMUP_DEFAULT_OBS_TRANSITION },
     launchArgs: '', consoleLines: '',
     aliases: { enabled: false, drafts: {} },
@@ -24,6 +26,7 @@ function typedCopy(defaults, saved) {
 }
 export function normalizeRecordingDraft(raw) {
   const draft = typedCopy(createRecordingDraft(), raw);
+  draft.mapOverrides = normalizeMapOverrides(raw?.mapOverrides);
   draft.cameraPreview.viewmodelFov = Math.min(68, Math.max(60, draft.cameraPreview.viewmodelFov));
   // Preserve imported pacing even though this preview does not edit the recording timeline.
   draft.presetPacing = raw?.presetPacing && typeof raw.presetPacing === 'object' && !Array.isArray(raw.presetPacing)

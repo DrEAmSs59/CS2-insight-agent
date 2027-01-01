@@ -10,6 +10,7 @@ import { warmupUiOptsToPersisted, validateWarmupResolution } from "../utils/warm
 import { useT } from "../i18n/useT.js";
 import { normalizeRecordingSkyboxId } from "../utils/recordingSkybox.js";
 import { normalizeRecordingMapMaterialId } from "../utils/recordingMapMaterial.js";
+import { normalizeMapOverrides } from "../utils/recordingMapOverrides.js";
 import { DEFAULT_RECORDING_WEATHER_EFFECT, normalizeRecordingWeatherEffectId } from "../utils/recordingWeatherEffect.js";
 import { normalizePovVoiceMode } from "../utils/povVoiceMode.js";
 import { buildRecordingPresetFile, parseRecordingPresetFile, RECORDING_PRESET_MAX_BYTES } from "../utils/recordingPresetJson";
@@ -49,6 +50,7 @@ export default function CommonParamsModal({
   recordingSkybox = "default",
   recordingMapMaterial = "default",
   recordingWeatherEffect = DEFAULT_RECORDING_WEATHER_EFFECT,
+  recordingMapOverrides,
   cs2ExtraLaunchArgs = "",
   recordInjectConsoleLines = "",
   obsTransitionEnabled: initObsTransitionEnabled = false,
@@ -86,6 +88,7 @@ export default function CommonParamsModal({
   const [povEnabled, setPovEnabled] = useState(() => !!experimentalPovEnabled);
   const [skyboxId, setSkyboxId] = useState(() => normalizeRecordingSkyboxId(recordingSkybox));
   const [mapMaterialId, setMapMaterialId] = useState(() => normalizeRecordingMapMaterialId(recordingMapMaterial));
+  const [mapOverrides, setMapOverrides] = useState(() => normalizeMapOverrides(recordingMapOverrides));
   const [weatherEffectId, setWeatherEffectId] = useState(() => normalizeRecordingWeatherEffectId(recordingWeatherEffect));
   const [localCs2ExtraLaunchArgs, setLocalCs2ExtraLaunchArgs] = useState(cs2ExtraLaunchArgs);
   const [localRecordInjectLines, setLocalRecordInjectLines] = useState(recordInjectConsoleLines);
@@ -130,13 +133,14 @@ export default function CommonParamsModal({
     setSkyboxId(normalizeRecordingSkyboxId(recordingSkybox));
     setMapMaterialId(normalizeRecordingMapMaterialId(recordingMapMaterial));
     setWeatherEffectId(normalizeRecordingWeatherEffectId(recordingWeatherEffect));
+    setMapOverrides(normalizeMapOverrides(recordingMapOverrides));
     setLocalCs2ExtraLaunchArgs(cs2ExtraLaunchArgs);
     setLocalRecordInjectLines(recordInjectConsoleLines);
     setWarmupResolutionError("");
     setSaveError("");
     setShareMessage(null);
     setBaselineVersion(v => v + 1);
-  }, [configRefreshKey, open, isPage, configReady, savedWarmupDefaults, initObsTransitionEnabled, initObsTransitionName, initObsTransitionDurationMs, experimentalPovEnabled, recordingSkybox, recordingMapMaterial, recordingWeatherEffect, cs2ExtraLaunchArgs, recordInjectConsoleLines]);
+  }, [configRefreshKey, open, isPage, configReady, savedWarmupDefaults, initObsTransitionEnabled, initObsTransitionName, initObsTransitionDurationMs, experimentalPovEnabled, recordingSkybox, recordingMapMaterial, recordingWeatherEffect, recordingMapOverrides, cs2ExtraLaunchArgs, recordInjectConsoleLines]);
   const patchWarmup = useCallback(patch => {
     setWarmupOpts(prev => ({
       ...prev,
@@ -154,8 +158,9 @@ export default function CommonParamsModal({
     experimental_pov_enabled: povEnabled,
     recording_skybox: skyboxId,
     recording_map_material: mapMaterialId,
+    recording_map_overrides: mapOverrides,
     recording_weather_effect: weatherEffectId
-  }), [presetPacing, warmupOpts, localCs2ExtraLaunchArgs, localRecordInjectLines, obsTransEnabled, obsTransName, obsTransDurationMs, povEnabled, skyboxId, mapMaterialId, weatherEffectId]);
+  }), [presetPacing, warmupOpts, localCs2ExtraLaunchArgs, localRecordInjectLines, obsTransEnabled, obsTransName, obsTransDurationMs, povEnabled, skyboxId, mapMaterialId, weatherEffectId, mapOverrides]);
 
   // Snapshot the hydrated values once React has applied them, so later edits
   // can be counted as unsaved changes and discarded back to this point.
@@ -196,6 +201,7 @@ export default function CommonParamsModal({
       experimental_pov_enabled: povEnabled,
       recording_skybox: skyboxId,
       recording_map_material: mapMaterialId,
+      recording_map_overrides: mapOverrides,
       recording_weather_effect: weatherEffectId
     });
     } catch (error) { result = { ok: false, error: error?.message || String(error) }; }
@@ -206,7 +212,7 @@ export default function CommonParamsModal({
       setTimeout(() => setSaveState("idle"), 2000);
     }
     return result?.ok === true;
-  }, [t, configReady, batchRecording, false, currentPreset, onSaveAllCommonParams, saveState, warmupOpts, presetPacing, localCs2ExtraLaunchArgs, localRecordInjectLines, obsTransEnabled, obsTransName, obsTransDurationMs, povEnabled, skyboxId, mapMaterialId, weatherEffectId]);
+  }, [t, configReady, batchRecording, false, currentPreset, onSaveAllCommonParams, saveState, warmupOpts, presetPacing, localCs2ExtraLaunchArgs, localRecordInjectLines, obsTransEnabled, obsTransName, obsTransDurationMs, povEnabled, skyboxId, mapMaterialId, weatherEffectId, mapOverrides]);
   const saveDisabled = !configReady || saveState === "saving" || batchRecording;
   const applyPreset = useCallback((preset, nextWarmupOpts) => {
     hydratePresetPacing(preset.recording_global_pacing);
@@ -220,6 +226,7 @@ export default function CommonParamsModal({
     setSkyboxId(preset.recording_skybox);
     setMapMaterialId(preset.recording_map_material);
     setWeatherEffectId(preset.recording_weather_effect);
+    setMapOverrides(normalizeMapOverrides(preset.recording_map_overrides));
     setWarmupResolutionError("");
     setSaveError("");
     setSaveState("idle");
@@ -427,7 +434,7 @@ export default function CommonParamsModal({
       </SettingsGroup>
 
       </div>
-      <RecordingSettingsView onSaveAnyHud={handleSaveAll} anyHudSaveDisabled={saveDisabled || !onSaveAllCommonParams} visible={open || isPage || isEmbedded} batchRecording={batchRecording} saveDisabled={saveDisabled} warmupOpts={warmupOpts} patchWarmup={patchWarmup} warmupResolutionError={warmupResolutionError} povEnabled={povEnabled} setPovEnabled={setPovEnabled} skyboxId={skyboxId} setSkyboxId={setSkyboxId} mapMaterialId={mapMaterialId} setMapMaterialId={setMapMaterialId} weatherEffectId={weatherEffectId} setWeatherEffectId={setWeatherEffectId} obsTransEnabled={obsTransEnabled} setObsTransEnabled={setObsTransEnabled} obsTransName={obsTransName} setObsTransName={setObsTransName} obsTransDurationMs={obsTransDurationMs} setObsTransDurationMs={setObsTransDurationMs} localCs2ExtraLaunchArgs={localCs2ExtraLaunchArgs} setLocalCs2ExtraLaunchArgs={setLocalCs2ExtraLaunchArgs} localRecordInjectLines={localRecordInjectLines} setLocalRecordInjectLines={setLocalRecordInjectLines} />
+      <RecordingSettingsView onSaveAnyHud={handleSaveAll} anyHudSaveDisabled={saveDisabled || !onSaveAllCommonParams} visible={open || isPage || isEmbedded} batchRecording={batchRecording} saveDisabled={saveDisabled} warmupOpts={warmupOpts} patchWarmup={patchWarmup} warmupResolutionError={warmupResolutionError} povEnabled={povEnabled} setPovEnabled={setPovEnabled} skyboxId={skyboxId} setSkyboxId={setSkyboxId} mapOverrides={mapOverrides} setMapOverrides={setMapOverrides} mapMaterialId={mapMaterialId} setMapMaterialId={setMapMaterialId} weatherEffectId={weatherEffectId} setWeatherEffectId={setWeatherEffectId} obsTransEnabled={obsTransEnabled} setObsTransEnabled={setObsTransEnabled} obsTransName={obsTransName} setObsTransName={setObsTransName} obsTransDurationMs={obsTransDurationMs} setObsTransDurationMs={setObsTransDurationMs} localCs2ExtraLaunchArgs={localCs2ExtraLaunchArgs} setLocalCs2ExtraLaunchArgs={setLocalCs2ExtraLaunchArgs} localRecordInjectLines={localRecordInjectLines} setLocalRecordInjectLines={setLocalRecordInjectLines} />
     </div>;
   if (isEmbedded) return content;
   if (isPage) {

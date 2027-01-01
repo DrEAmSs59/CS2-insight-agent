@@ -25,7 +25,7 @@ from .demo_compat_service import ensure_demo_compatible
 from .demo_baseline_compat import repair_recording_baseline
 from .snow_demo_footsteps import apply_snow_demo_footsteps
 from .map_material_vpk import DEFAULT_MAP_MATERIAL_ID
-from .weather_effects import visual_layer_console_commands
+from .weather_effects import shadow_launch_args, visual_layer_console_commands
 from .pov_constants import POV_CORE_FORCED_COMMANDS, pov_tail_commands
 from .pov_hud_manager import (
     PovHudError,
@@ -455,6 +455,8 @@ class DemoPlaybackService:
                     "-console",
                     *_DEMO_PLAYBACK_FORCED_ARGS,
                 ]
+                if options.enabled:
+                    argv.extend(shadow_launch_args(options.weather_effect_id))
                 if copied_cfg is not None:
                     argv.extend(["+exec", stem])
                 else:

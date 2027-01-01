@@ -27,6 +27,38 @@ describe("recording queue player aliases", () => {
     }));
   });
 
+  it("sends the reviewed request order and map overrides, and reports only this run's fallback", async () => {
+    const queue = ["a", "b", "c"].map(id => ({ id }));
+    const options = {
+      t: key => key, setProgressText: vi.fn(), setQueueDrawerOpen: vi.fn(),
+      queue, clearQueue: vi.fn(), obsConfig: {}, uploadedDemos: [], parsedMatches: {}, demoLibraryItems: [],
+    };
+    const { result } = renderHook(() => useRecordingSessionController(options));
+    await act(async () => { await result.current.openBatchWarmup(); });
+    const requests = result.current.recordingSceneRequests.map((req, i) => ({
+      ...req, request_id: "checked-" + i, demo: { ...req.demo, map_name: i === 1 ? "de_train" : "de_dust2" },
+    }));
+    const original = { recording_weather_effect: "default", recording_map_material: "default" };
+    const items = requests.map((req, i) => ({
+      ...original, request_id: req.request_id, map_name: req.demo.map_name, fallback: i === 1,
+      recording_weather_effect: i === 1 ? "default" : "fx2.sand.dry.000",
+    }));
+    API.post.mockImplementation(async (url) => ({
+      data: url === "/obs/config-check" ? { connected: true }
+        : requests.map(req => ({ request_id: req.request_id, success: true })),
+    }));
+    await act(async () => {
+      await result.current.handleWarmupConfirm({
+        recording_weather_effect: "fx2.sand.dry.000", recording_map_overrides: { de_train: original },
+      }, { requests, items });
+    });
+    const body = API.post.mock.calls.find(([url]) => url === "recording/queue")[1];
+    expect(body.requests.map(r => r.request_id)).toEqual(requests.map(r => r.request_id));
+    expect(body.map_overrides).toEqual({ de_train: original });
+    expect(body.warmup).not.toHaveProperty("recording_map_overrides");
+    expect(result.current.recordingResults.map(row => row._scene)).toEqual(items);
+  });
+
   it.each([
     { recording_skybox: "cartoon3" },
     { recording_map_material: "waxed_reflection" },

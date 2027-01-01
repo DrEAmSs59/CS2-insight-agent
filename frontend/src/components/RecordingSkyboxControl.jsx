@@ -1,3 +1,4 @@
+import { sceneSkyboxLabels } from "../utils/recordingMapAppearance.js";
 import { useMapFxSkybox } from "./MapFxStatus.jsx";
 import { useMemo } from "react";
 import { useT } from "../i18n/useT.js";
@@ -18,12 +19,13 @@ export default function RecordingSkyboxControl({
   recordingSkybox = "default",
   onRecordingSkyboxChange,
   checkboxDisabled = false,
-  rainSelected = false, snowSelected = false, nightStormSelected = false,
+  environment,
   showPreview = true,
   resources = [],
   resourcesError = "",
 }) {
   const t = useT();
+  const { defaultKey, hintKey } = sceneSkyboxLabels(environment);
   const mapFxSkybox = useMapFxSkybox(onRecordingSkyboxChange);
   const catalogBuiltinSkyboxOptions = useMemo(
     () => sortBuiltinRecordingSkyboxes(
@@ -55,7 +57,7 @@ export default function RecordingSkyboxControl({
     <SettingsRow
       testId="experimental-skybox-card"
       label={t("record.skyboxTitle")}
-      description={t(nightStormSelected ? "record.skyboxNightStormSelectable" : snowSelected ? "record.skyboxSnowSelectable" : rainSelected ? "record.skyboxRainSelectable" : "settings.presetSkyboxDesc")}
+      description={t(hintKey ?? "settings.presetSkyboxDesc")}
       tooltip={t("record.skyboxSubtitle")}
       footer={selectedSkyboxPreview || resourcesError || custom ? (
         <div className="space-y-2">
@@ -83,7 +85,7 @@ export default function RecordingSkyboxControl({
         onChange={mapFxSkybox.select}
       >
         <option value={DEFAULT_RECORDING_SKYBOX}>
-          {t(nightStormSelected ? "record.skyboxNightStormDefault" : snowSelected ? "record.skyboxSnowDefault" : rainSelected ? "record.skyboxRainDefault" : "record.skyboxDefault")}
+          {t(defaultKey)}
         </option>
         <optgroup label={t("record.skyboxSolidColorOptions")}>
           {solidColor.map((item) => (

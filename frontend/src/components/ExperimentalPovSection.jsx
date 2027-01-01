@@ -1,4 +1,7 @@
-import { weatherEnvironment } from "../utils/recordingMapAppearance.js";
+import RecordingMapScope from "./RecordingMapScope.jsx";
+import { sceneMapSupport } from "../utils/mapSceneSupport.js";
+import { resolveMapAppearance } from "../utils/recordingMapOverrides.js";
+import { weatherEnvironment, sceneSkyboxLabels } from "../utils/recordingMapAppearance.js";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import MapFxStatus, { useMapFxSkybox } from "./MapFxStatus.jsx";
 import API from "../api/api";
@@ -56,6 +59,10 @@ export default function ExperimentalPovSection({
   onRecordingMapMaterialChange,
   recordingWeatherEffect = DEFAULT_RECORDING_WEATHER_EFFECT,
   onRecordingWeatherEffectChange,
+  recordingMapOverrides = {},
+  onRecordingMapOverridesChange,
+  editingMap,
+  setEditingMap,
   contentAfterVoice = null,
   omitEyebrow = false,
   omitDisclaimer = false,
@@ -93,10 +100,37 @@ export default function ExperimentalPovSection({
     [skyboxResources],
   );
   const selectedSkyboxId = normalizeRecordingSkyboxId(recordingSkybox);
-  const selectedMapMaterial = normalizeRecordingMapMaterialId(recordingMapMaterial);
-  const selectedWeatherEffect = normalizeRecordingWeatherEffectId(recordingWeatherEffect);
+  const [localMap, setLocalMap] = useState("");
+  const map = onRecordingMapOverridesChange ? (editingMap ?? localMap) : "";
+  const appearance = resolveMapAppearance({
+    recording_map_material: normalizeRecordingMapMaterialId(recordingMapMaterial),
+    recording_weather_effect: normalizeRecordingWeatherEffectId(recordingWeatherEffect),
+    recording_map_overrides: recordingMapOverrides,
+  }, map);
+  const selectedMapMaterial = appearance.recording_map_material;
+  const selectedWeatherEffect = appearance.recording_weather_effect;
+  const updateMap = patch => {
+    const support = sceneMapSupport(map);
+    // Keep only supported layers when a reflection-only map inherits weather.
+    const next = { ...appearance, ...patch };
+    if (!support.weather) next.recording_weather_effect = "default";
+    if (!support.reflection) next.recording_map_material = "default";
+    onRecordingMapOverridesChange({ ...recordingMapOverrides, [map]: next });
+  };
+  const mapEditor = <div className="min-w-0 w-full">
+    {onRecordingMapOverridesChange && <RecordingMapScope map={map} onSelect={setEditingMap ?? setLocalMap}
+      overrides={recordingMapOverrides} onChange={onRecordingMapOverridesChange}
+      value={appearance} disabled={checkboxDisabled} />}
+    <MapAppearanceControls visual={sceneOnly} material={selectedMapMaterial} weather={selectedWeatherEffect}
+      map={map} disabled={checkboxDisabled}
+      onMaterialChange={map ? id => updateMap({ recording_map_material: id }) : onRecordingMapMaterialChange}
+      onWeatherChange={map ? id => updateMap({ recording_weather_effect: id }) : onRecordingWeatherEffectChange}
+      skybox={recordingSkybox} onSkyboxChange={map ? undefined : onRecordingSkyboxChange} />
+  </div>;
+  const environment = weatherEnvironment(selectedWeatherEffect);
+  const { defaultKey, hintKey } = sceneSkyboxLabels(environment);
   const inputHudSelection = inputHudPlacementFromState(inputHudEnabled, inputHudPosition);
-  const rainSelected = weatherEnvironment(selectedWeatherEffect) === "rain";
+  const rainSelected = environment === "rain";
   const waxedSelected = selectedMapMaterial !== DEFAULT_RECORDING_MAP_MATERIAL;
   const canChangeMapAppearance = Boolean(
     onRecordingMapMaterialChange || onRecordingWeatherEffectChange,
@@ -192,12 +226,8 @@ export default function ExperimentalPovSection({
         onInputHudDisplayModeChange={onInputHudDisplayModeChange}
         onInputHudPositionChange={onInputHudPositionChange}
         canChangeMapAppearance={canChangeMapAppearance}
-        selectedMapMaterial={selectedMapMaterial}
-        selectedWeatherEffect={selectedWeatherEffect}
-        waxedSelected={waxedSelected}
-        rainSelected={rainSelected}
-        onRecordingMapMaterialChange={onRecordingMapMaterialChange}
-        onRecordingWeatherEffectChange={onRecordingWeatherEffectChange}
+        mapEditor={mapEditor}
+        environment={environment}
         recordingSkybox={recordingSkybox}
         skyboxResources={skyboxResources}
         skyboxResourcesError={skyboxResourcesError}
@@ -408,14 +438,7 @@ export default function ExperimentalPovSection({
               {t("record.mapMaterialSubtitle")}
             </span>
             {visible && <MapFxStatus />}
-            <MapAppearanceControls
-              material={selectedMapMaterial}
-              weather={selectedWeatherEffect}
-              onMaterialChange={onRecordingMapMaterialChange}
-              onWeatherChange={onRecordingWeatherEffectChange}
-              skybox={recordingSkybox} onSkyboxChange={onRecordingSkyboxChange}
-              disabled={checkboxDisabled}
-            />
+            {mapEditor}
           </div>
           {waxedSelected ? (
             <>
@@ -450,7 +473,7 @@ export default function ExperimentalPovSection({
               {t("record.skyboxTitle")}
             </span>
             <span className="mt-1 block text-[10px] leading-relaxed text-cs2-text-muted">
-              {t(rainSelected ? "record.skyboxRainSelectable" : "record.skyboxSubtitle")}
+              {t(hintKey ?? "record.skyboxSubtitle")}
             </span>
             <select
               aria-label={t("record.skyboxSelectLabel")}
@@ -460,7 +483,7 @@ export default function ExperimentalPovSection({
               className="mt-2 w-full rounded border border-cs2-border bg-cs2-bg-input px-2 py-1.5 text-xs text-cs2-text-primary outline-none focus:border-cs2-accent/50 disabled:opacity-40"
             >
               <option value={DEFAULT_RECORDING_SKYBOX}>
-                {t(weatherEnvironment(selectedWeatherEffect) === "night_storm" ? "record.skyboxNightStormDefault" : weatherEnvironment(selectedWeatherEffect) === "snow" ? "record.skyboxSnowDefault" : rainSelected ? "record.skyboxRainDefault" : "record.skyboxDefault")}
+                {t(defaultKey)}
               </option>
               <optgroup label={t("record.skyboxSolidColorOptions")}>
                 {solidColorSkyboxOptions.map((item) => (

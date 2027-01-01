@@ -31,14 +31,23 @@ it("round trips every light, surface and particle setting and reads old IDs", ()
   expect(writeScene(readScene("rain"))).toBe("fx2.rain.wet.100");
   const levels = ["0", "1", "2"];
   for (const light of ["day", "rain", "snow", "night_storm"])
-    for (const ground of ["dry", "wet", "snow"])
+    for (const ground of ["dry", "wet", "soaked", "snow"])
       for (const rain of levels) for (const snow of levels) for (const bolt of levels) {
         const scene = { light, ground, rain, snow, bolt };
         const id = writeScene(scene);
         expect(isRecordingWeatherEffectId(id)).toBe(true);
         expect(readScene(id)).toEqual(scene);
+        const night = light === "night_storm";
+        const dynamic = id + ".dyn";
+        expect(isRecordingWeatherEffectId(dynamic)).toBe(night);
+        expect(writeScene({ ...scene, dynamicShadows: true })).toBe(night ? dynamic : id);
+        if (night) {
+          expect(readScene(dynamic)).toEqual({ ...scene, dynamicShadows: true });
+          expect(writeScene({ ...readScene(dynamic), dynamicShadows: false })).toBe(id);
+        }
       }
-  for (const id of ["fx2.day.dry.003", "fx2.day.dry.20", "fx2.other.snow.111", "../scene"])
+  for (const id of ["fx2.day.dry.003", "fx2.day.dry.20", "fx2.other.snow.111", "../scene",
+    "fx2.night_storm.dry.001.dyn.dyn", "fx2.night_storm.snow.123.dyn", "night_storm.dyn", "fx2.day.dry.000.dyn"])
     expect(isRecordingWeatherEffectId(id)).toBe(false);
 });
 

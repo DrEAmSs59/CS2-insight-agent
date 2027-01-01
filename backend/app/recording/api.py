@@ -22,20 +22,9 @@ from ..demo_paths import resolve_working_demo_path
 from ..databases import demo_db
 from ..runtime_session import runtime_session_dependency
 from ..skybox_vpk import DEFAULT_SKYBOX_ID, SkyboxVpkError, normalize_skybox_id
-from ..map_material_vpk import (
-    DEFAULT_MAP_MATERIAL_ID,
-    MapMaterialVpkError,
-    RAIN_PUDDLES_MAP_MATERIAL_ID,
-    normalize_map_material_id,
-)
+from .mapfx import MapFxBatch, MapOverrides, SceneConflict, SceneSelection, preview_items
 from ..player_aliases import PlayerAliasError
 from ..pov_constants import normalize_pov_voice_mode
-from ..weather_effects import (
-    DEFAULT_WEATHER_EFFECT_ID,
-    RAIN_WEATHER_EFFECT_ID,
-    WeatherEffectError,
-    normalize_weather_effect_id,
-)
 from .player_aliases import prepare_recording_aliases
 
 logger = logging.getLogger(__name__)
@@ -480,6 +469,7 @@ async def execute_recording(
 class QueueRecordingRequest(BaseModel):
     requests: list[RecordingRequestDTO] = Field(..., min_length=1, max_length=100)
     warmup: Optional[dict] = None
+    map_overrides: MapOverrides = Field(default_factory=dict)
 
     @field_validator("warmup")
     @classmethod
@@ -497,6 +487,23 @@ class QueueRecordingRequest(BaseModel):
     # 仅本次录制队列生效，不写入 cs2-insight.config.json
     cs2_extra_launch_args: Optional[str] = None
     record_inject_console_lines: Optional[str] = None
+
+
+@router.post("/mapfx/preflight")
+async def mapfx_preflight(req: QueueRecordingRequest) -> dict:
+    from ..env_utils import detect_cs2_path
+    # load_config() may repair or create the config. A preview must never do that.
+    try:
+        path = resolve_config_path()
+        cfg = AppConfig.model_validate_json(path.read_text(encoding="utf-8-sig")) if path.is_file() else AppConfig()
+    except (ValueError, OSError) as exc:
+        raise HTTPException(422, "无法读取场景设置，请检查本地配置。") from exc
+    try:
+        base = SceneSelection.from_request(req, cfg)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    batch = MapFxBatch(cfg.cs2_path or await asyncio.to_thread(detect_cs2_path) or "", base, req.map_overrides)
+    return {"items": await preview_items(req.requests, batch, demo_db)}
 
 
 @router.post("/queue", response_model=list[dict])
@@ -740,61 +747,23 @@ async def execute_recording_queue(
         )
         logger.info("[RecordingV3] skybox enabled: %s", recording_skybox_id)
 
-    saved_map_material_id = getattr(
-        cfg, "recording_map_material", DEFAULT_MAP_MATERIAL_ID
-    )
-    raw_map_material_id = (
-        req.map_material.get("id", saved_map_material_id)
-        if isinstance(req.map_material, dict)
-        else saved_map_material_id
-    )
     try:
-        recording_map_material_id = normalize_map_material_id(raw_map_material_id)
-    except MapMaterialVpkError as exc:
+        scene = SceneSelection.from_request(req, cfg)
+    except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
-
-    saved_weather_effect_id = getattr(
-        cfg, "recording_weather_effect", DEFAULT_WEATHER_EFFECT_ID
-    )
-    raw_weather_effect_id = (
-        req.weather.get("id", saved_weather_effect_id)
-        if isinstance(req.weather, dict)
-        else saved_weather_effect_id
-    )
-    try:
-        recording_weather_effect_id = normalize_weather_effect_id(
-            raw_weather_effect_id
-        )
-    except WeatherEffectError as exc:
-        raise HTTPException(422, str(exc)) from exc
-
-    # Compatibility for presets saved before rain became an independent
-    # weather category.
-    if recording_map_material_id == RAIN_PUDDLES_MAP_MATERIAL_ID:
-        if recording_weather_effect_id not in {
-            DEFAULT_WEATHER_EFFECT_ID,
-            RAIN_WEATHER_EFFECT_ID,
-        }:
-            raise HTTPException(422, "雨天不能与另一种天气效果同时启用。")
-        recording_map_material_id = DEFAULT_MAP_MATERIAL_ID
-        recording_weather_effect_id = RAIN_WEATHER_EFFECT_ID
-
-    if (
-        warmup_extras is not None
-        or recording_map_material_id != DEFAULT_MAP_MATERIAL_ID
-        or recording_weather_effect_id != DEFAULT_WEATHER_EFFECT_ID
-    ):
+    batch = MapFxBatch(cfg.cs2_path, scene, req.map_overrides)
+    if warmup_extras is not None or batch.enabled:
         if warmup_extras is None:
             warmup_extras = RecordingWarmupExtras()
         warmup_extras = dataclasses.replace(
             warmup_extras,
-            map_material_id=recording_map_material_id,
-            weather_effect_id=recording_weather_effect_id,
+            map_material_id=scene.material,
+            weather_effect_id=scene.weather,
         )
         logger.info(
             "[RecordingV3] visual effects enabled: map_material=%s weather=%s",
-            recording_map_material_id,
-            recording_weather_effect_id,
+            scene.material,
+            scene.weather,
         )
 
     global _queue_abort_event
@@ -844,8 +813,9 @@ async def execute_recording_queue(
                 playback_requests,
                 warmup=warmup_extras,
                 fade_controller=fade_ctrl,
+                **({"mapfx_batch": batch} if batch.enabled else {}),
             )
-    except PlayerAliasError as e:
+    except (PlayerAliasError, SceneConflict) as e:
         raise HTTPException(422, str(e)) from e
     except CS2AlreadyRunningError as e:
         raise HTTPException(409, error_detail("RECORDING_CS2_RUNNING")) from e
