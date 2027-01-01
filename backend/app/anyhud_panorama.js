@@ -14,6 +14,28 @@ const bottomDecorations=new Set(["hud-HA__kills","emblem",
 let wanted=new Map(), boxes=new Map();
 const setting = key => Object.prototype.hasOwnProperty.call(layout.components,key) ? layout.components[key] : {};
 const valid = p => p && p.IsValid();
+// POV radio, player chat, server notices and rewards share recycled rows.
+// Filter the decoded recording timeline once, before the visible-row cutoff.
+// Scene recordings can switch into POV after the script is initialized.
+const povMessages=active && typeof radioTrack!=="undefined" && radioTrack
+    && (typeof advancedPlayback==="undefined" || !advancedPlayback);
+if(povMessages){
+    if(!visibleItem("radio"))radioTrack.events=[];
+    if(!visibleItem("chat") && Array.isArray(radioTrack.messages)){
+        radioTrack.messages=radioTrack.messages.filter(event=>event.type!=="chat");
+    }
+}
+// The input loop may set panel.visible on every tick, before the inventory
+// scan or while another HUD is waiting for its first measurement. Suppress
+// only the visual layer, leaving input sounds and TAB mirroring intact.
+if(active && !visibleItem("CS2InsightInputHud") && typeof ensureInputHud==="function"){
+    const stockInputHud=ensureInputHud;
+    ensureInputHud=function(){
+        const panel=stockInputHud();
+        if(valid(panel) && parseFloat(panel.style.opacity)!==0)panel.style.opacity="0";
+        return panel;
+    };
+}
 // The shared statistics layer normally follows native health/ammo positions.
 // AnyHUD edits those independently: retain its measured stock layout before
 // moving the anchors, otherwise its additive parent can clip it off-screen.
@@ -43,7 +65,8 @@ function own(p,key,value) {
     const field=(key==="hittest"||key==="hittestchildren")?p:p.style;
     if(!original.has(key))original.set(key,{before:field[key],value:undefined});
     const entry=original.get(key);
-    if(entry.value!==value || (key==="visibility" && field[key]!==value)){
+    if(entry.value!==value || (key==="visibility" && field[key]!==value)
+        || (key==="opacity" && value==="0" && parseFloat(field[key])!==0)){
         field[key]=value;entry.value=value;
     }
     let props=wanted.get(p);
@@ -95,7 +118,7 @@ function visibleItem(key){
         const flag=setting(k).visible;if(typeof flag==="boolean")return flag;
         const slash=k.lastIndexOf("/");k=slash<0?"":k.slice(0,slash);
     }
-    return layout.defaultVisible;
+    return layout.defaultVisible!==false;
 }
 function baseSize(item,rect,W,H,inherited){
     // The native card animation canvas extends below the screen (150x300 at
@@ -179,13 +202,30 @@ function arrange(){
         if(lastSize){combatLayoutReady=false;lastSize=size;return;}
         lastSize=size;
     }
+    wanted=new Map();
+    const hasBottomGroup=Object.prototype.hasOwnProperty.call(layout.components,"bottom-decoration");
+    // Both kill bursts are native siblings of the card. They can be recreated
+    // between inventory scans and must never inherit the card's placement.
+    const bottom=inventory.bottomPanel;
+    if(!visibleItem(hasBottomGroup ? "bottom-decoration" : "hud-HA__kills") && valid(bottom)){
+        for(const id of ["hud-HA__kills--fx","hud-HA__Specialkills--fx"]){
+            const fx=bottom.FindChildTraverse(id);
+            if(valid(fx))styles(fx,{visibility:"collapse",opacity:"0"});
+        }
+    }
     if(holdsCombatLayout() && !combatLayoutReady)return;
     const ancestorsOfShown=new Set();
+    // A hide-all layout can explicitly opt one message type back in. The
+    // shared Status host must remain visible while its POV rows are in use.
+    if(povMessages && layout.defaultVisible===false && (visibleItem("radio") || visibleItem("chat"))
+        && typeof advancedPovVisualsActive==="function" && advancedPovVisualsActive()){
+        ancestorsOfShown.add("Status");
+    }
     Object.keys(layout.components).forEach(k=>{
         if(!visibleItem(k)||!inventory.items.has(k))return;
         while(k.includes("/")){k=k.slice(0,k.lastIndexOf("/"));ancestorsOfShown.add(k);}
     });
-    wanted=new Map();boxes=new Map();placedGroups.clear();
+    boxes=new Map();placedGroups.clear();
     // The game can re-show the spectator plate between layout passes. Hide
     // the whole strip (including its kill particles) only when no part is wanted.
     const bottomHidden=["health","ammo","spectator","bottom-decoration"].every(k=>!visibleItem(k));
@@ -212,7 +252,7 @@ function arrange(){
     inventory.items.forEach(item=>{
         const p=item.panel,key=item.key;
         if(!valid(p))return;
-        const grouped=bottomDecorations.has(key) && Object.prototype.hasOwnProperty.call(layout.components,"bottom-decoration");
+        const grouped=hasBottomGroup && bottomDecorations.has(key);
         const show=visibleItem(grouped ? "bottom-decoration" : key);
         if(!show && !ancestorsOfShown.has(key)){
             own(p,"opacity","0");own(p,"hittest",false);own(p,"hittestchildren",false);

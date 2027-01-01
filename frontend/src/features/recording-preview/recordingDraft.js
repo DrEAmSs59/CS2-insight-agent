@@ -53,7 +53,7 @@ export function previewSettings(recording, anyhud = false) {
     bottomDecoration: pov && !simple,
     killfeed: true, persistent: w.persistent_killfeed,
     numeric: pov && w.pov_teamcounter_numeric,
-    chat: !w.tv_nochat, voice: w.pov_voice_mode !== 'mute', voiceMode: w.pov_voice_mode,
+    chat: !w.tv_nochat, radio: pov, voice: w.pov_voice_mode !== 'mute', voiceMode: w.pov_voice_mode,
     xray: w.spec_show_xray, hideTarget: w.hud_showtargetid_hide, hideClanTags: w.hide_clan_tags,
     demoPlayback: !w.hide_demo_playback_ui, grenadePip: !w.hide_grenade_trajectory_pip,
     stats: false, death: false,

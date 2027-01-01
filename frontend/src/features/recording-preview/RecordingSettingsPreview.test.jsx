@@ -20,6 +20,107 @@ afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 const click = (role, name) => fireEvent.click(screen.getByRole(role, { name, exact: true }));
 
 describe('recording preview interactions', () => {
+  it('selects and hides POV radio separately from chat and remembers it after saving', async () => {
+    const view = render(<RecordingSettingsPreview />);
+    click('button', '编辑布局');
+    const radio = () => view.container.querySelector('[data-hud="radio"]');
+    const chat = () => view.container.querySelector('[data-hud="chat"]');
+    expect(chat()).toBeNull();
+    expect(radio().textContent).toContain('闪光弹');
+    fireEvent.pointerDown(radio(), { button: 0 });
+    expect(screen.getByRole('combobox', { name: '当前组件' }).value).toBe('radio');
+    expect(screen.queryByRole('slider', { name: '组件大小' })).toBeNull();
+    expect(screen.queryByRole('spinbutton', { name: '组件 X 位置' })).toBeNull();
+    click('button', '隐藏此组件');
+    expect(radio()).toBeNull();
+    click('switch', '屏蔽文字聊天');
+    expect(chat().textContent).toContain('[ALL]');
+    expect(radio()).toBeNull();
+    await act(async () => click('button', '保存布局'));
+    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY)).recording.warmup.anyhud;
+    expect(saved.components.radio).toEqual({ visible: false });
+    expect(saved.components.chat).toBeUndefined();
+    view.unmount();
+    const reopened = render(<RecordingSettingsPreview />);
+    expect(reopened.container.querySelector('[data-hud="radio"]')).toBeNull();
+    click('button', '编辑布局');
+    const select = screen.getByRole('combobox', { name: '当前组件' });
+    fireEvent.change(select, { target: { value: 'radio' } });
+    click('button', '显示此组件');
+    expect(reopened.container.querySelector('[data-hud="radio"]')).toBeTruthy();
+    fireEvent.change(select, { target: { value: 'chat' } });
+    click('button', '隐藏此组件');
+    expect(reopened.container.querySelector('[data-hud="chat"]')).toBeNull();
+    expect(reopened.container.querySelector('[data-hud="radio"]')).toBeTruthy();
+  });
+  it('omits the radio item and sample outside POV HUD', () => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ version: 2, recording: { povEnabled: false }, layout: {} }));
+    const { container } = render(<RecordingSettingsPreview />);
+    click('button', '编辑布局');
+    expect(container.querySelector('option[value="radio"]')).toBeNull();
+    expect(container.querySelector('[data-hud="radio"]')).toBeNull();
+  });
+  it('round trips source pixels after scaling a 4:3 layout and keeps the bottom edge in view', async () => {
+    const recording = { warmup: { input_hud_enabled: true, aspect_ratio: '4:3', resolution_width: '1440', resolution_height: '1080' } };
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ version: 2, recording, layout: {} }));
+    const view = render(<RecordingSettingsPreview />);
+    click('button', '编辑布局');
+    const pos = axis => screen.getByRole('spinbutton', { name: '组件 '+axis+' 位置' });
+    fireEvent.change(pos('X'), { target: { value: '538' } });
+    fireEvent.change(pos('Y'), { target: { value: '1080' } });
+    expect(pos('Y').value).toBe('890');
+    fireEvent.change(screen.getByRole('slider', { name: '组件大小' }), { target: { value: '1.5' } });
+    expect(pos('X').value).toBe('538');
+    expect(pos('Y').value).toBe('795');
+    await act(async () => click('button', '保存布局'));
+    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY)).recording.warmup.anyhud;
+    expect(saved.components.CS2InsightInputHud.placement.x).toBeCloseTo(538 / 1440);
+    expect(saved.components.CS2InsightInputHud.placement.y).toBe(1);
+    view.unmount();
+    render(<RecordingSettingsPreview />);
+    click('button', '编辑布局');
+    expect(pos('X').value).toBe('538');
+    expect(pos('Y').value).toBe('795');
+  });
+
+  it('shows the projected size and highlights a conflict only while the other panel is visible', () => {
+    const { container } = render(<RecordingSettingsPreview />);
+    click('button', '编辑布局');
+    expect(container.querySelector('.hud-measurements').textContent).toContain('367 × 190 px');
+    for (const axis of ['X', 'Y']) {
+      fireEvent.change(screen.getByRole('spinbutton', { name: '组件 '+axis+' 位置' }), { target: { value: '0' } });
+    }
+    expect(container.querySelector('.overlap-warning').textContent).toMatch(/雷达.*重叠/);
+    expect(container.querySelector('.hud-intersection')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '保存布局' }).disabled).toBe(false);
+    fireEvent.change(screen.getByRole('combobox', { name: '当前组件' }), { target: { value: 'radar' } });
+    click('button', '隐藏此组件');
+    expect(container.querySelector('.hud-intersection')).toBeNull();
+    expect(container.querySelector('.overlap-warning')).toBeNull();
+    click('button', '退出编辑');
+    expect(container.querySelector('.hud-measurements')).toBeNull();
+  });
+
+
+  it('shows an active layout after hiding the keyboard and clears it on reset', async () => {
+    const view = render(<RecordingSettingsPreview />);
+    expect(screen.queryByText('布局已生效')).toBeNull();
+    expect(screen.queryByRole('switch', { name: /AnyHUD/ })).toBeNull();
+    click('button', '编辑布局');
+    click('button', '隐藏此组件');
+    await act(async () => click('button', '保存布局'));
+    expect(screen.getByText('布局已生效')).toBeTruthy();
+    expect(document.querySelector('[data-hud="input"]')).toBeNull();
+    view.unmount();
+    render(<RecordingSettingsPreview />);
+    expect(screen.getByText('布局已生效')).toBeTruthy();
+    click('button', '编辑布局');
+    click('button', '恢复全部默认布局');
+    await act(async () => click('button', '保存布局'));
+    expect(screen.queryByText('布局已生效')).toBeNull();
+    expect(document.querySelector('[data-hud="input"]')).toBeTruthy();
+  });
+
   it.each([true, false])('localizes OBS and AnyHUD without resetting the layout (POV %s)', async povEnabled => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ version: 2, recording: { povEnabled }, layout: {} }));
     const assertEnglish = () => {
@@ -47,7 +148,7 @@ describe('recording preview interactions', () => {
       assertEnglish();
       click('button', 'TAB scoreboard');
     }
-    click('switch', 'Edit AnyHUD');
+    click('button', 'Edit layout');
     const input = screen.getByRole('button', { name: 'Edit Keyboard and mouse' });
     fireEvent.focus(input);
     const x = screen.getByRole('spinbutton', { name: 'Element X position' });
@@ -66,7 +167,8 @@ describe('recording preview interactions', () => {
     act(() => useLocaleStore.setState({ effectiveLocale: 'en' }));
     await act(async () => click('button', 'Save layout'));
     expect(screen.getByText('Layout saved in this browser.')).toBeTruthy();
-    expect(screen.getByRole('switch', { name: 'Edit AnyHUD' }).checked).toBe(false);
+    expect(screen.getByRole('button', { name: 'Edit layout' }).getAttribute('aria-expanded')).toBe('false');
+    expect(screen.getByText('Layout active')).toBeTruthy();
     assertEnglish();
   });
 });

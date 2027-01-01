@@ -1,10 +1,10 @@
 import './recording-preview.css';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowLeft, Check, Eye, EyeOff, MousePointer2, Move, RotateCcw, Save, Volume2, X } from 'lucide-react';
 import { layoutToPreview, previewToLayout } from './anyHudAdapter.js';
-import { ITEMS, STORAGE_KEY, getItem, getPlacement, isVisible, normalizePlacement, readDraft } from './previewModel.js';
+import { ITEMS, STORAGE_KEY, getPlacement, inspectPreviewItem, isVisible, projectPreviewItems, normalizePlacement, readDraft } from './previewModel.js';
 
-import { SettingsButton, Switch } from '../../pages/settings/SettingsControls.jsx';
+import { SettingsButton } from '../../pages/settings/SettingsControls.jsx';
 import ExistingRecordingControls from './ExistingRecordingControls.jsx';
 import RecordingOptionHelp from '../../components/RecordingOptionHelp.jsx';
 import RecordingOutputSettings from '../../components/RecordingOutputSettings.jsx';
@@ -66,7 +66,7 @@ function KeyMouse({ mode }) {
   return <div className={`input-visual mode-${mode}`}>
     {mode !== 'mouse' && <div className="keys">
       <div className="key-row numbers"><i>1</i><i>2</i><i>3</i><i>4</i></div>
-      <div className="key-row letters"><i>W</i><i>E</i><i>R</i></div>
+      <div className="key-row letters"><i className="wide">TAB</i><i>W</i><i>E</i><i>R</i></div>
       <div className="key-row"><i className="wide">SHIFT</i><i>A</i><i className="pressed">S</i><i>D</i><i>F</i></div>
       <div className="key-row"><i className="wide">CTRL</i><i className="space">SPACE</i></div>
     </div>}
@@ -85,12 +85,46 @@ function HudContent({ id, settings, events }) {
     case 'weapons': return <div className="game-equipment"><div><small>1</small><Weapon type="m4a1_silencer" /><span>{t('record.preview.equipmentName')}</span></div><div><small>2</small><Weapon type="usp_silencer" /></div><div><small>3</small><Weapon type="knife" /></div><div className="grenades"><small>4</small><Weapon type="incgrenade" /><Weapon type="flashbang" /><Weapon type="hegrenade" /></div></div>;
     case 'identity': return settings.pov ? <div className="pov-identity"><svg viewBox="808 969 64 64" aria-label={t('record.preview.ctLogo')}><defs><clipPath id="badge-circle"><circle cx="840" cy="1001" r="31" /></clipPath></defs><image href={`${ASSETS}portraits.jpg`} width="1680" height="1050" clipPath="url(#badge-circle)" /></svg></div> : <><div className="spectator-card"><b>{settings.playerNames[0]}</b><Avatar /><span>{t('record.preview.m4')}<small>{t('record.preview.skin')}</small></span></div><div className="spectator-hints">{t('record.preview.spectatorHints')}</div></>;
     case 'bottomDecoration': return <NativeBottomDecoration kills={events.roundKills} />;
+    case 'radio': return <div className="game-chat"><p>[CT] <em>●</em> <span>{settings.playerNames[1]}</span>
+      <span className="radio-location"> ﹫{t('record.preview.spawn')}</span> <span>{t('record.preview.radioExample')}</span></p></div>;
     case 'chat': return <div className="game-chat"><p>[ALL] <em>•</em> <span>{settings.playerNames[0]}</span> : This is a text chat preview</p><p>[CT] <em>•</em> <span>{settings.playerNames[1]}</span> : Nice shot!</p></div>;
     case 'voice': return <div className="game-voice-list">{(settings.voiceMode === 'all' ? [1, 8] : settings.voiceMode === 'enemy' ? [8] : [1]).map(index => <div key={index} className={`game-voice ${index > 4 ? 'enemy' : 'friendly'}`} data-voice-team={index > 4 ? 'enemy' : 'friendly'} aria-label={index > 4 ? t('record.preview.enemyVoice') : t('record.preview.teamVoice')}><Volume2 size={19} /><Avatar index={index} /><span><i>●</i><b>{settings.playerNames[index]}</b><small> @ {index > 4 ? t('record.preview.bombsite') : t('record.preview.midDoors')}</small></span></div>)}</div>;
     case 'input': return <KeyMouse mode={settings.inputMode} />;
     case 'scoreboard': return <Scoreboard names={settings.playerNames} />;
     default: return null;
   }
+}
+
+// Some stock panels reserve a large empty area for variable-length text.
+// Measure only the painted preview rows/icons. Store relative bounds so that
+// dragging, HUD scaling and OBS stretching do not require fresh DOM reads.
+function useHudContentBounds(host, visibleIds, kills, voiceMode) {
+  const [bounds, setBounds] = useState({});
+  useLayoutEffect(() => {
+    if (!visibleIds || !host.current) return;
+    const nodes = host.current.querySelectorAll(
+      '.game-voice, .game-chat p, .game-equipment small, .game-equipment img, .game-equipment span, .killfeed-lines > div'
+    );
+    function measure() {
+      const next = {};
+      for (const node of nodes) {
+        const owner = node.closest('[data-hud]');
+        if (!owner) continue;
+        const frame = owner.getBoundingClientRect(), rect = node.getBoundingClientRect();
+        if (!frame.width || !frame.height || !rect.width || !rect.height) continue;
+        (next[owner.dataset.hud] ??= []).push({
+          x: (rect.left - frame.left) / frame.width, y: (rect.top - frame.top) / frame.height,
+          w: rect.width / frame.width, h: rect.height / frame.height,
+        });
+      }
+      setBounds(next);
+    }
+    measure();
+    const observer = new ResizeObserver(measure);
+    nodes.forEach(node => observer.observe(node));
+    return () => observer.disconnect();
+  }, [host, visibleIds, kills, voiceMode]);
+  return bounds;
 }
 
 export default function RecordingSettingsPreview({ recording: liveRecording, controls, outputControls, onAnyHudChange, onSaveAnyHud, anyHudSaveDisabled = false } = {}) {
@@ -118,6 +152,8 @@ export default function RecordingSettingsPreview({ recording: liveRecording, con
   // Editing only controls the inspector; the saved layout remains active when it closes.
   const [editingAnyHud, setEditingAnyHud] = useState(false);
   const [layoutSaving, setLayoutSaving] = useState(false);
+  const layoutActive = anyhud && (savedLayout?.defaultVisible === false ||
+    Object.values(layout).some(item => item.hidden || !item.defaultPosition));
   const settings = previewSettings(recording, anyhud || editingAnyHud);
   const outputResolution = validateWarmupResolution(recording.warmup);
   const [tab, setTab] = useState('camera');
@@ -140,8 +176,13 @@ export default function RecordingSettingsPreview({ recording: liveRecording, con
   const stageHost = useRef(null);
   const drag = useRef(null);
   const sequenceTimers = useRef([]);
-  const itemIds = Object.keys(ITEMS).filter(id => settings.pov ? id !== 'identity' : id !== 'bottomDecoration');
+  const itemIds = Object.keys(ITEMS).filter(id => settings.pov ? id !== 'identity' : id !== 'bottomDecoration' && id !== 'radio');
   useEffect(() => { if (!itemIds.includes(selected)) setSelected(settings.pov ? 'bottomDecoration' : 'identity'); }, [settings.pov, selected]);
+  const previewItems = projectPreviewItems(itemIds, settings, layout, events, viewport);
+  const visibleIds = editingAnyHud && previewItems.filter(entry => entry.visible).map(entry => entry.id).join(',');
+  const contentBounds = useHudContentBounds(stageHost, visibleIds, events.kills, settings.voiceMode);
+  const inspection = editingAnyHud ? inspectPreviewItem(previewItems, selected, viewport, contentBounds) : null;
+  const visibilityOnly = ITEMS[selected].visibilityOnly;
   const selectedPlacement = getPlacement(selected, settings, layout, viewport);
 
   useEffect(() => {
@@ -184,12 +225,27 @@ export default function RecordingSettingsPreview({ recording: liveRecording, con
       recording:{...prev.recording,warmup:{...prev.recording.warmup,anyhud:next}} }));
     setDirty(true);
   }
-  function changeAnyhud(value) {
-    setEditingAnyHud(value);
+  function toggleLayoutEditor() {
+    setEditingAnyHud(open => !open);
     drag.current = null;
   }
+  // Editing uses source pixels. Convert back to the legacy travel plane once
+  // at the storage boundary, preserving the other axis and any DemoUI lift.
+  const pixelScale = viewport.pixelHeight / viewport.height;
   function place(id, patch) {
-    writeAnyHud({ ...layout, [id]: normalizePlacement(id, {...getPlacement(id, settings, layout, viewport), ...patch}, settings) }, true);
+    const { item, p, projected } = previewItems.find(entry => entry.id === id);
+    let next;
+    if (patch.hidden !== undefined) {
+      next = { ...p, hidden: patch.hidden };
+      if (!layout[id] || layout[id].defaultPosition) next.defaultPosition = true;
+    } else {
+      const scale = patch.scale ?? p.scale;
+      const ratios = projectHudPlacement(item, { ...p, scale }, viewport);
+      const position = previewDragDelta(patch.x ?? projected.x * pixelScale, patch.y ?? projected.y * pixelScale,
+        pixelScale, pixelScale, ratios);
+      next = normalizePlacement(id, { ...p, ...position, scale }, settings);
+    }
+    writeAnyHud({ ...layout, [id]: next }, true);
   }
   function resetPlacement() {
     const next = {...layout}; delete next[selected];
@@ -230,16 +286,19 @@ export default function RecordingSettingsPreview({ recording: liveRecording, con
   function pointerDown(event, id) {
     if (!editingAnyHud || event.button !== 0) return;
     event.preventDefault(); setSelected(id);
-    const placement = getPlacement(id, settings, layout, viewport);
-    drag.current = { id, clientX: event.clientX, clientY: event.clientY, x: placement.x, y: placement.y,
-      projection: projectHudPlacement(getItem(id, settings), placement, viewport), scaleX: stageScale, scaleY: stageScaleY };
+    if (ITEMS[id].visibilityOnly) return;
+    const { projected } = previewItems.find(entry => entry.id === id);
+    drag.current = { id, clientX: event.clientX, clientY: event.clientY, x: projected.x, y: projected.y,
+      scaleX: stageScale, scaleY: stageScaleY };
     event.currentTarget.setPointerCapture(event.pointerId);
   }
   function pointerMove(event, id) {
     const start = drag.current;
     if (!editingAnyHud || !start || start.id !== id) return;
-    const delta = previewDragDelta(event.clientX - start.clientX, event.clientY - start.clientY, start.scaleX, start.scaleY, start.projection);
-    place(id, { x: start.x + delta.x, y: start.y + delta.y });
+    place(id, {
+      x: (start.x + (event.clientX - start.clientX) / start.scaleX) * pixelScale,
+      y: (start.y + (event.clientY - start.clientY) / start.scaleY) * pixelScale,
+    });
   }
 
 
@@ -247,7 +306,15 @@ export default function RecordingSettingsPreview({ recording: liveRecording, con
     <header className="page-header">
       {!embedded && <a className="return-to-list" href="/settings?tab=recording" onClick={() => useRecordingSettingsViewStore.getState().setView('list')}><ArrowLeft size={15} />{t('record.settingsReturnToList')}</a>}
       <div className="header-primary">{!embedded && <div className="page-title"><h1>{t('record.preview.title')}<span>{t('record.preview.interactive')}</span></h1></div>}
-        <div className="editor-toggle"><MousePointer2 size={16} /><RecordingOptionHelp label="AnyHUD">{t('record.preview.anyHudHelp')}</RecordingOptionHelp><Switch ariaLabel={t('record.preview.editHud')} checked={editingAnyHud} onChange={changeAnyhud} /></div>
+        <div className="layout-actions">
+          <RecordingOptionHelp label="AnyHUD">{t('record.preview.anyHudHelp')}</RecordingOptionHelp>
+          {!editingAnyHud && layoutActive && <span className="layout-active">
+            <Check size={14} aria-hidden="true" />{t('record.preview.layoutActive')}
+          </span>}
+          <SettingsButton icon={MousePointer2} aria-expanded={editingAnyHud} disabled={layoutSaving} onClick={toggleLayoutEditor}>
+            {editingAnyHud ? t('record.preview.exitEdit') : t('record.preview.editHud')}
+          </SettingsButton>
+        </div>
       </div>
       {!embedded && <div className="header-secondary"><PreviewPresetActions recording={recording} updateRecording={updateRecording} onMessage={setToast} /><a href="/" className="back-link" aria-label={t('record.preview.back')}><X size={18} /></a></div>}
     </header>
@@ -266,24 +333,17 @@ export default function RecordingSettingsPreview({ recording: liveRecording, con
                 {!settings.hideTarget && <div className="target-name-sample" style={{ left: viewport.width / 2 - 200 }}>{t('record.preview.enemyTarget', { name: settings.playerNames[8] })}</div>}
                 {settings.grenadePip && <><div className="grenade-pip-sample"><img src={`${REFERENCE_ASSETS}grenade-pip.webp`} alt={t('record.preview.grenadePip')} /></div><div className="reference-overlay" style={{ width: 1680, left: (viewport.width - 1680) / 2 }}><img className="grenade-trajectory-reference" src={`${REFERENCE_ASSETS}grenade-trajectory.webp`} alt={t('record.preview.trajectory')} /></div></>}
                 {settings.demoPlayback && <div className="demo-playback-sample"><img src={`${REFERENCE_ASSETS}demo-controls.webp`} alt={t('record.preview.playback')} /><span className="demo-observed-name">{settings.playerNames[0]}</span></div>}
-                {itemIds.map(id => {
-                  const item = getItem(id, settings);
-                  if (!isVisible(id, settings, layout, events)) return null;
-                  const p = getPlacement(id, settings, layout, viewport);
-                  const projected = projectHudPlacement(item, p, viewport);
-                  // CS2 raises its bottom HUD above the expanded DemoUI; the
-                  // controls must not paint over the spectator card/equipment.
-                  const aboveDemoControls = ['money', 'health', 'ammo', 'weapons', 'identity', 'bottomDecoration', 'chat', 'voice'].includes(id)
-                    || (id === 'input' && ['bottom_center', 'weapon_right'].includes(settings.inputPosition));
-                  if (settings.demoPlayback && aboveDemoControls && !(settings.anyhud && layout[id] && !layout[id].defaultPosition)) projected.y = Math.max(0, projected.y - 86);
+                {previewItems.map(({ id, item, visible, projected }) => {
+                  if (!visible) return null;
                   return <div key={id} data-hud={id} className={`hud-item ${editingAnyHud ? 'editable' : ''} ${editingAnyHud && selected === id ? 'selected' : ''} hud-${id}`} style={{ left: projected.x, top: projected.y, width: item.w, height: item.h, transform: `scale(${projected.scale})` }}
                     tabIndex={editingAnyHud ? 0 : undefined} role={editingAnyHud ? 'button' : undefined} aria-label={editingAnyHud ? t('record.preview.editComponent', { component: t(item.nameKey) }) : undefined}
                     onFocus={() => editingAnyHud && setSelected(id)} onPointerDown={event => pointerDown(event, id)} onPointerMove={event => pointerMove(event, id)} onPointerUp={() => { drag.current = null; }} onPointerCancel={() => { drag.current = null; }}
-                    onKeyDown={event => { if (!editingAnyHud) return; const delta = event.shiftKey ? 10 : 2; const keys = { ArrowLeft: [-delta, 0], ArrowRight: [delta, 0], ArrowUp: [0, -delta], ArrowDown: [0, delta] }; if (keys[event.key]) { event.preventDefault(); place(id, { x: p.x + keys[event.key][0], y: p.y + keys[event.key][1] }); } }}>
-                    {editingAnyHud && selected === id && <span className="selection-label">{t(item.nameKey)}<Move size={15} /></span>}
+                    onKeyDown={event => { if (!editingAnyHud || item.visibilityOnly) return; const delta = event.shiftKey ? 10 : 2; const keys = { ArrowLeft: [-delta, 0], ArrowRight: [delta, 0], ArrowUp: [0, -delta], ArrowDown: [0, delta] }; if (keys[event.key]) { event.preventDefault(); place(id, { x: projected.x * pixelScale + keys[event.key][0], y: projected.y * pixelScale + keys[event.key][1] }); } }}>
+                    {editingAnyHud && selected === id && <span className="selection-label">{t(item.nameKey)}{!item.visibilityOnly && <Move size={15} />}</span>}
                     <HudContent id={id} settings={settings} events={events} />
                   </div>;
                 })}
+                {inspection?.intersections.map((rect, i) => <div key={i} aria-hidden="true" className="hud-intersection" style={rect} />)}
                 {!!events.flash && settings.flash && <div key={events.flash} className="flash-overlay" style={{ '--flash-opacity': settings.pov ? 1 : settings.flashOpacity }} />}
               </div>
             </div></div>
@@ -311,12 +371,24 @@ export default function RecordingSettingsPreview({ recording: liveRecording, con
               <p className="sidebar-description">{t('record.preview.layoutHelp')}</p>
               <label className="field-label" htmlFor="component-select">{t('record.preview.component')}</label><select id="component-select" value={selected} onChange={e => setSelected(e.target.value)}>{itemIds.map(id => <option key={id} value={id}>{t(ITEMS[id].nameKey)}{layout[id]?.hidden ? t('record.preview.hidden') : ''}</option>)}</select>
               {!isVisible(selected, settings, layout, events) && <p className="inspector-note">{layout[selected]?.hidden ? t('record.preview.hiddenHint') : selected === 'scoreboard' ? t('record.preview.showTable') : selected === 'killfeed' && settings.killfeed ? t('record.preview.showKillfeed') : t('record.preview.enableSetting')}</p>}
-              <div className="inspector-label"><label htmlFor="component-scale">{t('record.preview.size')}</label><b>{Math.round(selectedPlacement.scale * 100)}%</b></div>
-              <input id="component-scale" aria-label={t('record.preview.componentSize')} type="range" min="0.5" max="1.75" step="0.05"
-                className="cs2-data-slider"
-                style={{ '--cs2-range-progress': `${((selectedPlacement.scale - 0.5) / 1.25) * 100}%` }}
-                value={selectedPlacement.scale} onChange={e => place(selected, { scale: Number(e.target.value) })} />
-              <div className="coordinates">{['x', 'y'].map(axis => <label key={axis}>{axis.toUpperCase()}<input aria-label={t('record.preview.coordinate', { axis: axis.toUpperCase() })} type="number" value={Math.round(selectedPlacement[axis])} onChange={e => place(selected, { [axis]: Number(e.target.value) })} /></label>)}</div>
+              {visibilityOnly && <p className="inspector-note">{t('record.preview.radioHint')}</p>}
+              {inspection && !visibilityOnly && <div className="hud-measurements">
+                <div><span>{t(viewport.hasResolution ? 'record.preview.sourceFrame' : 'record.preview.referenceFrame')}</span><b>{viewport.pixelWidth} × {viewport.pixelHeight}</b></div>
+                <div><span>{t('record.preview.panelSize')}</span><b>{inspection.width} × {inspection.height} px</b></div>
+                {selected === 'input' && <div><span>{t('record.preview.inputContent')}</span><b>{inspection.contentWidth} × {inspection.contentHeight} px</b></div>}
+              </div>}
+              {inspection?.overlaps.length > 0 && <div role="status" className="inspector-note overlap-warning">
+                {t('record.preview.overlapWarning', { components: inspection.overlaps.map(id => t(ITEMS[id].nameKey)).join(' / ') })}
+              </div>}
+              {!visibilityOnly && <>
+                <div className="inspector-label"><label htmlFor="component-scale">{t('record.preview.size')}</label><b>{Math.round(selectedPlacement.scale * 100)}%</b></div>
+                <input id="component-scale" aria-label={t('record.preview.componentSize')} type="range" min="0.5" max="1.75" step="0.05"
+                  className="cs2-data-slider"
+                  style={{ '--cs2-range-progress': `${((selectedPlacement.scale - 0.5) / 1.25) * 100}%` }}
+                  value={selectedPlacement.scale} onChange={e => place(selected, { scale: Number(e.target.value) })} />
+                <div className="layout-coord-label">{t('record.preview.layoutCoordinates')}</div>
+                <div className="coordinates">{['x', 'y'].map(axis => <label key={axis}>{axis.toUpperCase()}<input aria-label={t('record.preview.coordinate', { axis: axis.toUpperCase() })} type="number" value={inspection?.[axis] ?? 0} onChange={e => place(selected, { [axis]: Number(e.target.value) })} /></label>)}</div>
+              </>}
               <button className="inspector-action" onClick={() => place(selected, { hidden: !selectedPlacement.hidden })}>{selectedPlacement.hidden ? <Eye size={15} /> : <EyeOff size={15} />}{selectedPlacement.hidden ? t('record.preview.show') : t('record.preview.hide')}</button>
               <button className="inspector-action" onClick={resetPlacement}><RotateCcw size={15} />{t('record.preview.reset')}</button>
               <button className="inspector-action" onClick={() => writeAnyHud({}, Boolean(savedLayout?.crosshairPreset), savedLayout?.crosshairPreset ? { crosshairPreset: savedLayout.crosshairPreset } : null)}><RotateCcw size={15} />{t('record.preview.resetAll')}</button>

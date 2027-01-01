@@ -13,7 +13,12 @@ export function previewViewport(recording) {
   // OBS preview follows the owner's default stretched capture composition.
   // This does not configure or read the user's OBS scene transform.
   const displayAspect = BASE_ASPECT;
-  return { sourceAspect, displayAspect, width: REFERENCE_HEIGHT * sourceAspect, height: REFERENCE_HEIGHT,
+  // The preview may be stretched by OBS. Size estimates refer to the source
+  // canvas only. A blank / incompatible resolution is not a measured output.
+  const hasResolution = width > 0 && height > 0 && Math.abs(width - height * sourceAspect) < 1;
+  const pixelHeight = hasResolution ? height : 1080;
+  const pixelWidth = hasResolution ? width : Math.round(pixelHeight * sourceAspect);
+  return { sourceAspect, displayAspect, pixelWidth, pixelHeight, hasResolution, width: REFERENCE_HEIGHT * sourceAspect, height: REFERENCE_HEIGHT,
     hostWidthPercent: Math.min(1, displayAspect / BASE_ASPECT) * 100 };
 }
 

@@ -9,6 +9,18 @@ import {normalizeAnyHudLayout} from '../../utils/anyHudLayout.js';
 import {warmupUiOptsToPersisted,splitRecordWarmupConfirmPayload} from '../../utils/warmupDefaults.js';
 const native=vm.runInNewContext(fs.readFileSync('../backend/app/anyhud_geometry.js','utf8')+';anyHudGeometry()');
 describe('AnyHUD preview to native geometry',()=>{
+ it('saves radio visibility without coordinates and preserves it through edits outside POV',()=>{
+  const r=createRecordingDraft(),s=previewSettings(r,true),v=previewViewport(r);
+  const saved=previewToLayout(null,{radio:{x:200,y:200,scale:1.25,hidden:true}},true,s,v);
+  expect(saved.components.radio).toEqual({visible:false});
+  const off={...s,pov:false};
+  const preview=layoutToPreview(saved,off,v);
+  expect(preview.radio).toBeUndefined();
+  const next=previewToLayout(saved,preview,true,off,v);
+  expect(layoutToPreview(next,s,v).radio).toMatchObject({defaultPosition:true,hidden:true});
+  const persisted=warmupUiOptsToPersisted({...r.warmup,anyhud:next});
+  expect(splitRecordWarmupConfirmPayload(persisted).warmupForApi.anyhud.components.radio).toEqual({visible:false});
+ });
  it.each(['white','green','cyan','yellow','none'])('preserves %s crosshair through edits, save and recording requests',crosshairPreset=>{
   const r=createRecordingDraft(),s=previewSettings(r,true),v=previewViewport(r);
   const anyhud=previewToLayout({version:2,components:{},crosshairPreset},{},true,s,v);
@@ -23,6 +35,7 @@ describe('AnyHUD preview to native geometry',()=>{
   const recording=createRecordingDraft();recording.warmup.aspect_ratio=aspect;
   const settings=previewSettings(recording,true), viewport=previewViewport(recording);
   for(const id of Object.keys(ITEMS).filter(id=>id!=='identity')){
+   if(ITEMS[id].visibilityOnly)continue;
    const item=getItem(id,settings),p=normalizePlacement(id,{x:120,y:200,scale:1.25},settings);
    const layout=previewToLayout(null,{[id]:p},true,settings,viewport);
    const component=Object.values(layout.components)[0];

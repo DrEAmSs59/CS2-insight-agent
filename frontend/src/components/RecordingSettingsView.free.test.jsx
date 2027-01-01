@@ -29,7 +29,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 const click = (role, name) => fireEvent.click(screen.getByRole(role, { name, exact: true }));
 async function visual() {
   click('radio', '可视化');
-  await screen.findByRole('switch', { name: '编辑 AnyHUD' });
+  await screen.findByRole('button', { name: '编辑布局' });
 }
 
 it('switches queue settings on the first click and remembers presentation across reopening', async () => {
@@ -43,27 +43,29 @@ it('switches queue settings on the first click and remembers presentation across
   await visual();
   ui.rerender(<RecordWarmupModal {...props} open={false} />);
   ui.rerender(<RecordWarmupModal {...props} />);
-  expect(await screen.findByRole('switch', { name: '编辑 AnyHUD' })).toBeTruthy();
+  expect(await screen.findByRole('button', { name: '编辑布局' })).toBeTruthy();
 });
 
 it('retains AnyHUD when its editor closes, saves it, restores it and submits it to OBS', async () => {
   const save = vi.fn().mockResolvedValue({ ok: true }), confirm = vi.fn();
   const props = { open: true, onClose: vi.fn(), onConfirm: confirm, onSaveSettings: save };
   const ui = render(<RecordWarmupModal {...props} />);
-  await visual(); click('switch', '编辑 AnyHUD');
+  await visual(); click('button', '编辑布局');
   fireEvent.change(screen.getByRole('spinbutton', { name: '组件 X 位置' }), { target: { value: '300' } });
   fireEvent.change(screen.getByRole('slider', { name: '组件大小' }), { target: { value: '1.25' } });
-  click('switch', '编辑 AnyHUD'); click('switch', '编辑 AnyHUD');
+  click('button', '退出编辑'); click('button', '编辑布局');
   expect(screen.getByRole('spinbutton', { name: '组件 X 位置' }).value).toBe('300');
   await act(async () => click('button', '保存布局'));
   const warmup = save.mock.calls[0][0].default_record_warmup;
   expect(warmup.anyhud.enabled).toBe(true);
+  expect(screen.getByText('布局已生效')).toBeTruthy();
   expect(warmup.anyhud.components.CS2InsightInputHud.placement.scale).toBe(1.25);
   expect(screen.queryByRole('button', { name: '保存布局' })).toBeNull();
   ui.unmount();
   render(<RecordWarmupModal {...props} defaultOverrides={warmup} />);
-  await screen.findByRole('switch', { name: '编辑 AnyHUD' });
-  click('switch', '编辑 AnyHUD');
+  await screen.findByRole('button', { name: '编辑布局' });
+  expect(screen.getByText('布局已生效')).toBeTruthy();
+  click('button', '编辑布局');
   expect(screen.getByRole('spinbutton', { name: '组件 X 位置' }).value).toBe('300');
   await act(async () => click('button', '开始录制'));
   expect(confirm.mock.calls[0][0].anyhud).toEqual(warmup.anyhud);
@@ -76,7 +78,7 @@ it('keeps Free controls and excludes Pro capabilities in every visual tab and An
     defaultOverrides={{ death_effect_enabled: true, scoreboard_follow_enabled: true }} />);
   await visual();
   for (const name of ['画面与 HUD', 'POV HUD（实验性）', '场景效果（实验性）', '启动参数']) click('tab', name);
-  click('switch', '编辑 AnyHUD');
+  click('button', '编辑布局');
   expect(screen.queryByRole('option', { name: '拓展数据' })).toBeNull();
   expect(document.querySelector('.game-stats')).toBeNull();
   expect(screen.queryByText(/HLAE|ReShade|POV 死亡效果|跟随玩家 TAB|拓展HUD|下雪|夜间暴雨/)).toBeNull();
@@ -92,7 +94,7 @@ it('default settings save AnyHUD without losing pacing, and show failed saves in
   const save = vi.fn().mockResolvedValueOnce({ ok: false, error: 'test save failure' }).mockResolvedValue({ ok: true });
   useRecordingQueue.setState({ presetPacing: { pre_first_sec: 5, max_gap_sec: 150 } });
   render(<CommonParamsModal variant="page" open configReady onSaveAllCommonParams={save} />);
-  await visual(); click('switch', '编辑 AnyHUD');
+  await visual(); click('button', '编辑布局');
   fireEvent.change(screen.getByRole('slider', { name: '组件大小' }), { target: { value: '1.5' } });
   await act(async () => click('button', '保存布局'));
   expect(screen.getByRole('button', { name: '保存布局' })).toBeTruthy();
@@ -119,7 +121,7 @@ it('saves cards, lines and emblem as one group', async () => {
   const save=vi.fn().mockResolvedValue({ok:true});
   render(<RecordWarmupModal open experimentalPovEnabled onClose={vi.fn()} onConfirm={vi.fn()} onSaveSettings={save}
     defaultOverrides={{anyhud:{version:2,enabled:true,coordinateSpace:'travel',defaultVisible:true,components:{'bottom-decoration':{visible:true},emblem:{visible:false,placement:{x:.5,y:.98,scale:1}}}}}} />);
-  await visual();click('switch','编辑 AnyHUD');
+  await visual();click('button','编辑布局');
   expect(screen.getByRole('option',{name:'底部卡牌、横条与阵营标识'})).toBeTruthy();
   for(const name of ['击杀卡牌','中央左横条','中央右横条','阵营／观战名片']) expect(screen.queryByRole('option',{name})).toBeNull();
   fireEvent.change(screen.getByRole('combobox',{name:'当前组件'}),{target:{value:'bottomDecoration'}});

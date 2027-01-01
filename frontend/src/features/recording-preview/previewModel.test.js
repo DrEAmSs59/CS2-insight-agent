@@ -2,7 +2,7 @@ import { previewViewport, projectHudPlacement } from './previewViewport.js';
 import { layoutToPreview, previewToLayout } from './anyHudAdapter.js';
 import { createRecordingDraft } from './recordingDraft.js';
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_SETTINGS, ITEMS, INPUT_POSITIONS, getItem, getPlacement, isVisible, normalizePlacement, readDraft } from './previewModel.js';
+import { DEFAULT_SETTINGS, ITEMS, INPUT_POSITIONS, getItem, getPlacement, inspectPreviewItem, isVisible, projectPreviewItems, normalizePlacement, readDraft } from './previewModel.js';
 
 describe('recording visual preview draft', () => {
   it('uses fixed positions when AnyHUD is off and restores the retained custom position on enable', () => {
@@ -72,4 +72,39 @@ it.each(['16:9','16:10','4:3'])('keeps the weapon-side input preview above equip
   const input=projectHudPlacement(ITEMS.input,getPlacement('input',settings,{},viewport),viewport);
   const weapons=projectHudPlacement(ITEMS.weapons,getPlacement('weapons',settings,{},viewport),viewport);
   expect(weapons.y-input.y-ITEMS.input.h).toBeCloseTo(14);
+});
+
+describe('AnyHUD frame measurements', () => {
+  const recording = createRecordingDraft();
+  Object.assign(recording.warmup, { aspect_ratio: '4:3', resolution_width: 1440, resolution_height: 1080 });
+  const view = previewViewport(recording);
+  const settings = { ...DEFAULT_SETTINGS, pov: true, anyhud: true, demoPlayback: false, input: true, bottomDecoration: true };
+  const input = { visible: true, placement: { x: .3735294117647059, y: 1, scale: 1 } };
+  const components = { CS2InsightInputHud: input, 'bottom-decoration': { visible: false } };
+  const layout = layoutToPreview({ coordinateSpace: 'viewport', components }, settings, view);
+  it('measures the panel and the keyboard content before OBS stretching', () => {
+    const entries = projectPreviewItems(['input', 'bottomDecoration'], settings, layout, {}, view);
+    expect(inspectPreviewItem(entries, 'input', view)).toMatchObject({
+      x: 538, y: 890, width: 367, height: 190, contentWidth: 327, contentHeight: 152, overlaps: [],
+    });
+    entries[1].visible = true;
+    expect(inspectPreviewItem(entries, 'input', view).overlaps).toEqual(['bottomDecoration']);
+    entries[0].visible = false;
+    expect(inspectPreviewItem(entries, 'input', view).intersections).toEqual([]);
+  });
+  it('uses a labelled reference when the source resolution is unknown and projects scaled edges', () => {
+    const draft = createRecordingDraft();
+    Object.assign(draft.warmup, { aspect_ratio: '4:3', resolution_width: '', resolution_height: '' });
+    const reference = previewViewport(draft);
+    expect(reference).toMatchObject({ hasResolution: false, pixelWidth: 1440, pixelHeight: 1080 });
+    const entries = projectPreviewItems(['input'], settings, { input: { x: 0, y: 1000, scale: .5 } }, {}, reference);
+    expect(inspectPreviewItem(entries, 'input', reference)).toMatchObject({ width: 184, height: 95, y: 985 });
+  });
+  it('excludes transient and disabled components from overlaps', () => {
+    const p = { x: 0, y: 0, scale: 1 };
+    const config = { ...settings, radar: false, killfeed: true, scoreboard: true };
+    const entries = projectPreviewItems(['input', 'radar', 'killfeed', 'scoreboard'], config,
+      { input: p, radar: p, killfeed: p, scoreboard: p }, { kills: 0, scoreboard: false }, view);
+    expect(inspectPreviewItem(entries, 'input', view).overlaps).toEqual([]);
+  });
 });

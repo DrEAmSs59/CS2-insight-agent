@@ -1,5 +1,6 @@
 // Standalone preview draft; embedded AnyHUD uses the validated recording layout.
 import { createRecordingDraft, normalizeRecordingDraft, previewSettings } from './recordingDraft.js';
+import { projectHudPlacement, REFERENCE_HEIGHT } from './previewViewport.js';
 export const STORAGE_KEY = 'insight.recording-visual-preview.v2';
 export const DEFAULT_SETTINGS = previewSettings(createRecordingDraft());
 // CS2 2000952 native panel anchors measured at 1920x1080. Sizes use the
@@ -15,6 +16,8 @@ export const ITEMS = {
   bottomDecoration: { nameKey: 'record.preview.element.bottomDecoration', x: 651, y: 871.5, w: 378, h: 178.5 },
   identity: { nameKey: 'record.preview.element.identity', x: 812, y: 974, w: 56, h: 56 },
   chat: { nameKey: 'record.preview.element.chat', x: 10, y: 805, w: 440, h: 80 },
+  // Radio is one event type in the shared POV message stack, not a movable panel.
+  radio: { nameKey: 'record.preview.element.radio', x: 10, y: 768, w: 440, h: 26, visibilityOnly: true },
   voice: { nameKey: 'record.preview.element.voice', x: 12, y: 900, w: 360, h: 58 },
   input: { nameKey: 'record.preview.element.input', x: 679.4375, y: 783.4592696629213, w: 321.125, h: 166.25 },
   scoreboard: { nameKey: 'record.preview.scoreboard', x: 420, y: 256.375, w: 840, h: 537.25 },
@@ -81,4 +84,65 @@ export function readDraft(raw) {
     for (const id of Object.keys(ITEMS)) if (data.layout[id] && typeof data.layout[id] === 'object') fresh.layout[id] = normalizePlacement(id, data.layout[id], previewSettings(fresh.recording, fresh.anyhud));
     return fresh;
   } catch { return fresh; }
+}
+
+// Project once for painting, measuring and overlap checks, including transient
+// visibility and the native lift above the Demo playback controls.
+export function projectPreviewItems(ids, settings, layout, events, viewport) {
+  return ids.map(id => {
+    const item = getItem(id, settings);
+    const p = getPlacement(id, settings, layout, viewport);
+    const projected = projectHudPlacement(item, p, viewport);
+    // The last radio line moves down when the two sample chat rows are absent.
+    if (id === 'radio' && !isVisible('chat', settings, layout, events)) projected.y += 2 * 23.25;
+    const aboveControls = ['money', 'health', 'ammo', 'weapons', 'identity', 'bottomDecoration', 'chat', 'radio', 'voice'].includes(id)
+      || (id === 'input' && ['bottom_center', 'weapon_right'].includes(settings.inputPosition));
+    if (settings.demoPlayback && aboveControls && !(settings.anyhud && layout[id] && !layout[id].defaultPosition)) {
+      projected.y = Math.max(0, projected.y - 86);
+    }
+    const visible = isVisible(id, settings, layout, events);
+    return { id, item, p, projected, visible };
+  });
+}
+
+// Native panel extents in 1080p HUD units. The keyboard has transparent
+// margins and the central card has two thin line siblings, not a solid strip.
+const CONTENT = {
+  input: [[66, 0, 164, 34], [4, 38, 58, 34], [108, 38, 122, 34], [4, 76, 226, 72], [253, 38, 78, 114]],
+  bottomDecoration: [[141, 0, 150, 204], [0, 152, 184, 1], [248, 152, 184, 1]],
+};
+function contentBoxes({ id, item, projected: { x, y, scale } }, bounds) {
+  if (bounds[id]?.length) return bounds[id].map(r => ({
+    x: x + r.x * item.w * scale, y: y + r.y * item.h * scale, w: r.w * item.w * scale, h: r.h * item.h * scale,
+  }));
+  if (!CONTENT[id]) return [{ x, y, w: item.w * scale, h: item.h * scale }];
+  const unit = scale * REFERENCE_HEIGHT / 1080;
+  return CONTENT[id].map(([left, top, w, h]) => ({ x: x + left * unit, y: y + top * unit, w: w * unit, h: h * unit }));
+}
+
+export function inspectPreviewItem(entries, selected, viewport, bounds = {}) {
+  const entry = entries.find(e => e.id === selected);
+  if (!entry) return null;
+  const { item, projected } = entry;
+  const pixels = length => Math.round(length * viewport.pixelHeight / viewport.height);
+  const parts = contentBoxes(entry, bounds);
+  const overlaps = [], intersections = [];
+  if (entry.visible) for (const other of entries) {
+    if (!other.visible || other === entry) continue;
+    const count = intersections.length;
+    for (const b of contentBoxes(other, bounds)) for (const a of parts) {
+      const x = Math.max(a.x, b.x), y = Math.max(a.y, b.y);
+      const width = Math.min(a.x + a.w, b.x + b.w) - x;
+      const height = Math.min(a.y + a.h, b.y + b.h) - y;
+      if (width > 0.01 && height > 0.01) intersections.push({ left: x, top: y, width, height });
+    }
+    if (intersections.length > count) overlaps.push(other.id);
+  }
+  return {
+    width: pixels(item.w * projected.scale), height: pixels(item.h * projected.scale),
+    x: pixels(projected.x), y: pixels(projected.y),
+    contentWidth: pixels(Math.max(...parts.map(r => r.x + r.w)) - Math.min(...parts.map(r => r.x))),
+    contentHeight: pixels(Math.max(...parts.map(r => r.y + r.h)) - Math.min(...parts.map(r => r.y))),
+    overlaps, intersections,
+  };
 }

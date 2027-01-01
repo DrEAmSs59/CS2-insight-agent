@@ -71,6 +71,32 @@ def test_controller_only_obs_package_accepts_layout_without_pov_hud():
     assert result.returncode==0,result.stderr.decode()
 
 
+def test_hidden_keyboard_stays_invisible_when_input_loop_shows_or_rebuilds_panel():
+    script = r'''
+const vm=require('vm'), fs=require('fs'), assert=require('assert');
+const addon=['anyhud_geometry.js','anyhud_panorama.js'].map(name=>fs.readFileSync('backend/app/'+name,'utf8')).join('\n');
+for(const [enabled,visible,defaultVisible,hidden] of [
+  [true,false,true,true], [true,undefined,false,true], [false,false,true,false],
+  [true,true,false,false], [true,undefined,true,false]
+]){
+  const layout={enabled,defaultVisible,components:{CS2InsightInputHud:{visible}}};
+  const context={anyConfig:{layout},$:{Schedule(){}},ensureInputHud:()=>context.panel};
+  vm.createContext(context);vm.runInContext(addon,context);
+  for(let i=0;i<2;i++){
+    context.panel={IsValid:()=>true,style:{opacity:'0.92'}};
+    const panel=context.ensureInputHud();
+    panel.visible=true; // external presentation on
+    assert.strictEqual(panel,context.panel);
+    assert.equal(panel.style.opacity,hidden?'0':'0.92');
+    panel.style.opacity='0.92';
+    assert.equal(context.ensureInputHud().style.opacity,hidden?'0':'0.92');
+  }
+}
+'''
+    result = subprocess.run(['node', '-e', script], cwd=ROOT, capture_output=True)
+    assert result.returncode == 0, result.stderr.decode()
+
+
 def test_stats_keep_their_measured_layout_when_health_moves():
     # Reproduce the template's repeated native-anchor layout calls without CS2.
     script = r'''
@@ -172,11 +198,51 @@ assert.equal(cards.style.height,'300px');assert.equal(context.cardsSize[1],204);
     assert result.returncode==0,result.stderr.decode()
 
 
-def test_hidden_spectator_plate_survives_native_refresh_and_releases_its_styles():
+def test_pov_radio_and_chat_are_filtered_independently_before_the_shared_history_fills():
     script = r'''
+const vm=require('vm'),fs=require('fs'),assert=require('assert');
+const source=['geometry','components','panorama'].map(name=>
+    fs.readFileSync('backend/app/anyhud_'+name+'.js','utf8')).join('\n');
+function run(components,enabled=true,advancedPlayback=null){
+    const radioTrack={
+        events:[0,1,2,3,4,5,6,7].map(kind=>({type:'radio',kind})),
+        messages:[{type:'chat',message:'Flashbang!'},{type:'server'},{type:'chat',teamOnly:true}]
+    };
+    const killFeedbackEvents=[{reward:300}];
+    vm.runInNewContext(source,{radioTrack,killFeedbackEvents,advancedPlayback,
+        anyConfig:{layout:{components,enabled,defaultVisible:true}},$:{Schedule(){}}});
+    assert.deepEqual(killFeedbackEvents,[{reward:300}]);
+    return [radioTrack.events.length,Array.from(radioTrack.messages,e=>e.type)];
+}
+const off={visible:false},all=[8,['chat','server','chat']];
+assert.deepEqual(run({}),all);
+assert.deepEqual(run({radio:off}),[0,all[1]]);
+assert.deepEqual(run({chat:off}),[8,['server']]);
+assert.deepEqual(run({radio:off,chat:off}),[0,['server']]);
+assert.deepEqual(run({radio:off,chat:off},false),all);
+assert.deepEqual(run({radio:off,chat:off},true,{}),all);
+const context={anyConfig:{layout:{defaultVisible:false,components:{radio:{visible:true}}}},
+    radioTrack:{events:[{type:'radio'}],messages:[]},advancedPovVisualsActive:()=>true,$:{Schedule(){}}};
+vm.createContext(context);
+vm.runInContext(source,context);
+vm.runInContext(`
+root={actuallayoutwidth:1920,actuallayoutheight:1080};
+const status={IsValid:()=>true,GetParent:()=>root,style:{},actuallayoutwidth:0,actuallayoutheight:0};
+inventory={items:new Map([["Status",{key:"Status",panel:status,parent:""}]])};
+arrange();
+globalThis.statusOpacity=status.style.opacity;
+`,context);
+assert.equal(context.statusOpacity,undefined);
+assert.equal(context.radioTrack.events.length,1);
+'''
+    result = subprocess.run(['node', '-e', script], cwd=ROOT, capture_output=True)
+    assert result.returncode == 0, result.stderr.decode()
+
+
+NATIVE_BOTTOM_HUD = r'''
 const vm=require('vm'), fs=require('fs'), assert=require('assert');
 const context={assert,anyConfig:{layout:{enabled:true,defaultVisible:true,
-    components:{spectator:{visible:false}}}}, $:{Schedule(){}}};
+    components:{}}}, $:{Schedule(){}}};
 vm.createContext(context);
 for(const file of ['geometry','components','panorama']){
     vm.runInContext(fs.readFileSync('backend/app/anyhud_'+file+'.js','utf8'),context);
@@ -199,6 +265,67 @@ function panel(id,parent,type="Panel"){
 }
 root=panel("root");root.actuallayoutwidth=1920;root.actuallayoutheight=1080;
 const center=panel("jsHudHealthArmorAmmoMore",panel("Hud",root),"CSGOHudHealthAmmoCenter");
+'''
+
+
+def test_hidden_card_suppresses_both_kill_particles_without_hiding_other_hud():
+    script = NATIVE_BOTTOM_HUD + r'''
+const card=panel("hud-HA__kills",center);
+const normal=panel("hud-HA__kills--fx",center,"ParticleScenePanel");
+const special=panel("hud-HA__Specialkills--fx",center,"ParticleScenePanel");
+const health=panel("",center);panel("hud-HA-main",health);
+const ammo=panel("hud-WPN-main",center);
+const notices=panel("HudDeathNotice",root.FindChildTraverse("Hud"));
+const input=panel("CS2InsightInputHud",root);
+const other=panel("HudHighlightClip",center);
+normal.style.opacity="0.7";
+special.style.visibility="visible";
+refresh();arrange();
+assert.equal(normal.style.opacity,"0.7");
+assert.equal(special.style.visibility,"visible");
+layout.components["bottom-decoration"]={visible:false,placement:{x:.4,y:.8,scale:1}};
+arrange();
+assert.equal(card.style.opacity,"0");
+for(const fx of [normal,special]){
+    assert.equal(fx.style.visibility,"collapse");
+    assert.equal(fx.style.opacity,"0");
+    fx.style.visibility="visible";fx.style.opacity="1";
+}
+arrange();
+for(const fx of [normal,special]){
+    assert.equal(fx.style.visibility,"collapse");
+    assert.equal(fx.style.opacity,"0");
+}
+for(const p of [center,health,ammo,notices,input,other]){
+    assert.equal(p.style.visibility,undefined);
+    assert.equal(p.style.opacity,undefined);
+}
+layout.components["bottom-decoration"].visible=true;
+arrange();
+assert.equal(normal.style.visibility,undefined);
+assert.equal(normal.style.opacity,"0.7");
+assert.equal(special.style.visibility,"visible");
+assert.equal(special.style.opacity,undefined);
+assert.equal(normal.style.transform,undefined);
+assert.equal(special.style.transform,undefined);
+layout.components={"hud-HA__kills":{visible:false}};
+center.children.splice(center.children.indexOf(special),1);
+special.IsValid=()=>false;
+const replacement=panel("hud-HA__Specialkills--fx",center,"ParticleScenePanel");
+arrange();
+assert.equal(replacement.style.visibility,"collapse");
+assert.equal(normal.style.visibility,"collapse");
+refresh();arrange();
+assert.equal(replacement.style.visibility,"collapse");
+`,context);
+'''
+    result = subprocess.run(['node', '-e', script], cwd=ROOT, capture_output=True)
+    assert result.returncode == 0, result.stderr.decode()
+
+
+def test_hidden_spectator_plate_survives_native_refresh_and_releases_its_styles():
+    script = NATIVE_BOTTOM_HUD + r'''
+layout.components.spectator={visible:false};
 const plate=panel("jsHudSpecplayer__Bg",center);
 const weaponName=panel("WeaponName",plate);
 const ammo=panel("",center);panel("hud-WPN-main",ammo);
