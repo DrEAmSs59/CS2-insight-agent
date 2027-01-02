@@ -1,9 +1,12 @@
 """Optional wet contact sounds. The outer layer and the map must use one matching catalog."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from copy import deepcopy
+from functools import partial
 from hashlib import sha256
 import json
+from pathlib import Path
 
 from .demo_voice_hud import read_inline_vpk, write_inline_vpk
 from .mapfx_soaked import _blob
@@ -97,3 +100,32 @@ def add_contacts(root, scene, name, payloads, manifest):
     if item["status"] == "validated":
         item["status"] = book["status"]
     return result
+
+
+def wet_demo_patch(
+    effect: object, cs2_path: str, demo: Path, map_name: str | None = None,
+) -> Callable[[Path], int] | None:
+    """Resolve official contacts before the session mounts the replacement map.
+
+    A Demo already contains the original sound events. Return a patch for the
+    session-owned playback copy only, with no open Workshop or game files.
+    """
+    from .mapfx_scene import parse_scene
+
+    scene = parse_scene(effect)
+    if scene is None or scene.ground not in ("wet", "soaked"):
+        return None
+
+    from .mapfx_assets import resource_root, resource_session
+    from .pov_hud_manager import _detect_chroma_demo_map_name
+    from .snow_demo_footsteps import apply_wet_demo_footsteps
+    from .wet_demo_ground import load_wet_ground
+
+    name = map_name or _detect_chroma_demo_map_name(demo)
+    with resource_session():
+        root = resource_root(cs2_path) / "weather_effects"
+        csgo = Path(cs2_path).resolve().parents[2] / "csgo"
+        ground = load_wet_ground(root, scene, name, csgo)
+    if ground is None:
+        return None
+    return partial(apply_wet_demo_footsteps, map_name=name, ground=ground)

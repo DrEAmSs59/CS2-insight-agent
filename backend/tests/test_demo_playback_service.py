@@ -455,6 +455,36 @@ def test_rain_playback_cfg_does_not_fire_light_environment_commands(
     service._monitor_session(session)
 
 
+def test_wet_steps_update_only_the_final_playback_copy(monkeypatch, tmp_path: Path):
+    from app import mapfx_wet_steps
+    cfg, demo, _game_root = _paths(tmp_path)
+    original = demo.read_bytes()
+    process = _FakeProcess()
+    calls = []
+
+    def prepare(effect, cs2, path):
+        calls.append((effect, path))
+        def patch(copy):
+            assert path == copy and copy != demo
+            copy.write_bytes(b"wet-copy")
+            return 1
+        return patch
+
+    monkeypatch.setattr(mapfx_wet_steps, "wet_demo_patch", prepare)
+    monkeypatch.setattr(playback.subprocess, "Popen", lambda *_args, **_kwargs: process)
+    service = playback.DemoPlaybackService()
+    service.launch(demo, cfg, playback.DemoPlaybackPovOptions(
+        enabled=True, weather_effect_id="fx2.day.soaked.000",
+    ))
+    session = service._active
+    assert session is not None
+    assert calls == [("fx2.day.soaked.000", session.copied_demo)]
+    assert session.copied_demo.read_bytes() == b"wet-copy"
+    assert demo.read_bytes() == original
+    session.started_at_monotonic = time.monotonic() - 4
+    service._monitor_session(session)
+
+
 def test_chroma_pov_playback_redirects_only_the_disposable_demo_copy(
     monkeypatch,
     tmp_path: Path,

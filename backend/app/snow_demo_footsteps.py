@@ -1,4 +1,4 @@
-"""Use the snow map's physical contact surfaces for sounds recorded in a Demo."""
+"""Match recorded Demo sounds to the selected snow or wet contact surfaces."""
 
 from __future__ import annotations
 
@@ -54,6 +54,29 @@ SNOW_CUES = {
     for family in ("T", "CT", "Land") for material in GROUND_MATERIALS
 }
 
+# Only these T/CT steps have splash children in the pinned wet_steps recipes.
+# Dust II uses native slots (WetMud carries gravel); the other maps append
+# private aliases. Leave landings, existing wet steps and other sounds alone.
+_WET_MATERIALS = {
+    "de_ancient": ("Concrete", "Mud", "WoodBox"),
+    "de_anubis": ("Concrete", "Dirt", "Sand", "Tile"),
+    "de_cache": ("Concrete", "Dirt", "Grass", "Gravel", "MetalBarrel", "SolidMetal", "Tile"),
+    "de_inferno": ("Concrete", "Grass", "Gravel", "WoodBox"),
+    "de_mirage": ("Concrete", "Dirt", "Sand", "Tile"),
+    "de_nuke": ("Concrete", "Gravel"),
+}
+_DUST2_WET = {"Concrete": "WetConcrete", "Tile": "WetTile", "Sand": "Wet_Sand", "Gravel": "WetMud"}
+WET_CUES = {
+    name: {
+        _sound_hash(f"{team}_{dry}.StepLeft"): _sound_hash(f"{team}_MFXWet_{dry}.StepLeft")
+        for team in ("T", "CT") for dry in materials
+    } for name, materials in _WET_MATERIALS.items()
+}
+WET_CUES["de_dust2"] = {
+    _sound_hash(f"{team}_{dry}.StepLeft"): _sound_hash(f"{team}_{wet}.StepLeft")
+    for team in ("T", "CT") for dry, wet in _DUST2_WET.items()
+}
+
 
 class SnowGround:
     def __init__(self, triangles: bytes):
@@ -96,7 +119,7 @@ def _world_origin(params: bytes):
     return origin if offset == len(params) else None
 
 
-def _snow_replacement(body: bytes, ground: SnowGround) -> tuple[int, int] | None:
+def _replacement(body: bytes, ground: SnowGround, cues: dict[int, int]) -> tuple[int, int] | None:
     cue = None
     params = None
     cue_end = 0
@@ -110,7 +133,7 @@ def _snow_replacement(body: bytes, ground: SnowGround) -> tuple[int, int] | None
             if kind != 2 or params is not None:
                 return None
             params = value
-    target = SNOW_CUES.get(cue)
+    target = cues.get(cue)
     if target is None or params is None:
         return None
     origin = _world_origin(params)
@@ -119,13 +142,16 @@ def _snow_replacement(body: bytes, ground: SnowGround) -> tuple[int, int] | None
     return cue_end - 4, target
 
 
-def _patch_packet(packet: bytes, ground: SnowGround, replaced: Counter) -> bytes | None:
+def _patch_packet(packet: bytes, ground: SnowGround, replaced: Counter,
+                  *, cues: dict[int, int] | None = None) -> bytes | None:
+    if cues is None:
+        cues = SNOW_CUES
     output = None
     for record in wire._parse_netmessages(packet):
         if record.message_type != 208:  # GE_SosStartSoundEvent
             continue
         body = wire._read_unaligned_bytes(packet, record.payload_start_bit, record.payload_size)
-        replacement = _snow_replacement(body, ground)
+        replacement = _replacement(body, ground, cues)
         if replacement is None:
             continue
         offset, new_cue = replacement
@@ -179,25 +205,38 @@ def apply_snow_demo_footsteps(path: Path, map_name: str | None = None, *, assets
     root = assets_dir
     manifest = json.loads((root / "manifest.json").read_bytes())
     ground = SnowGround(gzip.decompress(_read_footstep_mesh(root, manifest, name)))
+    return _apply_footsteps(path, name, ground, SNOW_CUES, "snow")
+
+
+def apply_wet_demo_footsteps(path: Path, map_name: str, ground: SnowGround) -> int:
+    """Apply the map's verified wet step aliases to a disposable playback copy."""
+    cues = WET_CUES.get(map_name)
+    if not cues:
+        return 0
+    return _apply_footsteps(path, map_name, ground, cues, "wet")
+
+
+def _apply_footsteps(path: Path, name: str, ground: SnowGround,
+                     cues: dict[int, int], surface: str) -> int:
     original_stat = wire._stat_fingerprint(path.stat())
     counts = Counter()
-    temp = tempfile.NamedTemporaryFile(dir=path.parent, prefix=f".{path.name}.snow-", suffix=".tmp", delete=False)
+    temp = tempfile.NamedTemporaryFile(dir=path.parent, prefix=f".{path.name}.{surface}-", suffix=".tmp", delete=False)
     temp_path = Path(temp.name)
     try:
         with temp as writer, path.open("rb") as reader:
             wire._rewrite_stream(
                 reader, writer, drop_legacy_type138=False,
-                transform_packet_data=lambda packet: _patch_packet(packet, ground, counts),
+                transform_packet_data=lambda packet: _patch_packet(packet, ground, counts, cues=cues),
             )
             if counts:
                 writer.flush()
                 os.fsync(writer.fileno())
         if counts:
             if wire._stat_fingerprint(path.stat()) != original_stat:
-                raise ValueError("雪地脚步处理期间 Demo 副本发生变化")
+                raise ValueError("脚步处理期间 Demo 副本发生变化")
             os.replace(temp_path, path)
     finally:
         temp_path.unlink(missing_ok=True)
     changed = sum(counts.values())
-    logger.info("Demo snow footsteps: map=%s replaced=%d", name, changed)
+    logger.info("Demo %s footsteps: map=%s replaced=%d", surface, name, changed)
     return changed

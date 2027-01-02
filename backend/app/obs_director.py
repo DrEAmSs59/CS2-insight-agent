@@ -95,6 +95,7 @@ def _prepare_recording_playback_demo_copy(
     *,
     chroma_demo_map_name: Optional[str] = None,
     snow_assets: Path | None = None,
+    wet_steps: Callable[[Path], int] | None = None,
 ) -> ChromaDemoCopyReport | None:
     """Create only the disposable Demo that CS2 will play for recording."""
 
@@ -115,6 +116,8 @@ def _prepare_recording_playback_demo_copy(
         repair_recording_baseline(destination)
         if snow_assets is not None:
             apply_snow_demo_footsteps(destination, chroma_demo_map_name, assets_dir=snow_assets)
+        elif wet_steps is not None:
+            wet_steps(destination)
     except Exception:
         destination.unlink(missing_ok=True)
         raise
@@ -2441,6 +2444,7 @@ class OBSDirector:
         warmup: Optional[RecordingWarmupExtras] = None,
         *,
         chroma_demo_map_name: Optional[str] = None,
+        wet_steps: Callable[[Path], int] | None = None,
         control_log_filename: Optional[str] = None,
     ) -> None:
         """
@@ -2493,6 +2497,7 @@ class OBSDirector:
                 dest,
                 chroma_demo_map_name=chroma_demo_map_name,
                 snow_assets=snow_assets,
+                wet_steps=wet_steps,
             )
         if chroma_report is not None:
             logger.info(
@@ -4044,6 +4049,7 @@ class OBSDirector:
                     pov_install_attempted = False
                     pov_expected_gameinfo_sha256 = None
                     self._check_abort()
+                wet_steps = None
                 if install_for_job and pov_mgr_v3 is not None:
                     try:
                         demo_map_name = str(
@@ -4060,6 +4066,10 @@ class OBSDirector:
                                     f"{declared_demo_map} != {detected_demo_map}。"
                                 )
                             demo_map_name = detected_demo_map
+                            from .mapfx_wet_steps import wet_demo_patch
+                            wet_steps = await asyncio.to_thread(
+                                wet_demo_patch, weather_effect_id_v3, self.cs2_path, demo_abs, demo_map_name,
+                            )
                         logger.info(
                             "[RecordingV3][VPK] build and install package for %s "
                             "(pov=%s map_material=%s weather=%s skybox=%s map=%s)",
@@ -4136,15 +4146,14 @@ class OBSDirector:
                 self._check_abort()
                 # ── CS2 launch ────────────────────────────────────────────────
                 try:
+                    launch_options = {}
                     if skybox_id_v3 in CHROMA_SKYBOX_IDS:
-                        self._launch_cs2(
-                            demo_abs,
-                            warmup,
-                            chroma_demo_map_name=demo_map_name,
-                            **({"control_log_filename": control_log_filename} if fast_path_for_job else {}),
-                        )
-                    else:
-                        self._launch_cs2(demo_abs, warmup, **({"control_log_filename": control_log_filename} if fast_path_for_job else {}))
+                        launch_options["chroma_demo_map_name"] = demo_map_name
+                    if fast_path_for_job:
+                        launch_options["control_log_filename"] = control_log_filename
+                    if wet_steps is not None:
+                        launch_options["wet_steps"] = wet_steps
+                    self._launch_cs2(demo_abs, warmup, **launch_options)
                 except CS2AlreadyRunningError:
                     raise
                 except CS2NotReadyError:

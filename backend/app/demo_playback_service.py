@@ -397,6 +397,11 @@ class DemoPlaybackService:
                         apply_snow_demo_footsteps(
                             copied_demo, assets_dir=pov_manager.get_weather_effect_assets_dir("snow")
                         )
+                elif options.enabled:
+                    from .mapfx_wet_steps import wet_demo_patch
+                    patch_steps = wet_demo_patch(options.weather_effect_id, cs2_path, copied_demo)
+                    if patch_steps is not None:
+                        patch_steps(copied_demo)
                 logger.info(
                     "Direct playback compatibility ready: cached=%s outcome=%s "
                     "removed_type138=%d removed_win_panel=%d "
